@@ -8,7 +8,7 @@ use stay_alive_core::level::VehicleKind;
 
 /// 車輛實體對應的 core 車輛編號。
 #[derive(Component)]
-struct VehicleTag(u64);
+pub struct VehicleTag(pub u64);
 
 /// 眼神接觸圖示（兩顆白色小球）。
 #[derive(Component)]
@@ -31,7 +31,7 @@ struct VehicleAssets {
     dark: Handle<StandardMaterial>,
 }
 
-pub(crate) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     app.add_systems(Startup, load_assets).add_systems(
         Update,
         (
@@ -186,9 +186,10 @@ fn sync_vehicles(
         .map(|(i, v)| (v.id, i))
         .collect();
     let pose = |i: usize| {
-        let (center, angle) = w.vehicles[i].pose();
-        Transform::from_translation(ground_to_world(center, 0.0))
-            .with_rotation(yaw_to_rotation(angle))
+        // 車身位置與角度一律取 obb()：大客車轉彎時後軸內切，車身要跟著內輪差掃過去。
+        let body = w.vehicles[i].obb();
+        Transform::from_translation(ground_to_world(body.center, 0.0))
+            .with_rotation(yaw_to_rotation(body.angle))
     };
     let mut seen = Vec::with_capacity(w.vehicles.len());
     for (e, tag, mut t, children) in &mut vehicles {

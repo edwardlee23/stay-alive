@@ -19,6 +19,7 @@ pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use scene::PedSignalPost;
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
+pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
 
 /// 介面上寫死的文字。
 pub(crate) mod text {
