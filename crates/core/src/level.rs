@@ -21,8 +21,13 @@ pub const LEVEL4_RON: &str = include_str!("../../../assets/levels/04-short-green
 /// 第 5 關的 RON 原文。
 pub const LEVEL5_RON: &str = include_str!("../../../assets/levels/05-no-signal.ron");
 
+/// 第 6 關的 RON 原文。
+pub const LEVEL6_RON: &str = include_str!("../../../assets/levels/06-big-vehicle.ron");
+
 /// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
-pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON];
+pub const LEVELS: &[&str] = &[
+    LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON, LEVEL6_RON,
+];
 
 /// 關卡總數。
 pub fn level_count() -> usize {
@@ -64,6 +69,15 @@ impl VehicleKind {
             VehicleKind::Car => V2::new(2.25, 0.9),
             VehicleKind::Scooter => V2::new(0.95, 0.35),
             VehicleKind::Bus => V2::new(6.0, 1.25),
+        }
+    }
+
+    /// 前後軸距（公尺）。有軸距的車轉彎時後輪走在前輪內側（內輪差）；
+    /// None 表示車身短到內輪差可忽略，車身直接貼著路線走。
+    pub fn wheelbase(self) -> Option<f32> {
+        match self {
+            VehicleKind::Bus => Some(7.0),
+            VehicleKind::Car | VehicleKind::Scooter => None,
         }
     }
 }
@@ -426,7 +440,7 @@ mod tests {
         let islands: Vec<&Rect> = lv.sidewalks.iter().filter(|s| lv.is_island(s)).collect();
         assert_eq!(islands.len(), 1);
         assert_eq!((islands[0].min.x, islands[0].max.x), (28.0, 30.0));
-        for text in [LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON] {
+        for text in [LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON, LEVEL6_RON] {
             let lv = load_level(text).unwrap();
             assert!(!lv.sidewalks.iter().any(|s| lv.is_island(s)), "{}", lv.id);
         }

@@ -6,9 +6,10 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, LevelScenePlugin, LevelScoped,
-    LoadedLevel, PedInputRes, PedSignalPost, Round, SimPlugin, SimWorld, about_pages,
+    LoadedLevel, PedInputRes, PedSignalPost, Round, SimPlugin, SimWorld, VehicleTag, about_pages,
+    vehicles_plugin, yaw_to_rotation,
 };
-use stay_alive_core::geom::angle_diff;
+use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, load_level_at};
 use stay_alive_core::sim::{DT, Outcome};
 use std::time::Duration;
@@ -366,4 +367,84 @@ fn rebuild_does_not_duplicate_level_entities() {
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
     assert_eq!(scoped_count(&mut app), expected);
+}
+
+/// 只有一條轉彎大客車路線的測試關卡：右轉半徑 8 公尺的弧線，綠燈一直亮。
+const BUS_TURN_LEVEL: &str = r#"(
+    id: "99-bus-turn",
+    title: "測試：大客車轉彎",
+    intro: "測試",
+    size: (x: 40, y: 40),
+    start: (x: 2, y: 38),
+    goal: (min: (x: 36, y: 36), max: (x: 40, y: 40)),
+    blocked: [],
+    sidewalks: [],
+    crosswalks: [],
+    occluders: [],
+    signal: (
+        cycle: 60.0,
+        ped_green: (0.0, 20.0),
+        ped_flash_last: 8.0,
+        car_groups: [(green: (0.0, 60.0), yellow: 0.0)],
+    ),
+    spawners: [
+        (
+            kind: bus,
+            route: [(x: -30, y: 10), (x: 15, y: 10), (x: 17.07, y: 10.27), (x: 19, y: 11.07), (x: 20.66, y: 12.34), (x: 21.93, y: 14), (x: 22.73, y: 15.93), (x: 23, y: 18), (x: 23, y: 70)],
+            speed: 8.0,
+            interval: (3.0, 3.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 1000.0,
+            death: jaywalk,
+        ),
+    ],
+    seed: 1,
+)"#;
+
+/// 大客車的畫面（位置與朝向）要等於 core 的 obb()，轉彎時車身才會跟著內輪差掃過去。
+#[test]
+fn bus_mesh_follows_obb() {
+    let mut app = scene_app();
+    // Startup 已經跑過了，外掛的素材要手動補載入。
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    let level = stay_alive_core::level::load_level(BUS_TURN_LEVEL).expect("測試關卡應該合法");
+    app.world_mut().resource_mut::<SimWorld>().0 =
+        stay_alive_core::sim::World::new(level, stay_alive_core::pedestrian::Profile::ADULT);
+    let mut checked = 0;
+    for _ in 0..2400 {
+        app.world_mut()
+            .resource_mut::<SimWorld>()
+            .0
+            .step(&Default::default());
+        app.update();
+        let bodies: Vec<(u64, stay_alive_core::geom::Obb)> = app
+            .world()
+            .resource::<SimWorld>()
+            .0
+            .vehicles
+            .iter()
+            .map(|v| (v.id, v.obb()))
+            .collect();
+        let mut q = app.world_mut().query::<(&VehicleTag, &Transform)>();
+        for (tag, tf) in q.iter(app.world()) {
+            let Some((_, obb)) = bodies.iter().find(|(id, _)| *id == tag.0) else {
+                continue;
+            };
+            // 車身轉到一半：朝向在東（0）與北（π/2）之間。
+            if !(0.3..1.2).contains(&obb.angle) {
+                continue;
+            }
+            let ground = V2::new(tf.translation.x, -tf.translation.z);
+            assert!(
+                (ground.x - obb.center.x).abs() < 0.01 && (ground.y - obb.center.y).abs() < 0.01,
+                "位置 {ground:?} 與 obb 中心 {:?} 不同",
+                obb.center
+            );
+            assert!(tf.rotation.angle_between(yaw_to_rotation(obb.angle)) < 0.001);
+            checked += 1;
+        }
+    }
+    assert!(checked > 10, "轉彎途中只檢查到 {checked} 幀");
 }

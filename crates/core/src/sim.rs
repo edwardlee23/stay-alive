@@ -202,10 +202,12 @@ impl World {
         )
     }
 
-    /// 看得到第 i 台車，且它正在煞車或已停下：駕駛看見你了。
+    /// 看得到第 i 台車、它正在煞車或已停下，且你不在駕駛死角裡：駕駛看見你了。
     pub fn eye_contact(&self, i: usize) -> bool {
         let v = &self.vehicles[i];
-        self.vehicle_visible(i) && (v.braking || v.speed < STOPPED_SPEED)
+        self.vehicle_visible(i)
+            && (v.braking || v.speed < STOPPED_SPEED)
+            && v.driver_sees(self.ped.pos)
     }
 
     /// 到時間的產生器放車；同路線上有車離起點太近（新車停不住）就延到下一步。
@@ -555,6 +557,66 @@ mod tests {
     #[test]
     fn yielding_cars_stop_for_pedestrian_on_green() {
         assert_eq!(stand_in_lane((0.0, 60.0)), Outcome::Running);
+    }
+
+    /// 一台會禮讓的大客車，沿 x = 17 往北；只放一台（開局立刻出車，下一台 100 秒後）。
+    fn one_bus_world(lv_route: Vec<V2>, stop_line: f32, car_green: (f32, f32)) -> World {
+        let bus = Spawner {
+            kind: VehicleKind::Bus,
+            route: lv_route,
+            interval: (100.0, 100.0),
+            yield_chance: 1.0,
+            stop_line,
+            ..lane(1.0)
+        };
+        let mut lv = level(vec![bus], far_goal());
+        lv.signal.car_groups[0].green = car_green;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.next_spawn[0] = 0.0;
+        w
+    }
+
+    #[test]
+    fn bus_does_not_yield_to_ped_in_blind_spot() {
+        // 大客車車頭在 y = 7.9，斑馬線 y 8–12 就在前面；行人站在車頭右前 (19.5, 7.5)，
+        // 在斑馬線旁 1 m 內、行人綠燈，但在右側死角裡：駕駛看不到，不減速。
+        let mut w = one_bus_world(
+            vec![V2::new(17.0, 7.9), V2::new(17.0, 50.0)],
+            0.0,
+            (0.0, 60.0),
+        );
+        w.ped.pos = V2::new(19.5, 7.5);
+        for _ in 0..secs(2.0) {
+            assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+            let v = &w.vehicles[0];
+            assert!(!v.driver_sees(w.ped.pos) || v.s > 4.0, "行人應在死角內");
+            assert!(!v.braking, "s = {}：駕駛看不到行人，不該煞車", v.s);
+            assert!(v.speed >= v.cruise - 0.01, "speed = {}", v.speed);
+        }
+    }
+
+    #[test]
+    fn no_eye_contact_from_blind_spot() {
+        // 大客車紅燈停在停止線（車頭 y = 0，車身 y -12–0）。
+        let run = |pos: V2, yaw: f32| {
+            let mut w = one_bus_world(
+                vec![V2::new(17.0, -20.0), V2::new(17.0, 50.0)],
+                20.0,
+                (30.0, 60.0),
+            );
+            w.ped.pos = pos;
+            w.ped.yaw = yaw;
+            for _ in 0..secs(8.0) {
+                assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+            }
+            assert!(w.vehicles[0].speed < STOPPED_SPEED, "大客車應已停下");
+            assert!(w.vehicle_visible(0), "行人應看得到車");
+            w.eye_contact(0)
+        };
+        // 左側（西）面向東：對上眼。
+        assert!(run(V2::new(14.5, -3.0), 0.0));
+        // 右側死角（東）面向西：看得到車，駕駛看不到你。
+        assert!(!run(V2::new(19.5, -3.0), std::f32::consts::PI));
     }
 
     #[test]

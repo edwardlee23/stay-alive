@@ -1,7 +1,7 @@
 //! 車輛：沿路線行駛，依號誌、行人與前車停等。
 
 use crate::death::DeathKind;
-use crate::geom::{Obb, Rect, V2};
+use crate::geom::{Obb, Rect, V2, circle_hits_obb};
 use crate::level::{Spawner, VehicleKind};
 use crate::signal::CarLight;
 
@@ -18,6 +18,10 @@ const YIELD_LOOKAHEAD: f32 = 12.0;
 const YIELD_MARGIN: f32 = 1.5;
 /// 禮讓：行人在斑馬線外多少公尺內仍算要過馬路。
 const PED_NEAR: f32 = 1.0;
+/// 大客車右側死角：從車身往外多寬（公尺）。
+const RIGHT_BLIND: f32 = 2.5;
+/// 大客車車頭死角：從前保險桿往前多遠（公尺）。
+const FRONT_BLIND: f32 = 2.0;
 /// 跟車：停在前車車尾後多遠（公尺）。
 pub const FOLLOW_GAP: f32 = 2.0;
 
@@ -78,11 +82,14 @@ pub struct Vehicle {
     pub stop_line: f32,
     pub death: DeathKind,
     pub braking: bool,
+    /// 後軸點（地面座標）。只有有軸距的車會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
+    /// 轉彎時因此切到彎道內側。沒有軸距的車不使用這個欄位。
+    pub rear: V2,
 }
 
 impl Vehicle {
     pub fn from_spawner(sp: &Spawner, yields: bool) -> Vehicle {
-        Vehicle {
+        let mut v = Vehicle {
             id: 0,
             kind: sp.kind,
             route: sp.route.clone(),
@@ -94,12 +101,39 @@ impl Vehicle {
             stop_line: sp.stop_line,
             death: sp.death,
             braking: false,
+            rear: V2::default(),
+        };
+        // 生車時後軸放在前軸沿路線往後一個軸距處。
+        if let Some(wb) = v.kind.wheelbase() {
+            v.rear = point_at(&v.route, v.s - v.front_overhang(wb) - wb).0;
         }
+        v
+    }
+
+    /// 前懸：前保險桿到前軸的距離。
+    fn front_overhang(&self, wheelbase: f32) -> f32 {
+        self.kind.half_extents().x - wheelbase / 2.0
+    }
+
+    /// 前軸點（地面座標），沿路線走；沒有軸距的車回 None。
+    pub fn front_axle(&self) -> Option<V2> {
+        let wb = self.kind.wheelbase()?;
+        Some(point_at(&self.route, self.s - self.front_overhang(wb)).0)
     }
 
     /// 車身中心與車頭方向。
+    /// 有軸距的車：方向是後軸指向前軸，中心由兩軸位置與前後懸推得；
+    /// 其他車：中心沿路線、方向取路線切線。
     pub fn pose(&self) -> (V2, f32) {
-        point_at(&self.route, self.s - self.kind.half_extents().x)
+        let half = self.kind.half_extents();
+        let (Some(wb), Some(front)) = (self.kind.wheelbase(), self.front_axle()) else {
+            return point_at(&self.route, self.s - half.x);
+        };
+        let dir = (front - self.rear).norm();
+        let front_oh = self.front_overhang(wb);
+        let rear_oh = 2.0 * half.x - wb - front_oh;
+        let center = (front + self.rear) * 0.5 + dir * ((front_oh - rear_oh) / 2.0);
+        (center, dir.angle())
     }
 
     pub fn obb(&self) -> Obb {
@@ -109,6 +143,42 @@ impl Vehicle {
             half: self.kind.half_extents(),
             angle,
         }
+    }
+
+    /// 駕駛死角（地面座標的 OBB，跟著車身轉）。大客車有兩塊：右側整個車身長、往外 2.5 m，
+    /// 與車頭前方 0–2.0 m、車寬；其他車沒有死角，回空。
+    pub fn blind_spots(&self) -> Vec<Obb> {
+        if self.kind != VehicleKind::Bus {
+            return Vec::new();
+        }
+        let body = self.obb();
+        let fwd = V2::from_angle(body.angle);
+        // 車身座標的 y 軸朝左，右側是 -y。
+        let left = V2::from_angle(body.angle + std::f32::consts::FRAC_PI_2);
+        let half = body.half;
+        let at = |local: V2, half: V2| Obb {
+            center: body.center + fwd * local.x + left * local.y,
+            half,
+            angle: body.angle,
+        };
+        vec![
+            at(
+                V2::new(0.0, -(half.y + RIGHT_BLIND / 2.0)),
+                V2::new(half.x, RIGHT_BLIND / 2.0),
+            ),
+            at(
+                V2::new(half.x + FRONT_BLIND / 2.0, 0.0),
+                V2::new(FRONT_BLIND / 2.0, half.y),
+            ),
+        ]
+    }
+
+    /// 駕駛看不看得到地面上的點 p：不在任何死角內就看得到。
+    pub fn driver_sees(&self, p: V2) -> bool {
+        !self
+            .blind_spots()
+            .iter()
+            .any(|o| circle_hits_obb(p, 0.0, o))
     }
 
     /// 車尾沿路線的距離。
@@ -138,8 +208,9 @@ impl Vehicle {
     }
 
     fn yield_stop(&self, ctx: &VehicleCtx) -> Option<f32> {
-        // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停。
-        if !self.yields || !ctx.ped_has_right_of_way {
+        // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停；
+        // 行人站在死角裡，駕駛看不到，也不會停。
+        if !self.yields || !ctx.ped_has_right_of_way || !self.driver_sees(ctx.ped_pos) {
             return None;
         }
         let mut best: Option<f32> = None;
@@ -212,6 +283,13 @@ impl Vehicle {
                 self.speed = 0.0;
             }
             _ => self.s = next,
+        }
+        // 後軸朝新的前軸點拉近，保持軸距。
+        if let (Some(wb), Some(front)) = (self.kind.wheelbase(), self.front_axle()) {
+            let d = front - self.rear;
+            if d.len() > 0.0 {
+                self.rear = front - d.norm() * wb;
+            }
         }
     }
 }
@@ -414,6 +492,147 @@ mod tests {
             assert!(v.speed >= 9.0 - 1e-4);
         });
         assert!(near.s > 25.0);
+    }
+
+    /// 由西往東開來、半徑 10 m 的 90° 右轉，轉完往南；回傳路線與轉彎圓心。
+    fn right_turn_route() -> (Vec<V2>, V2) {
+        let center = V2::new(0.0, -10.0);
+        let mut r = vec![V2::new(-40.0, 0.0)];
+        for i in 0..=90 {
+            let t = (i as f32).to_radians();
+            r.push(center + V2::new(t.sin(), t.cos()) * 10.0);
+        }
+        r.push(V2::new(10.0, -50.0));
+        (r, center)
+    }
+
+    fn vehicle_on(kind: VehicleKind, route: Vec<V2>) -> Vehicle {
+        let sp = Spawner {
+            kind,
+            route,
+            speed: 5.0,
+            interval: (4.0, 9.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 1000.0,
+            death: DeathKind::RightTurnNoYield,
+        };
+        Vehicle::from_spawner(&sp, false)
+    }
+
+    fn green_ctx() -> VehicleCtx<'static> {
+        VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
+            crosswalks: &[],
+            leader_back: None,
+        }
+    }
+
+    #[test]
+    fn bus_rear_cuts_inside_on_right_turn() {
+        let (r, center) = right_turn_route();
+        let mut v = vehicle_on(VehicleKind::Bus, r);
+        let ctx = green_ctx();
+        let (mut front_min, mut rear_min) = (f32::MAX, f32::MAX);
+        let mut steps = 0;
+        while !v.finished() {
+            v.step(DT, &ctx);
+            let front = v.front_axle().expect("Bus 有軸距");
+            front_min = front_min.min((front - center).len());
+            rear_min = rear_min.min((v.rear - center).len());
+            // 兩軸距離維持軸距。
+            assert!(((front - v.rear).len() - 7.0).abs() < 1e-3);
+            steps += 1;
+            assert!(steps < 100_000, "沒開完路線");
+        }
+        assert!(
+            rear_min < front_min - 2.0,
+            "front_min = {front_min}, rear_min = {rear_min}"
+        );
+    }
+
+    #[test]
+    fn bus_straight_has_no_offtracking() {
+        let mut v = vehicle_on(VehicleKind::Bus, route());
+        let ctx = green_ctx();
+        while !v.finished() {
+            v.step(DT, &ctx);
+            let front = v.front_axle().expect("Bus 有軸距");
+            assert!((v.rear.y - front.y).abs() < 0.01, "rear = {:?}", v.rear);
+            let obb = v.obb();
+            assert!(obb.angle.abs() < 1e-3, "angle = {}", obb.angle);
+        }
+    }
+
+    #[test]
+    fn car_pose_unchanged() {
+        let (r, _) = right_turn_route();
+        let mut v = vehicle_on(VehicleKind::Car, r.clone());
+        assert_eq!(VehicleKind::Car.wheelbase(), None);
+        assert!(v.front_axle().is_none());
+        let ctx = green_ctx();
+        while !v.finished() {
+            v.step(DT, &ctx);
+            let half = v.kind.half_extents();
+            let (center, angle) = point_at(&r, v.s - half.x);
+            assert_eq!(
+                v.obb(),
+                Obb {
+                    center,
+                    half,
+                    angle
+                }
+            );
+        }
+    }
+
+    fn bus_at(s: f32) -> Vehicle {
+        let mut v = vehicle_on(VehicleKind::Bus, route());
+        v.speed = 0.0;
+        v.s = s;
+        let ctx = green_ctx();
+        // 原地重算後軸：速度 0 時 step 只更新後軸。
+        v.cruise = 0.0;
+        v.step(DT, &ctx);
+        v
+    }
+
+    #[test]
+    fn bus_cannot_see_right_side() {
+        // 往東開、車頭在 x = 20：車身 x 8–20，右側是南方。
+        let v = bus_at(20.0);
+        assert_eq!(v.blind_spots().len(), 2);
+        // 右側緊貼車身、車身中段與車尾旁。
+        for p in [V2::new(14.0, -2.0), V2::new(9.0, -3.5), V2::new(19.5, -1.5)] {
+            assert!(!v.driver_sees(p), "右側 {p:?} 應在死角內");
+        }
+        // 車頭正前方 0–2 m。
+        for p in [V2::new(20.5, 0.0), V2::new(21.8, 1.0)] {
+            assert!(!v.driver_sees(p), "車頭前 {p:?} 應在死角內");
+        }
+        // 死角外：右側 2.5 m 以外、車頭 2 m 以外。
+        assert!(v.driver_sees(V2::new(14.0, -4.0)));
+        assert!(v.driver_sees(V2::new(23.0, 0.0)));
+    }
+
+    #[test]
+    fn bus_sees_left_side() {
+        let v = bus_at(20.0);
+        for p in [V2::new(14.0, 2.0), V2::new(9.0, 3.5), V2::new(19.5, 1.5)] {
+            assert!(v.driver_sees(p), "左側 {p:?} 應看得到");
+        }
+    }
+
+    #[test]
+    fn car_has_no_blind_spot() {
+        let mut v = car(true, 100.0);
+        v.s = 20.0;
+        assert!(v.blind_spots().is_empty());
+        for p in [V2::new(17.0, -1.5), V2::new(20.5, 0.0), V2::new(17.0, 1.5)] {
+            assert!(v.driver_sees(p), "{p:?}");
+        }
     }
 
     #[test]
