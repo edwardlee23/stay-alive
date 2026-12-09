@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-//! 各關整合測試共用的機器人與統計。各測試檔用 `#[path = "robots.rs"] mod robots;` 引入，
+//! 各關整合測試共用的機器人與統計。各測試檔用 `#[path = "support/robots.rs"] mod robots;` 引入，
 //! 每個檔只用到其中一部分，所以整個模組允許 dead_code。
 
 use std::collections::HashMap;

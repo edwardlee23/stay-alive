@@ -1,4 +1,4 @@
-#[path = "robots.rs"]
+#[path = "support/robots.rs"]
 mod robots;
 
 use robots::{Omniscient, forward_only, run_robot, tally, walk_on_green};
@@ -65,12 +65,22 @@ fn level2_is_winnable_for_many_seeds() {
 fn walking_on_green_meets_left_turn_cars() {
     let t = tally(&level2(), 0..200, walk_on_green, 90.0);
     let left = t.dead(DeathKind::LeftTurnNoYield);
+    let right = t.dead(DeathKind::RightTurnNoYield);
     eprintln!(
-        "綠燈才走 200 局：過關 {}、左轉車撞死 {left}、全部死亡 {}",
+        "綠燈才走 200 局：過關 {}、左轉車撞死 {left}、右轉車撞死 {right}、闖紅燈撞死 {}、其他 {}",
         t.cleared,
-        t.total_deaths()
+        t.dead(DeathKind::Jaywalk),
+        t.dead_other(&[
+            DeathKind::LeftTurnNoYield,
+            DeathKind::RightTurnNoYield,
+            DeathKind::Jaywalk,
+        ])
     );
     assert!(left >= 20, "綠燈才走 200 局只有 {left} 局被左轉車撞死");
+    assert!(
+        left > right,
+        "第 2 關的主要死因應該是左轉車：左轉 {left}、右轉 {right}"
+    );
 }
 
 #[test]

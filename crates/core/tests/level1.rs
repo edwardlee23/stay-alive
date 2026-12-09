@@ -1,4 +1,4 @@
-#[path = "robots.rs"]
+#[path = "support/robots.rs"]
 mod robots;
 
 use robots::{Omniscient, forward_only, run_robot, tally, walk_on_green};
