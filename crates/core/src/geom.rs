@@ -90,6 +90,16 @@ impl Rect {
     pub fn center(&self) -> V2 {
         (self.min + self.max) * 0.5
     }
+
+    /// 四個角，依 (min.x, min.y)、(max.x, min.y)、(max.x, max.y)、(min.x, max.y) 順序。
+    pub fn corners(&self) -> [V2; 4] {
+        [
+            self.min,
+            V2::new(self.max.x, self.min.y),
+            self.max,
+            V2::new(self.min.x, self.max.y),
+        ]
+    }
 }
 
 /// 有方向的矩形：中心、半長寬（沿自身 x、y 軸）、旋轉角（弧度）。
@@ -126,6 +136,29 @@ pub fn circle_hits_obb(c: V2, r: f32, o: &Obb) -> bool {
     );
     let diff = local - nearest;
     diff.dot(diff) <= r * r
+}
+
+/// OBB 是否與軸對齊矩形相交（分離軸法；相切算相交）。
+pub fn obb_hits_rect(o: &Obb, r: &Rect) -> bool {
+    let rc = r.corners();
+    let oc = o.corners();
+    let axes = [
+        V2::new(1.0, 0.0),
+        V2::new(0.0, 1.0),
+        V2::from_angle(o.angle),
+        V2::from_angle(o.angle + std::f32::consts::FRAC_PI_2),
+    ];
+    axes.iter().all(|&axis| {
+        let span = |pts: &[V2; 4]| {
+            pts.iter()
+                .map(|p| p.dot(axis))
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| {
+                    (lo.min(d), hi.max(d))
+                })
+        };
+        let ((a0, a1), (b0, b1)) = (span(&oc), span(&rc));
+        a0 <= b1 && b0 <= a1
+    })
 }
 
 /// 線段 a→b 是否與矩形相交（slab 法；端點在內也算）。
@@ -212,6 +245,38 @@ mod tests {
         use std::f32::consts::PI;
         assert!((angle_diff(0.1, 2.0 * PI - 0.1) - 0.2).abs() < 1e-5);
         assert!((angle_diff(-3.0, 3.0) - (2.0 * PI - 6.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn obb_rect() {
+        let r = Rect {
+            min: V2::new(0.0, 0.0),
+            max: V2::new(4.0, 2.0),
+        };
+        let at = |x: f32, y: f32, angle: f32| Obb {
+            center: V2::new(x, y),
+            half: V2::new(2.0, 0.5),
+            angle,
+        };
+        // 重疊、完全在外、相切。
+        assert!(obb_hits_rect(&at(2.0, 1.0, 0.0), &r));
+        assert!(!obb_hits_rect(&at(7.0, 1.0, 0.0), &r));
+        assert!(obb_hits_rect(&at(6.0, 1.0, 0.0), &r));
+        // 轉 45 度後外接矩形與 r 重疊，但沿 OBB 自身的軸分離。
+        let tilted = at(5.2, 3.2, -std::f32::consts::FRAC_PI_4);
+        assert!(!obb_hits_rect(&tilted, &r));
+        // 直立的 OBB 從上方插進矩形。
+        assert!(obb_hits_rect(
+            &at(1.0, 3.5, std::f32::consts::FRAC_PI_2),
+            &r
+        ));
+        // 矩形整個在 OBB 裡面。
+        let big = Obb {
+            center: V2::new(2.0, 1.0),
+            half: V2::new(10.0, 10.0),
+            angle: 0.3,
+        };
+        assert!(obb_hits_rect(&big, &r));
     }
 
     #[test]

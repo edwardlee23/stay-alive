@@ -6,5 +6,6 @@ pub mod level;
 pub mod pedestrian;
 pub mod rng;
 pub mod signal;
+pub mod sim;
 pub mod vehicle;
 pub mod vision;
