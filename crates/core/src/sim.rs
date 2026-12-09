@@ -52,6 +52,9 @@ pub struct World {
     next_vehicle_id: u64,
     /// advance 尚未消化的時間。
     acc: f32,
+    /// 這次穿越是不是在行人綠燈（含閃爍）時踏上斑馬線：None 表示還沒踏上；
+    /// 踏上任一斑馬線時記下，回到人行道（含安全島）時清掉。
+    crossing_on_green: Option<bool>,
 }
 
 impl World {
@@ -90,6 +93,7 @@ impl World {
             route_id,
             next_vehicle_id: 0,
             acc: 0.0,
+            crossing_on_green: None,
         };
         world.warm_up();
         world
@@ -115,6 +119,7 @@ impl World {
         }
         let lv = &self.level;
         self.ped.step(DT, input, lv.size, &self.walk_blocked);
+        self.track_crossing();
         self.spawn();
         self.drive(true);
 
@@ -125,8 +130,15 @@ impl World {
             .iter()
             .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
         {
+            // 綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
+            let short_green =
+                self.crossing_on_green == Some(true) && self.ped_light() == PedLight::Red;
             self.outcome = Outcome::Dead {
-                kind: v.death,
+                kind: if short_green {
+                    DeathKind::ShortGreen
+                } else {
+                    v.death
+                },
                 time: self.time,
             };
         } else if lv.goal.contains(self.ped.pos) {
@@ -134,6 +146,21 @@ impl World {
         }
         self.time += DT;
         &self.outcome
+    }
+
+    /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是綠或閃爍就算綠燈開始；
+    /// 站在人行道（不在斑馬線上）就重置。斑馬線外的車道上維持原狀。
+    fn track_crossing(&mut self) {
+        let pos = self.ped.pos;
+        if self.level.crosswalks.iter().any(|c| c.contains(pos)) {
+            if self.crossing_on_green.is_none() {
+                let light = self.ped_light();
+                self.crossing_on_green =
+                    Some(matches!(light, PedLight::Green | PedLight::Flashing));
+            }
+        } else if self.level.sidewalks.iter().any(|s| s.contains(pos)) {
+            self.crossing_on_green = None;
+        }
     }
 
     /// 累積實際經過的時間，以 DT 為單位推進，最多 MAX_SUBSTEPS 步；多的時間丟掉。
@@ -299,6 +326,7 @@ mod tests {
             seed: 42,
             warm_up: 0.0,
             start_yaw: 0.0,
+            ped_signal_posts: vec![],
         }
     }
 
@@ -328,6 +356,93 @@ mod tests {
                 break;
             }
         }
+    }
+
+    /// 行人從 (14.5, 10) 出發，沿 plan 走：每段 (目標 x, 何時可以出發)，到了就停；
+    /// 車道 x = 17 上的車不禮讓，行人最後站在車道中央直到被撞。
+    fn walk_plan(ped_green: (f32, f32), sidewalks: Vec<Rect>, plan: &[(f32, f32)]) -> Outcome {
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.signal.ped_green = ped_green;
+        lv.sidewalks = sidewalks;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        let mut leg = 0;
+        for _ in 0..secs(30.0) {
+            let Some(&(x, after)) = plan.get(leg) else {
+                break;
+            };
+            let dx = x - w.ped.pos.x;
+            let input = if w.time < after {
+                PedInput::default()
+            } else if dx.abs() <= 1.4 * DT {
+                leg += 1;
+                PedInput::default()
+            } else {
+                PedInput {
+                    forward: dx.signum(),
+                    ..PedInput::default()
+                }
+            };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+        while w.outcome == Outcome::Running && w.time < 60.0 {
+            w.step(&PedInput::default());
+        }
+        w.outcome
+    }
+
+    #[test]
+    fn entered_on_green_hit_on_red_is_short_green() {
+        // 綠燈 0–2 秒：行人 0.4 秒時踏上斑馬線（x 15），站到車道中央；第一台車最快 3 秒後才到。
+        let outcome = walk_plan((0.0, 2.0), vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::ShortGreen,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn entered_on_red_keeps_spawner_death() {
+        let outcome = walk_plan((59.0, 59.5), vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn returning_to_sidewalk_resets_crossing() {
+        // 綠燈時踏上斑馬線（x 15.5），退回人行道（x 14），紅燈後才再走進車道：算紅燈才踏上。
+        let sidewalk = rect(5.0, 8.0, 15.0, 12.0);
+        let outcome = walk_plan(
+            (0.0, 2.0),
+            vec![sidewalk],
+            &[(15.5, 0.0), (14.0, 0.0), (17.0, 5.0)],
+        );
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
     }
 
     #[test]

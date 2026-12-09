@@ -57,6 +57,22 @@ source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno
 period = "2026-12-09 查閱的現行條文"
 verified_on = "2026-12-09"
 
+[[facts]]
+id = "elderly-ped-share-2024"
+text = "2024 年 1 至 8 月行人死亡 228 人，65 歲以上占 73%，是最多的一群。"
+source_name = "交通部新聞稿（2024-10-30）"
+source_url = "https://www.motc.gov.tw/ch/app/news_list/view?module=news&id=14&serno=b7341046-ae72-490e-b722-581708addb5b"
+period = "2024 年 1 至 8 月"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "flashing-green-island-rule"
+text = "行人綠燈閃爍時，還沒進入道路的避免跨入；已經進入的應儘速通過，或停在道路中的交通島上。"
+source_name = "全國法規資料庫：道路交通標誌標線號誌設置規則第 207 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040014&flno=207"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
 [[deaths]]
 kind = "right_turn_no_yield"
 headlines = [
@@ -134,3 +150,19 @@ driver_lines = [
 ]
 fact_ids = ["arcade-is-sidewalk", "sidewalk-no-stopping", "obstruction-fine"]
 tip = "騎樓被堵住、只能走到車道時，先停下來回頭看後方來車，等一段空檔再繞出去，繞過就馬上回騎樓。"
+
+[[deaths]]
+kind = "short_green"
+headlines = [
+  "行人綠燈過不完八線道　交通局：請民眾加快腳步",
+  "綠燈 18 秒走 32 公尺　官員：用跑的就好",
+  "行人受困路中央　專家：安全島就是給你等的",
+]
+driver_lines = [
+  "幹！紅燈了還在路中間！",
+  "靠北，走那麼慢是在散步喔！",
+  "看三小，我綠燈了啦！",
+  "找死喔！不會站在安全島喔！",
+]
+fact_ids = ["elderly-ped-share-2024", "flashing-green-island-rule"]
+tip = "大路口一個綠燈走不完。綠燈開始閃，就停在中間的安全島，等下一個綠燈再走完另一半。"

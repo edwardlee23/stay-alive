@@ -15,11 +15,14 @@ pub const LEVEL2_RON: &str = include_str!("../../../assets/levels/02-left-turn.r
 /// 第 3 關的 RON 原文。
 pub const LEVEL3_RON: &str = include_str!("../../../assets/levels/03-arcade.ron");
 
+/// 第 4 關的 RON 原文。
+pub const LEVEL4_RON: &str = include_str!("../../../assets/levels/04-short-green.ron");
+
 /// 第 5 關的 RON 原文。
 pub const LEVEL5_RON: &str = include_str!("../../../assets/levels/05-no-signal.ron");
 
 /// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
-pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON];
+pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON];
 
 /// 關卡總數。
 pub fn level_count() -> usize {
@@ -127,9 +130,25 @@ pub struct LevelDef {
     /// 開局時行人的朝向（弧度）：0 朝東、逆時針為正；沒寫時朝東。
     #[serde(default)]
     pub start_yaw: f32,
+    /// 行人號誌桿的位置；空的話在每條斑馬線兩端各放一支。燈面朝向最近那條斑馬線的另一端。
+    #[serde(default)]
+    pub ped_signal_posts: Vec<V2>,
+}
+
+/// 人行道 s 與斑馬線 c 有一條邊貼在一起（且沿那條邊有重疊）。
+fn touches(s: &Rect, c: &Rect) -> bool {
+    let x_overlap = s.min.x < c.max.x && c.min.x < s.max.x;
+    let y_overlap = s.min.y < c.max.y && c.min.y < s.max.y;
+    (y_overlap && (s.max.x == c.min.x || s.min.x == c.max.x))
+        || (x_overlap && (s.max.y == c.min.y || s.min.y == c.max.y))
 }
 
 impl LevelDef {
+    /// 人行道 s 是不是中央安全島：與兩條以上斑馬線都相鄰。
+    pub fn is_island(&self, s: &Rect) -> bool {
+        self.crosswalks.iter().filter(|c| touches(s, c)).count() >= 2
+    }
+
     /// 行人走不過去的範圍：blocked 加上所有道具。
     pub fn walk_blocked(&self) -> Vec<Rect> {
         self.blocked
@@ -227,6 +246,9 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
     }
     if !lv.start_yaw.is_finite() {
         return invalid("開局朝向必須是有限數".into());
+    }
+    if let Some(i) = lv.ped_signal_posts.iter().position(|&p| !in_map(p)) {
+        return invalid(format!("行人號誌桿 {i} 不在地圖範圍內"));
     }
 
     let sig = &lv.signal;
@@ -372,6 +394,43 @@ mod tests {
                 "start_yaw = {bad}"
             );
         }
+    }
+
+    #[test]
+    fn only_median_is_island() {
+        let lv = load_level(LEVEL4_RON).unwrap();
+        let islands: Vec<&Rect> = lv.sidewalks.iter().filter(|s| lv.is_island(s)).collect();
+        assert_eq!(islands.len(), 1);
+        assert_eq!((islands[0].min.x, islands[0].max.x), (28.0, 30.0));
+        for text in [LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON] {
+            let lv = load_level(text).unwrap();
+            assert!(!lv.sidewalks.iter().any(|s| lv.is_island(s)), "{}", lv.id);
+        }
+    }
+
+    #[test]
+    fn ped_signal_posts_default_empty() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).expect("應該能載入");
+        assert!(
+            lv.ped_signal_posts.is_empty(),
+            "沒寫 ped_signal_posts 時預設空的"
+        );
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    ped_signal_posts: [(x: 12.0, y: 3.0)],",
+        );
+        assert_eq!(
+            load_level(&t).expect("應該能載入").ped_signal_posts,
+            vec![V2::new(12.0, 3.0)]
+        );
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    ped_signal_posts: [(x: 50.0, y: 3.0)],",
+        );
+        assert!(
+            matches!(load_level(&t), Err(LevelError::Invalid(_))),
+            "號誌桿在地圖外應該不合法"
+        );
     }
 
     #[test]
