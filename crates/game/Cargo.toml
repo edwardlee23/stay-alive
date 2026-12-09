@@ -13,3 +13,7 @@ bevy = "0.20.1"
 # 多數瀏覽器還沒有 WebGPU，網頁版改走 WebGL2。
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", features = ["webgl2"] }
+
+[dev-dependencies]
+stay-alive-core = { path = "../core" }
+ttf-parser = "0.25.1"
