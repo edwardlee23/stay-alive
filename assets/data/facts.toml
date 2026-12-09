@@ -59,10 +59,10 @@ verified_on = "2026-12-09"
 
 [[facts]]
 id = "elderly-ped-share-2024"
-text = "2024 年 1 至 8 月行人死亡 228 人，65 歲以上占 73%，是最多的一群。"
-source_name = "交通部新聞稿（2024-10-30）"
-source_url = "https://www.motc.gov.tw/ch/app/news_list/view?module=news&id=14&serno=b7341046-ae72-490e-b722-581708addb5b"
-period = "2024 年 1 至 8 月"
+text = "2024 年全國行人死亡 366 人，其中 65 歲以上 272 人，約占 74.3%。"
+source_name = "自由時報（2025-03-13）"
+source_url = "https://news.ltn.com.tw/news/society/paper/1696210"
+period = "2024 年全年"
 verified_on = "2026-12-09"
 
 [[facts]]
@@ -125,7 +125,7 @@ driver_lines = [
   "三小啦！紅燈還在走，眼睛放家裡喔？",
 ]
 fact_ids = ["ped-deaths-2024"]
-tip = "行人紅燈時，直行車不會停。等下一個綠燈，別賭秒數。"
+tip = "行人紅燈時，車子不會為你停，轉彎車也一樣。等下一個綠燈，別賭秒數。"
 
 [[deaths]]
 kind = "left_turn_no_yield"
@@ -156,7 +156,7 @@ driver_lines = [
   "找死喔！沒看到車這麼多喔？",
   "閃啦！要過不會等沒車喔！",
 ]
-fact_ids = ["unsignalized-crosswalk-rule", "no-yield-fine"]
+fact_ids = ["no-yield-share-2024h1", "unsignalized-crosswalk-rule", "no-yield-fine"]
 tip = "沒有號誌的斑馬線，車輛依法要停讓，但很多車不會停。等兩個方向都有空檔再走，走到路中間也要再看另一邊。"
 
 [[deaths]]
