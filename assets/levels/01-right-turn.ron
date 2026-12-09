@@ -79,7 +79,7 @@
             yield_chance: 1.0,
             signal_group: 1,
             stop_line: 44.0,
-            death: no_ped_signal,
+            death: jaywalk,
         ),
         // 主幹道北行（x = 23.5，東半）；停止線在斑馬線南側 y = 15（s = 50）
         (
@@ -90,7 +90,7 @@
             yield_chance: 1.0,
             signal_group: 1,
             stop_line: 50.0,
-            death: no_ped_signal,
+            death: jaywalk,
         ),
     ],
     seed: 1,
