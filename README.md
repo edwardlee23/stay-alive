@@ -30,7 +30,7 @@
 
 ## 開發
 
-需要 [rustup](https://rustup.rs/)；Rust 版本由 `rust-toolchain.toml` 釘在 1.100。
+需要 [rustup](https://rustup.rs/)；Rust 版本由 `rust-toolchain.toml` 釘在 1.100。Linux 另需 Bevy 的系統依賴：`sudo apt-get install libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`（Debian／Ubuntu）。
 
 ```bash
 cargo run -p stay-alive
