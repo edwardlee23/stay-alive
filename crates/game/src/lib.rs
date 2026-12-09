@@ -36,6 +36,7 @@ pub(crate) mod text {
     pub const PED_GREEN: &str = "行人綠燈";
     pub const PED_FLASHING: &str = "綠燈閃爍";
     pub const PED_RED: &str = "行人紅燈";
+    pub const PED_NONE: &str = "沒有行人號誌";
     pub const SECONDS: &str = "{} 秒";
     pub const DIGITS: &str = "0123456789.";
 
@@ -81,6 +82,7 @@ pub fn ui_strings() -> &'static [&'static str] {
         PED_GREEN,
         PED_FLASHING,
         PED_RED,
+        PED_NONE,
         SECONDS,
         DIGITS,
     ]

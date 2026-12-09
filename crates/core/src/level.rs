@@ -148,7 +148,7 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         return invalid("號誌週期必須大於 0".into());
     }
     let (pg0, pg1) = sig.ped_green;
-    if !(pg0 < pg1 && pg1 <= sig.cycle) {
+    if sig.ped_signal && !(pg0 < pg1 && pg1 <= sig.cycle) {
         return invalid("行人綠燈區間必須滿足 起點 < 終點 <= 週期".into());
     }
     for (i, g) in sig.car_groups.iter().enumerate() {
@@ -241,6 +241,26 @@ mod tests {
         }
         let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    warm_up: 45.0,");
         assert_eq!(load_level(&t).expect("應該能載入").warm_up, 45.0);
+    }
+
+    #[test]
+    fn always_green_group_is_valid() {
+        let t = text(0.5, 0, ROUTE2).replace(
+            "car_groups: [(green: (0.0, 20.0), yellow: 3.0)]",
+            "car_groups: [(green: (0.0, 60.0), yellow: 0.0)]",
+        );
+        assert!(load_level(&t).is_ok());
+    }
+
+    #[test]
+    fn ped_green_not_checked_without_ped_signal() {
+        let t = text(0.5, 0, ROUTE2).replace("ped_green: (0.0, 20.0),", "ped_green: (0.0, 0.0),");
+        assert!(matches!(load_level(&t), Err(LevelError::Invalid(_))));
+        let t = t.replace(
+            "ped_flash_last: 8.0,",
+            "ped_flash_last: 8.0,\n        ped_signal: false,",
+        );
+        assert!(load_level(&t).is_ok());
     }
 
     #[test]

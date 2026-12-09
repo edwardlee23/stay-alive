@@ -280,6 +280,7 @@ mod tests {
                 cycle: 60.0,
                 ped_green: (0.0, 60.0),
                 ped_flash_last: 8.0,
+                ped_signal: true,
                 car_groups: vec![CarPhase {
                     green: (0.0, 60.0),
                     yellow: 0.0,
@@ -358,6 +359,22 @@ mod tests {
             matches!(outcome, Outcome::Dead { .. }),
             "outcome = {outcome:?}"
         );
+    }
+
+    #[test]
+    fn yielding_car_stops_when_no_ped_signal() {
+        // 沒有行人號誌：行人視為有路權，會禮讓的車要停。
+        let mut lv = level(vec![lane(1.0)], far_goal());
+        lv.signal.ped_signal = false;
+        lv.signal.ped_green = (59.0, 59.5);
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(17.0, 10.0);
+        for _ in 0..secs(30.0) {
+            if *w.step(&PedInput::default()) != Outcome::Running {
+                break;
+            }
+        }
+        assert_eq!(w.outcome, Outcome::Running);
     }
 
     #[test]

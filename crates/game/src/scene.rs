@@ -337,7 +337,13 @@ fn spawn_signals(
     let seg_h = meshes.add(Cuboid::new(0.11, 0.03, 0.01));
     let seg_v = meshes.add(Cuboid::new(0.03, 0.11, 0.01));
 
-    for cw in &world.0.level.crosswalks {
+    // 沒有行人號誌的路口不放行人號誌桿。
+    let crosswalks: &[_] = if world.0.level.signal.ped_signal {
+        &world.0.level.crosswalks
+    } else {
+        &[]
+    };
+    for cw in crosswalks {
         let d = cw.max - cw.min;
         // (位置, 燈面朝向)：燈面朝向斑馬線另一端，給對面的行人看。
         let ends = if d.x >= d.y {
@@ -449,6 +455,7 @@ fn show_ped_signal(
             PedLight::Green => lamp.green,
             PedLight::Flashing => lamp.green && blink_on,
             PedLight::Red => !lamp.green,
+            PedLight::Off => false,
         };
         let want = match (on, lamp.green) {
             (false, _) => &mats.off,

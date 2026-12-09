@@ -173,6 +173,7 @@ fn update_signal(
         PedLight::Flashing if blink_on => (Color::srgb(0.1, 0.85, 0.3), text::PED_FLASHING),
         PedLight::Flashing => (Color::srgb(0.05, 0.2, 0.08), text::PED_FLASHING),
         PedLight::Red => (Color::srgb(0.9, 0.1, 0.08), text::PED_RED),
+        PedLight::Off => (Color::srgb(0.4, 0.4, 0.4), text::PED_NONE),
     };
     for mut c in &mut icon {
         c.set_if_neq(BackgroundColor(color));
