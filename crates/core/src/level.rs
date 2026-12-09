@@ -36,7 +36,7 @@ pub fn level_count() -> usize {
     LEVELS.len()
 }
 
-/// 第 `index` 關（0 起算）的編號：關卡 id 開頭的兩位數，例如 "05-no-signal" 是 5。
+/// 第 `index` 關（0 起算）的編號：關卡 id 開頭連續的數字（不限位數），例如 "05-no-signal" 是 5、"10-x" 是 10。
 pub fn level_number_at(index: usize) -> Option<u32> {
     id_number(&load_level_at(index).ok()?.id)
 }
