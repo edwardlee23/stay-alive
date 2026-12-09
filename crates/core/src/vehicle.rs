@@ -6,7 +6,8 @@ use crate::level::{Spawner, VehicleKind};
 use crate::signal::CarLight;
 
 const ACCEL: f32 = 3.0;
-const MAX_DECEL: f32 = 6.0;
+/// 最大減速度（公尺/秒²）。
+pub const MAX_DECEL: f32 = 6.0;
 /// 號誌：離停止線多近才開始考慮停（公尺）。
 const SIGNAL_LOOKAHEAD: f32 = 20.0;
 /// 黃燈：已經在煞車的車，判斷「停不住」時多給的容差（公尺），避免先煞再加速。
@@ -18,7 +19,7 @@ const YIELD_MARGIN: f32 = 1.5;
 /// 禮讓：行人在斑馬線外多少公尺內仍算要過馬路。
 const PED_NEAR: f32 = 1.0;
 /// 跟車：停在前車車尾後多遠（公尺）。
-const FOLLOW_GAP: f32 = 2.0;
+pub const FOLLOW_GAP: f32 = 2.0;
 
 /// 路線總長。
 pub fn route_len(route: &[V2]) -> f32 {

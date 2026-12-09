@@ -41,7 +41,7 @@ struct Run {
 
 /// 全知機器人：暖機後，等到綠燈還夠久、斑馬線附近沒有行駛中的車才出發
 /// （停在停止線等候的車不算），先到斑馬線西端再直走到終點中心；
-/// 途中有不禮讓的車離自己不到 6 公尺就停步。
+/// 途中有行駛中（speed > 0.5）的不禮讓車離自己不到 6 公尺就停步，停著排隊的車不算。
 fn robot_plays(seed: u64) -> Run {
     let mut lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
     lv.seed = seed;
@@ -84,7 +84,7 @@ fn robot_plays(seed: u64) -> Run {
             let danger = w
                 .vehicles
                 .iter()
-                .any(|v| !v.yields && circle_hits_obb(w.ped.pos, 6.0, &v.obb()));
+                .any(|v| v.speed > 0.5 && !v.yields && circle_hits_obb(w.ped.pos, 6.0, &v.obb()));
             if let Some(&target) = waypoints.get(next) {
                 let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
                 input.turn = turn;

@@ -6,7 +6,7 @@ use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
 use crate::signal::PedLight;
-use crate::vehicle::{Vehicle, VehicleCtx};
+use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx};
 use crate::vision::can_see;
 
 /// 固定模擬步長（秒）。
@@ -14,7 +14,8 @@ pub const DT: f32 = 1.0 / 60.0;
 /// advance 一次最多跑幾個步長；落後更多的時間直接丟掉。
 pub const MAX_SUBSTEPS: u32 = 10;
 
-/// 同一個產生器的上一台車，車尾要離開路線起點多遠才放下一台（公尺）。
+/// 同一路線上的車，車尾至少要離開路線起點多遠才放下一台（公尺）。
+/// 新車以巡航速度出現，所以實際還要加上它的煞停距離，才停得住在前車後方。
 const SPAWN_CLEARANCE: f32 = 2.0;
 /// 速度低於此值（公尺/秒）視為停下，可以和駕駛對上眼。
 const STOPPED_SPEED: f32 = 0.5;
@@ -41,6 +42,8 @@ pub struct World {
     next_spawn: Vec<f32>,
     /// vehicles\[i\] 來自哪個產生器。
     vehicle_spawner: Vec<usize>,
+    /// 每個產生器的路線編號：路線點列相同的產生器共用同一個編號，車輛只跟同路線的前車。
+    route_id: Vec<usize>,
     /// advance 尚未消化的時間。
     acc: f32,
 }
@@ -53,6 +56,17 @@ impl World {
             .iter()
             .map(|sp| rng.range(sp.interval.0, sp.interval.1))
             .collect();
+        let route_id = level
+            .spawners
+            .iter()
+            .map(|sp| {
+                level
+                    .spawners
+                    .iter()
+                    .position(|o| o.route == sp.route)
+                    .unwrap_or_default()
+            })
+            .collect();
         let ped = Pedestrian::new(level.start, 0.0, profile);
         World {
             level,
@@ -63,6 +77,7 @@ impl World {
             rng,
             next_spawn,
             vehicle_spawner: Vec::new(),
+            route_id,
             acc: 0.0,
         }
     }
@@ -134,18 +149,21 @@ impl World {
         self.vehicle_visible(i) && (v.braking || v.speed < STOPPED_SPEED)
     }
 
-    /// 到時間的產生器放車；同產生器上一台還沒離開起點就延到下一步。
+    /// 到時間的產生器放車；同路線上有車離起點太近（新車停不住）就延到下一步。
     fn spawn(&mut self) {
         for (i, sp) in self.level.spawners.iter().enumerate() {
             if self.time < self.next_spawn[i] {
                 continue;
             }
-            let last = self
-                .vehicle_spawner
+            let route = self.route_id[i];
+            let clearance = SPAWN_CLEARANCE
+                .max(FOLLOW_GAP + sp.speed * sp.speed / (2.0 * MAX_DECEL) + sp.speed * DT);
+            let blocked = self
+                .vehicles
                 .iter()
-                .rposition(|&k| k == i)
-                .map(|j| self.vehicles[j].back_s());
-            if last.is_some_and(|b| b < SPAWN_CLEARANCE) {
+                .zip(&self.vehicle_spawner)
+                .any(|(v, &k)| self.route_id[k] == route && v.back_s() < clearance);
+            if blocked {
                 continue;
             }
             let yields = self.rng.next_f32() < sp.yield_chance;
@@ -155,19 +173,31 @@ impl World {
         }
     }
 
-    /// 每台車依自己的號誌群組與同產生器前車推進，再移除開完路線的車。
+    /// 每台車依自己的號誌群組與同路線上最近的前車推進，再移除開完路線的車。
     fn drive(&mut self) {
         let lv = &self.level;
-        let mut leader_back: Vec<Option<f32>> = vec![None; lv.spawners.len()];
-        for (v, &k) in self.vehicles.iter_mut().zip(&self.vehicle_spawner) {
+        // 先記下這一步開始時每台車的路線與位置，前車一律用步進前的狀態。
+        let snapshot: Vec<(usize, f32, f32)> = self
+            .vehicles
+            .iter()
+            .zip(&self.vehicle_spawner)
+            .map(|(v, &k)| (self.route_id[k], v.s, v.back_s()))
+            .collect();
+        for (i, v) in self.vehicles.iter_mut().enumerate() {
+            let (route, s, _) = snapshot[i];
+            let leader_back = snapshot
+                .iter()
+                .enumerate()
+                .filter(|&(j, &(r, sj, _))| j != i && r == route && sj > s)
+                .min_by(|a, b| a.1.1.total_cmp(&b.1.1))
+                .map(|(_, &(_, _, back))| back);
             let ctx = VehicleCtx {
                 light: lv.signal.car(v.signal_group, self.time),
                 ped_pos: self.ped.pos,
                 crosswalks: &lv.crosswalks,
-                leader_back: leader_back[k],
+                leader_back,
             };
             v.step(DT, &ctx);
-            leader_back[k] = Some(v.back_s());
         }
         let mut keep = self.vehicles.iter().map(|v| !v.finished());
         self.vehicle_spawner.retain(|_| keep.next().unwrap_or(true));
@@ -328,6 +358,60 @@ mod tests {
         for (va, vb) in a.vehicles.iter().zip(&b.vehicles) {
             assert_eq!(va.s, vb.s);
         }
+    }
+
+    #[test]
+    fn different_spawners_on_same_route_queue_without_overlap() {
+        // 汽車紅燈停在停止線；同一路線的機車是另一個產生器、號誌永遠綠燈，
+        // 只能因為前車而停。
+        let route = vec![V2::new(-10.0, 20.0), V2::new(100.0, 20.0)];
+        let car = Spawner {
+            kind: VehicleKind::Car,
+            route: route.clone(),
+            speed: 9.0,
+            interval: (1.0, 2.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 40.0,
+            death: DeathKind::RightTurnNoYield,
+        };
+        let scooter = Spawner {
+            kind: VehicleKind::Scooter,
+            speed: 11.0,
+            signal_group: 1,
+            ..car.clone()
+        };
+        let mut lv = level(vec![car, scooter], far_goal());
+        lv.signal.car_groups = vec![
+            // 汽車這組在測試的 30 秒內都是紅燈。
+            CarPhase {
+                green: (59.0, 59.5),
+                yellow: 0.0,
+            },
+            CarPhase {
+                green: (0.0, 60.0),
+                yellow: 0.0,
+            },
+        ];
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(30.0) {
+            w.step(&PedInput::default());
+            let mut spans: Vec<(f32, f32)> = w.vehicles.iter().map(|v| (v.back_s(), v.s)).collect();
+            spans.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for pair in spans.windows(2) {
+                assert!(
+                    pair[1].1 <= pair[0].0 + 1e-3,
+                    "t = {}：車身重疊 {:?}",
+                    w.time,
+                    spans
+                );
+            }
+        }
+        let stopped_scooter = w
+            .vehicles
+            .iter()
+            .any(|v| v.kind == VehicleKind::Scooter && v.speed < 0.05);
+        assert!(stopped_scooter, "機車應該停在前車後方");
     }
 
     #[test]
