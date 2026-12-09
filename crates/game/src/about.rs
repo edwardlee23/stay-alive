@@ -11,7 +11,7 @@ use stay_alive_core::facts::Fact;
 /// 每頁幾筆數據。
 pub const ABOUT_PER_PAGE: usize = 3;
 
-/// 目前翻到第幾頁（0 起算）。每次進入關於頁都從第 1 頁開始。
+/// 目前翻到第幾頁（0 起算）。離開關於頁時歸零，每次進入都從第 1 頁開始。
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AboutPage(pub usize);
 
@@ -38,7 +38,8 @@ pub(crate) fn plugin(app: &mut App) {
                 about_keys.run_if(in_state(AppState::About)),
             ),
         )
-        .add_systems(OnEnter(AppState::About), reset_page);
+        // 離開時歸零：下次進入時 spawn_about 一定讀到第 1 頁，不必在進入後再重畫一次。
+        .add_systems(OnExit(AppState::About), reset_page);
 }
 
 /// 畫面層：關於頁的內容。

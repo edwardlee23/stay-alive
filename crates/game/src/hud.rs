@@ -98,7 +98,7 @@ fn spawn_level_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWo
             Visibility::Hidden,
         ))
         .with_child((
-            Text::new(world.0.level.title.clone()),
+            Text::new(world.0.level().title.clone()),
             font.at(22.0),
             TextColor(Color::WHITE),
         ));
@@ -289,7 +289,7 @@ fn bubble(vehicle: u64) -> impl Bundle {
 
 /// 行人在不在會被罵的地方：只罵站在斑馬線或車道上的人，人行道上的不罵。
 fn swear_allowed(w: &World) -> bool {
-    !w.level.sidewalks.iter().any(|r| r.contains(w.ped.pos))
+    !w.level().sidewalks.iter().any(|r| r.contains(w.ped.pos))
 }
 
 /// 隨機挑一句。
