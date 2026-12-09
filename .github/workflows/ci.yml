@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # 只取消同一個 PR 的舊 run；push 到 main 的 run 不互相取消。
+  # PR 共用一個 group，新 push 取消舊 run；push 到 main 時每個 commit 各自一個 group，
+  # 排隊中的 run 也不會被取消。
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

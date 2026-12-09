@@ -1,0 +1,23 @@
+name: 危險型態提案
+description: 提議一種真實存在的台灣路口危險型態做成新關卡
+labels: ["type: feature"]
+body:
+  - type: textarea
+    id: hazard
+    attributes:
+      label: 危險型態
+      description: 這種危險在路口怎麼發生，行人會遇到什麼
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: 數據或法規來源
+      description: 官方統計、法規條文或可查證的報導連結。不要附真實事故個案或死者資訊
+    validations:
+      required: true
+  - type: textarea
+    id: gameplay
+    attributes:
+      label: 玩法想法
+      description: 玩家要怎麼察覺並避開這種危險（可留白）
