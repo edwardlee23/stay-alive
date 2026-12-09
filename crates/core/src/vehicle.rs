@@ -78,11 +78,14 @@ pub struct Vehicle {
     pub stop_line: f32,
     pub death: DeathKind,
     pub braking: bool,
+    /// 後軸點（地面座標）。只有有軸距的車會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
+    /// 轉彎時因此切到彎道內側。沒有軸距的車不使用這個欄位。
+    pub rear: V2,
 }
 
 impl Vehicle {
     pub fn from_spawner(sp: &Spawner, yields: bool) -> Vehicle {
-        Vehicle {
+        let mut v = Vehicle {
             id: 0,
             kind: sp.kind,
             route: sp.route.clone(),
@@ -94,12 +97,39 @@ impl Vehicle {
             stop_line: sp.stop_line,
             death: sp.death,
             braking: false,
+            rear: V2::default(),
+        };
+        // 生車時後軸放在前軸沿路線往後一個軸距處。
+        if let Some(wb) = v.kind.wheelbase() {
+            v.rear = point_at(&v.route, v.s - v.front_overhang(wb) - wb).0;
         }
+        v
+    }
+
+    /// 前懸：前保險桿到前軸的距離。
+    fn front_overhang(&self, wheelbase: f32) -> f32 {
+        self.kind.half_extents().x - wheelbase / 2.0
+    }
+
+    /// 前軸點（地面座標），沿路線走；沒有軸距的車回 None。
+    pub fn front_axle(&self) -> Option<V2> {
+        let wb = self.kind.wheelbase()?;
+        Some(point_at(&self.route, self.s - self.front_overhang(wb)).0)
     }
 
     /// 車身中心與車頭方向。
+    /// 有軸距的車：方向是後軸指向前軸，中心由兩軸位置與前後懸推得；
+    /// 其他車：中心沿路線、方向取路線切線。
     pub fn pose(&self) -> (V2, f32) {
-        point_at(&self.route, self.s - self.kind.half_extents().x)
+        let half = self.kind.half_extents();
+        let (Some(wb), Some(front)) = (self.kind.wheelbase(), self.front_axle()) else {
+            return point_at(&self.route, self.s - half.x);
+        };
+        let dir = (front - self.rear).norm();
+        let front_oh = self.front_overhang(wb);
+        let rear_oh = 2.0 * half.x - wb - front_oh;
+        let center = (front + self.rear) * 0.5 + dir * ((front_oh - rear_oh) / 2.0);
+        (center, dir.angle())
     }
 
     pub fn obb(&self) -> Obb {
@@ -212,6 +242,13 @@ impl Vehicle {
                 self.speed = 0.0;
             }
             _ => self.s = next,
+        }
+        // 後軸朝新的前軸點拉近，保持軸距。
+        if let (Some(wb), Some(front)) = (self.kind.wheelbase(), self.front_axle()) {
+            let d = front - self.rear;
+            if d.len() > 0.0 {
+                self.rear = front - d.norm() * wb;
+            }
         }
     }
 }
@@ -414,6 +451,100 @@ mod tests {
             assert!(v.speed >= 9.0 - 1e-4);
         });
         assert!(near.s > 25.0);
+    }
+
+    /// 由西往東開來、半徑 10 m 的 90° 右轉，轉完往南；回傳路線與轉彎圓心。
+    fn right_turn_route() -> (Vec<V2>, V2) {
+        let center = V2::new(0.0, -10.0);
+        let mut r = vec![V2::new(-40.0, 0.0)];
+        for i in 0..=90 {
+            let t = (i as f32).to_radians();
+            r.push(center + V2::new(t.sin(), t.cos()) * 10.0);
+        }
+        r.push(V2::new(10.0, -50.0));
+        (r, center)
+    }
+
+    fn vehicle_on(kind: VehicleKind, route: Vec<V2>) -> Vehicle {
+        let sp = Spawner {
+            kind,
+            route,
+            speed: 5.0,
+            interval: (4.0, 9.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 1000.0,
+            death: DeathKind::RightTurnNoYield,
+        };
+        Vehicle::from_spawner(&sp, false)
+    }
+
+    fn green_ctx() -> VehicleCtx<'static> {
+        VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
+            crosswalks: &[],
+            leader_back: None,
+        }
+    }
+
+    #[test]
+    fn bus_rear_cuts_inside_on_right_turn() {
+        let (r, center) = right_turn_route();
+        let mut v = vehicle_on(VehicleKind::Bus, r);
+        let ctx = green_ctx();
+        let (mut front_min, mut rear_min) = (f32::MAX, f32::MAX);
+        let mut steps = 0;
+        while !v.finished() {
+            v.step(DT, &ctx);
+            let front = v.front_axle().expect("Bus 有軸距");
+            front_min = front_min.min((front - center).len());
+            rear_min = rear_min.min((v.rear - center).len());
+            // 兩軸距離維持軸距。
+            assert!(((front - v.rear).len() - 7.0).abs() < 1e-3);
+            steps += 1;
+            assert!(steps < 100_000, "沒開完路線");
+        }
+        assert!(
+            rear_min < front_min - 2.0,
+            "front_min = {front_min}, rear_min = {rear_min}"
+        );
+    }
+
+    #[test]
+    fn bus_straight_has_no_offtracking() {
+        let mut v = vehicle_on(VehicleKind::Bus, route());
+        let ctx = green_ctx();
+        while !v.finished() {
+            v.step(DT, &ctx);
+            let front = v.front_axle().expect("Bus 有軸距");
+            assert!((v.rear.y - front.y).abs() < 0.01, "rear = {:?}", v.rear);
+            let obb = v.obb();
+            assert!(obb.angle.abs() < 1e-3, "angle = {}", obb.angle);
+        }
+    }
+
+    #[test]
+    fn car_pose_unchanged() {
+        let (r, _) = right_turn_route();
+        let mut v = vehicle_on(VehicleKind::Car, r.clone());
+        assert_eq!(VehicleKind::Car.wheelbase(), None);
+        assert!(v.front_axle().is_none());
+        let ctx = green_ctx();
+        while !v.finished() {
+            v.step(DT, &ctx);
+            let half = v.kind.half_extents();
+            let (center, angle) = point_at(&r, v.s - half.x);
+            assert_eq!(
+                v.obb(),
+                Obb {
+                    center,
+                    half,
+                    angle
+                }
+            );
+        }
     }
 
     #[test]

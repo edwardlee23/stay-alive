@@ -66,6 +66,15 @@ impl VehicleKind {
             VehicleKind::Bus => V2::new(6.0, 1.25),
         }
     }
+
+    /// 前後軸距（公尺）。有軸距的車轉彎時後輪走在前輪內側（內輪差）；
+    /// None 表示車身短到內輪差可忽略，車身直接貼著路線走。
+    pub fn wheelbase(self) -> Option<f32> {
+        match self {
+            VehicleKind::Bus => Some(7.0),
+            VehicleKind::Car | VehicleKind::Scooter => None,
+        }
+    }
 }
 
 /// 車輛產生器：沿固定路線，每隔一段隨機時間放出一台車。
