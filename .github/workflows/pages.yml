@@ -47,9 +47,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # 所有寫入 gh-pages 的 job 共用一個 group，依序執行，不取消進行中的部署。
+    # 同一個 PR（或 main）的部署與清理依序執行，不取消進行中的部署。單一 group 只有一個
+    # pending 位置，排隊的 cleanup 會被別的 PR 擠掉，所以按 PR 分 group；跨 PR 同時推送
+    # gh-pages 靠 force: false 的 rebase 重試。
     concurrency:
-      group: pages
+      group: pages-${{ github.event.pull_request.number || 'main' }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -59,7 +61,21 @@ jobs:
         with:
           name: dist
           path: dist
-      - uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
+      # build 可能跑很久，期間 PR 已關閉、cleanup 已刪掉 pr-<編號>/ 的話，
+      # 不要再部署回去（main 部署保留 pr-*，之後沒人會清）。
+      - name: 確認 PR 仍開著
+        id: pr
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.number }}
+        run: |
+          state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .state)
+          echo "PR #$PR_NUMBER：$state"
+          if [ "$state" = open ]; then echo "open=true" >> "$GITHUB_OUTPUT"; fi
+      - if: github.event_name == 'push' || steps.pr.outputs.open == 'true'
+        uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
         with:
           folder: dist
           # main 放根目錄（空字串）並保留各 PR 的預覽；PR 只動自己的子目錄。
@@ -69,7 +85,7 @@ jobs:
           force: false
           attempt-limit: 10
       - name: 在 PR 留預覽連結（更新同一則）
-        if: github.event_name == 'pull_request'
+        if: steps.pr.outputs.open == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -97,7 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: pages
+      group: pages-${{ github.event.pull_request.number || 'main' }}
       cancel-in-progress: false
     permissions:
       contents: write
