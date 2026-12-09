@@ -12,7 +12,7 @@ mod vehicles;
 use bevy::prelude::*;
 
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
-pub use sim_plugin::{Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
+pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
 
 /// 介面上寫死的文字。

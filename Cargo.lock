@@ -5016,6 +5016,7 @@ dependencies = [
  "bevy",
  "stay-alive-core",
  "ttf-parser",
+ "web-sys",
 ]
 
 [[package]]

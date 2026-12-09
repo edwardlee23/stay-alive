@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
-use stay_alive::{AppState, PedInputRes, SimPlugin, SimWorld};
+use stay_alive::{AppState, CursorLocked, PedInputRes, SimPlugin, SimWorld};
 use stay_alive_core::geom::angle_diff;
 use stay_alive_core::sim::DT;
 use std::time::Duration;
@@ -80,4 +80,27 @@ fn focus_loss_pauses() {
         app.update();
     }
     assert_eq!(sim_time(&app), t);
+}
+
+#[test]
+fn cursor_unlock_pauses() {
+    let mut app = app();
+    enter_playing(&mut app);
+    app.update();
+    // 網頁版：瀏覽器自己解除了 pointer lock（玩家按 Esc），頁面不一定收到按鍵。
+    app.world_mut().resource_mut::<CursorLocked>().0 = false;
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    let t = sim_time(&app);
+    for _ in 0..60 {
+        app.update();
+    }
+    assert_eq!(sim_time(&app), t);
+    // 繼續遊玩時視為重新鎖定，不會立刻又暫停。
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Playing);
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Playing);
 }

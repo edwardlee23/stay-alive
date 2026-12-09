@@ -26,6 +26,39 @@ pub(crate) fn plugin(app: &mut App) {
     )
     .add_systems(OnEnter(AppState::Playing), lock_cursor)
     .add_systems(OnExit(AppState::Playing), release_cursor);
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(
+        Update,
+        web::track_pointer_lock.run_if(in_state(AppState::Playing)),
+    );
+}
+
+/// 網頁版：瀏覽器在玩家按 Esc 時會自己解除 pointer lock，這個按鍵不一定送到頁面，
+/// Bevy 也不會更新 CursorOptions 或發失焦事件，所以直接看 document.pointerLockElement。
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use crate::sim_plugin::CursorLocked;
+    use crate::state::AppState;
+    use bevy::prelude::*;
+
+    /// 鎖定是非同步的：進入遊玩後要先看到鎖上，之後變成沒鎖才算被解除。
+    pub fn track_pointer_lock(
+        mut locked: ResMut<CursorLocked>,
+        mut seen_locked: Local<bool>,
+        mut entered: MessageReader<StateTransitionEvent<AppState>>,
+    ) {
+        if entered.read().any(|t| t.entered == Some(AppState::Playing)) {
+            *seen_locked = false;
+        }
+        let now = web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.pointer_lock_element().is_some());
+        if now {
+            *seen_locked = true;
+        } else if *seen_locked {
+            locked.0 = false;
+        }
+    }
 }
 
 fn round_over(state: Res<State<AppState>>) -> bool {

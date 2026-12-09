@@ -20,6 +20,17 @@ pub struct PedInputRes(pub PedInput);
 #[derive(Resource)]
 pub struct Facts(pub FactBook);
 
+/// 游標目前是否鎖定在遊戲裡。網頁版由畫面層依瀏覽器的 pointer lock 狀態更新；
+/// 遊玩中變成 false（例如瀏覽器在玩家按 Esc 時自己解除鎖定）就暫停。
+#[derive(Resource)]
+pub struct CursorLocked(pub bool);
+
+impl Default for CursorLocked {
+    fn default() -> Self {
+        CursorLocked(true)
+    }
+}
+
 /// 推進模擬的系統；讀輸入的系統排在它前面，畫面同步排在它後面。
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SimStep;
@@ -38,14 +49,17 @@ impl Plugin for SimPlugin {
         app.init_state::<AppState>()
             .add_message::<WindowFocused>()
             .init_resource::<PedInputRes>()
+            .init_resource::<CursorLocked>()
             .init_resource::<Round>()
             .insert_resource(SimWorld(new_world(0)))
             .insert_resource(Facts(book))
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(
                 PreUpdate,
-                pause_on_focus_loss.run_if(in_state(AppState::Playing)),
+                (pause_on_focus_loss, pause_on_cursor_unlock).run_if(in_state(AppState::Playing)),
             )
+            // 進入遊玩時游標會重新鎖定（網頁版要等瀏覽器回應），先視為已鎖定。
+            .add_systems(OnEnter(AppState::Playing), assume_cursor_locked)
             .add_systems(
                 Update,
                 advance_world
@@ -98,6 +112,16 @@ fn advance_world(
         Outcome::Running => {}
         Outcome::Dead { .. } => next.set(AppState::Dead),
         Outcome::Cleared { .. } => next.set(AppState::Cleared),
+    }
+}
+
+fn assume_cursor_locked(mut locked: ResMut<CursorLocked>) {
+    locked.0 = true;
+}
+
+fn pause_on_cursor_unlock(locked: Res<CursorLocked>, mut next: ResMut<NextState<AppState>>) {
+    if !locked.0 {
+        next.set(AppState::Paused);
     }
 }
 
