@@ -32,7 +32,7 @@ pub enum Outcome {
 #[derive(Clone, Debug)]
 pub struct World {
     pub level: LevelDef,
-    /// 開局後經過的模擬時間（秒），也是號誌的循環時間。
+    /// 模擬時間（秒），也是號誌的循環時間；開局時等於 level.warm_up。
     pub time: f32,
     pub ped: Pedestrian,
     pub vehicles: Vec<Vehicle>,
@@ -70,7 +70,7 @@ impl World {
             })
             .collect();
         let ped = Pedestrian::new(level.start, 0.0, profile);
-        World {
+        let mut world = World {
             level,
             time: 0.0,
             ped,
@@ -82,7 +82,22 @@ impl World {
             route_id,
             next_vehicle_id: 0,
             acc: 0.0,
+        };
+        world.warm_up();
+        world
+    }
+
+    /// 開局前空跑 level.warm_up 秒：號誌、生車與車輛行駛照常推進，行人不移動、不碰撞、
+    /// 不判定結果。行人此時不在場，所以暖機中車輛不為行人禮讓，車流只受號誌與前車影響。
+    /// 結束時 time 剛好等於 warm_up。
+    fn warm_up(&mut self) {
+        let n = (self.level.warm_up / DT).round() as usize;
+        for i in 0..n {
+            self.time = i as f32 * DT;
+            self.spawn();
+            self.drive(false);
         }
+        self.time = self.level.warm_up;
     }
 
     /// 前進一個 DT；已分出結果就什麼都不做。
@@ -93,7 +108,7 @@ impl World {
         let lv = &self.level;
         self.ped.step(DT, input, lv.size, &lv.blocked);
         self.spawn();
-        self.drive();
+        self.drive(true);
 
         let lv = &self.level;
         let r = self.ped.profile.radius;
@@ -180,7 +195,8 @@ impl World {
     }
 
     /// 每台車依自己的號誌群組與同路線上最近的前車推進，再移除開完路線的車。
-    fn drive(&mut self) {
+    /// ped_present 為 false（暖機）時，車輛不為行人禮讓。
+    fn drive(&mut self, ped_present: bool) {
         let lv = &self.level;
         let ped_light = self.ped_light();
         // 先記下這一步開始時每台車的路線與位置，前車一律用步進前的狀態。
@@ -201,7 +217,7 @@ impl World {
             let ctx = VehicleCtx {
                 light: lv.signal.car(v.signal_group, self.time),
                 ped_pos: self.ped.pos,
-                ped_has_right_of_way: ped_light != PedLight::Red,
+                ped_has_right_of_way: ped_present && ped_light != PedLight::Red,
                 crosswalks: &lv.crosswalks,
                 leader_back,
             };
@@ -266,6 +282,7 @@ mod tests {
             },
             spawners,
             seed: 42,
+            warm_up: 0.0,
         }
     }
 
@@ -470,6 +487,35 @@ mod tests {
             }
         }
         assert!(distinct > 5, "60 秒內應該出現多台車，只有 {distinct}");
+    }
+
+    #[test]
+    fn warm_up_runs_traffic_without_pedestrian() {
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.warm_up = 10.0;
+        // 行人起點直接放在車道中央：暖機時行人不參與碰撞，也不會被判死。
+        lv.start = V2::new(17.0, 10.0);
+        let w = World::new(lv, Profile::ADULT);
+        assert_eq!(w.time, 10.0);
+        assert_eq!(w.outcome, Outcome::Running);
+        assert_eq!(w.ped.pos, V2::new(17.0, 10.0), "暖機時行人不該移動");
+        assert!(!w.vehicles.is_empty(), "暖機後應該已經有車");
+        assert!(
+            w.vehicles.iter().any(|v| v.s > 20.0),
+            "暖機時車輛應該在路線上行駛"
+        );
+    }
+
+    #[test]
+    fn warm_up_is_reproducible() {
+        let mut lv = level(vec![lane(0.5)], far_goal());
+        lv.warm_up = 7.5;
+        let a = World::new(lv.clone(), Profile::ADULT);
+        let b = World::new(lv, Profile::ADULT);
+        assert_eq!(a.vehicles.len(), b.vehicles.len());
+        for (va, vb) in a.vehicles.iter().zip(&b.vehicles) {
+            assert_eq!(va.s, vb.s);
+        }
     }
 
     #[test]

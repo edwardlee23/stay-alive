@@ -227,10 +227,11 @@ fn death_sequence(
 }
 
 fn spawn_cleared(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
+    // 模擬時間從關卡暖機秒數起算；過關時間只算玩家實際玩的部分。
     let time = match world.0.outcome {
         Outcome::Cleared { time } => time,
         _ => world.0.time,
-    };
+    } - world.0.level.warm_up;
     commands
         .spawn((DespawnOnExit(AppState::Cleared), overlay(0.7)))
         .with_children(|p| {

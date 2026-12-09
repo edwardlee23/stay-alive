@@ -39,16 +39,17 @@ fn enter_playing(app: &mut App) {
 fn enters_playing_and_runs() {
     let mut app = app();
     enter_playing(&mut app);
+    let start = sim_time(&app);
     for _ in 0..60 {
         app.update();
     }
-    assert!(sim_time(&app) > 0.9, "time = {}", sim_time(&app));
+    assert!(sim_time(&app) - start > 0.9, "time = {}", sim_time(&app));
 }
 
 /// 從遊玩中走到右轉車道上等著被撞，直到進入死亡狀態。
 fn die(app: &mut App) {
-    // 先轉向東（面對斑馬線），再往前走到右轉車道中央（x = 16.5）站著不動。
-    // 一路直走會在第 773 次 update 走到對面過關，所以停在車道上等不禮讓的車。
+    // 先轉向東（面對斑馬線），再往前走到右轉車道中央（x = 16.5）站著不動等車撞。
+    // 開局是暖機後的行人紅燈，主幹道南行車也走 x = 16.5，站在車道上很快就會被撞。
     let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
     app.world_mut().resource_mut::<PedInputRes>().0.turn = angle_diff(0.0, yaw);
     app.update();
@@ -75,15 +76,16 @@ fn retry_after_death_starts_a_new_world() {
     let mut app = app();
     enter_playing(&mut app);
     die(&mut app);
+    let warm_up = app.world().resource::<SimWorld>().0.level.warm_up;
     let died_at = sim_time(&app);
-    assert!(died_at > 1.0, "time = {died_at}");
+    assert!(died_at - warm_up > 1.0, "time = {died_at}");
     let round = app.world().resource::<Round>().0;
     enter_playing(&mut app);
     let w = &app.world().resource::<SimWorld>().0;
     assert_eq!(w.outcome, Outcome::Running);
     assert!(
-        w.time <= 2.0 * DT,
-        "新的一局應該從 0 開始，time = {}",
+        w.time - warm_up <= 2.0 * DT,
+        "新的一局應該從暖機結束（{warm_up} 秒）開始，time = {}",
         w.time
     );
     assert_eq!(app.world().resource::<Round>().0, round + 1);

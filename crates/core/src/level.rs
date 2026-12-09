@@ -65,6 +65,10 @@ pub struct LevelDef {
     pub signal: SignalPlan,
     pub spawners: Vec<Spawner>,
     pub seed: u64,
+    /// 開局前先空跑幾秒（秒，>= 0）：號誌、生車與車輛行駛照常推進，行人不參與。
+    /// 玩家一開局看到的就是已經建立的車流，而不是空路。
+    #[serde(default)]
+    pub warm_up: f32,
 }
 
 /// 載入關卡失敗的原因。
@@ -117,6 +121,10 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
     }
     if blocked_at(goal_center) {
         return invalid("終點中心在不可通行區域內".into());
+    }
+
+    if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
+        return invalid("暖機秒數必須是 >= 0 的有限數".into());
     }
 
     let sig = &lv.signal;
@@ -202,6 +210,21 @@ mod tests {
         let lv = load_level(&text(0.5, 0, ROUTE2)).expect("應該能載入");
         assert_eq!(lv.spawners.len(), 1);
         assert_eq!(lv.spawners[0].death, DeathKind::RightTurnNoYield);
+        assert_eq!(lv.warm_up, 0.0, "沒寫 warm_up 時預設 0");
+    }
+
+    #[test]
+    fn negative_or_nan_warm_up_is_invalid() {
+        for bad in ["-1.0", "NaN", "inf"] {
+            let t =
+                text(0.5, 0, ROUTE2).replace("seed: 1,", &format!("seed: 1,\n    warm_up: {bad},"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "warm_up = {bad}"
+            );
+        }
+        let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    warm_up: 45.0,");
+        assert_eq!(load_level(&t).expect("應該能載入").warm_up, 45.0);
     }
 
     #[test]

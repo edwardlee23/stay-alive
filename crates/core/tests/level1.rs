@@ -25,8 +25,9 @@ fn level1_matches_include_str_path() {
     assert!(load_level(text).is_ok());
 }
 
-/// 暖機秒數：先空跑讓車流建立，機器人才開始判斷出發。
-const WARMUP: f32 = 60.0;
+/// 關卡本身的暖機（warm_up 45 秒）之後再空跑的秒數：補到 t = 60，下一個行人綠燈開始時，
+/// 機器人才開始判斷出發。
+const WARMUP: f32 = 15.0;
 /// 暖機後的過關時限（秒）。
 const LIMIT: f32 = 180.0;
 
@@ -115,7 +116,7 @@ fn level1_is_winnable_for_many_seeds() {
         );
     }
     // 避免空轉：機器人真的要遇到車流。
-    // 暖機剛結束時累加的時間略小於 60，行人燈會先紅一步，所以門檻取 1 秒而非 0。
+    // 空跑剛結束時累加的時間可能略小於 60，行人燈會先紅一步，所以門檻取 1 秒而非 0。
     assert!(
         runs.iter().any(|r| r.waited > 1.0),
         "沒有任何 seed 在出發前等過"
@@ -123,5 +124,55 @@ fn level1_is_winnable_for_many_seeds() {
     assert!(
         runs.iter().all(|r| r.saw_moving_car),
         "有 seed 全程沒看到行駛中的車經過斑馬線附近"
+    );
+}
+
+#[test]
+fn level1_starts_after_warm_up_with_red_light_and_traffic() {
+    let lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
+    assert_eq!(lv.warm_up, 45.0);
+    let start = lv.start;
+    let w = World::new(lv, Profile::ADULT);
+    assert_eq!(w.time, 45.0);
+    assert_eq!(w.outcome, Outcome::Running);
+    assert_eq!(w.ped_light(), PedLight::Red, "開局應該是行人紅燈");
+    assert!(!w.vehicles.is_empty(), "開局應該已經有車流");
+    assert_eq!(w.ped.pos, start);
+}
+
+/// 回歸：開局只按前進（起點面向東，直直走向終點），不該每一局都過關。
+/// 沒有暖機時，開局即行人綠燈且路上沒車，seed 0..200 全部在 12.85 秒過關、0 死。
+#[test]
+fn forward_only_does_not_always_clear() {
+    let fwd = PedInput {
+        forward: 1.0,
+        ..PedInput::default()
+    };
+    let (mut cleared, mut dead_right_turn, mut dead_other) = (0, 0, 0);
+    for seed in 0..200 {
+        let mut lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
+        lv.seed = seed;
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..(60.0 / DT) as usize {
+            if *w.step(&fwd) != Outcome::Running {
+                break;
+            }
+        }
+        match w.outcome {
+            Outcome::Cleared { .. } => cleared += 1,
+            Outcome::Dead {
+                kind: DeathKind::RightTurnNoYield,
+                ..
+            } => dead_right_turn += 1,
+            Outcome::Dead { .. } => dead_other += 1,
+            Outcome::Running => {}
+        }
+    }
+    eprintln!(
+        "只按前進 200 局：過關 {cleared}、右轉車撞死 {dead_right_turn}、其他死因 {dead_other}"
+    );
+    assert!(
+        dead_right_turn + dead_other > 0,
+        "只按前進 200 局全部過關，開局沒有車流威脅"
     );
 }
