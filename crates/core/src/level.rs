@@ -1,0 +1,256 @@
+//! 關卡格式：RON 解析與驗證。
+
+use crate::death::DeathKind;
+use crate::geom::{Rect, V2};
+use crate::signal::SignalPlan;
+use serde::Deserialize;
+use std::fmt;
+
+/// 第 1 關的 RON 原文，遊戲與測試共用。
+pub const LEVEL1_RON: &str = include_str!("../../../assets/levels/01-right-turn.ron");
+
+/// 車種。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VehicleKind {
+    Car,
+    Scooter,
+    Bus,
+}
+
+impl VehicleKind {
+    /// 車身半長（沿行進方向）與半寬，單位公尺。
+    pub fn half_extents(self) -> V2 {
+        match self {
+            VehicleKind::Car => V2::new(2.25, 0.9),
+            VehicleKind::Scooter => V2::new(0.95, 0.35),
+            VehicleKind::Bus => V2::new(6.0, 1.25),
+        }
+    }
+}
+
+/// 車輛產生器：沿固定路線，每隔一段隨機時間放出一台車。
+#[derive(Clone, Debug, Deserialize)]
+pub struct Spawner {
+    pub kind: VehicleKind,
+    /// 路線折線（地面座標）。
+    pub route: Vec<V2>,
+    /// 巡航速度（公尺/秒）。
+    pub speed: f32,
+    /// 兩台車之間的隨機間隔（秒）：(最短, 最長)。
+    pub interval: (f32, f32),
+    /// 看到行人時願意禮讓的機率。
+    pub yield_chance: f32,
+    /// 對應 SignalPlan.car_groups 的索引。
+    pub signal_group: usize,
+    /// 停止線位置，沿路線的距離（公尺）。
+    pub stop_line: f32,
+    /// 撞到玩家時的死因。
+    pub death: DeathKind,
+}
+
+/// 一個關卡的完整定義；地圖範圍為 (0,0)..size。
+#[derive(Clone, Debug, Deserialize)]
+pub struct LevelDef {
+    pub id: String,
+    pub title: String,
+    pub intro: String,
+    pub size: V2,
+    pub start: V2,
+    pub goal: Rect,
+    pub blocked: Vec<Rect>,
+    pub sidewalks: Vec<Rect>,
+    pub crosswalks: Vec<Rect>,
+    pub occluders: Vec<Rect>,
+    pub signal: SignalPlan,
+    pub spawners: Vec<Spawner>,
+    pub seed: u64,
+}
+
+/// 載入關卡失敗的原因。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LevelError {
+    /// RON 語法或欄位錯誤。
+    Parse(String),
+    /// 語法正確但內容不合理。
+    Invalid(String),
+}
+
+impl fmt::Display for LevelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LevelError::Parse(m) | LevelError::Invalid(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for LevelError {}
+
+fn invalid<T>(msg: String) -> Result<T, LevelError> {
+    Err(LevelError::Invalid(msg))
+}
+
+/// 解析關卡 RON 並驗證。
+pub fn load_level(text: &str) -> Result<LevelDef, LevelError> {
+    let level: LevelDef =
+        ron::from_str(text).map_err(|e| LevelError::Parse(format!("關卡檔解析失敗：{e}")))?;
+    validate(&level)?;
+    Ok(level)
+}
+
+fn validate(lv: &LevelDef) -> Result<(), LevelError> {
+    let in_map = |p: V2| p.x >= 0.0 && p.x <= lv.size.x && p.y >= 0.0 && p.y <= lv.size.y;
+    let blocked_at = |p: V2| lv.blocked.iter().any(|b| b.contains(p));
+
+    if !(lv.size.x > 0.0 && lv.size.y > 0.0) {
+        return invalid("地圖大小必須大於 0".into());
+    }
+    if !in_map(lv.start) {
+        return invalid("起點不在地圖範圍內".into());
+    }
+    if blocked_at(lv.start) {
+        return invalid("起點在不可通行區域內".into());
+    }
+    let goal_center = lv.goal.center();
+    if !in_map(goal_center) {
+        return invalid("終點中心不在地圖範圍內".into());
+    }
+    if blocked_at(goal_center) {
+        return invalid("終點中心在不可通行區域內".into());
+    }
+
+    let sig = &lv.signal;
+    if sig.cycle.is_nan() || sig.cycle <= 0.0 {
+        return invalid("號誌週期必須大於 0".into());
+    }
+    let (pg0, pg1) = sig.ped_green;
+    if !(pg0 < pg1 && pg1 <= sig.cycle) {
+        return invalid("行人綠燈區間必須滿足 起點 < 終點 <= 週期".into());
+    }
+    for (i, g) in sig.car_groups.iter().enumerate() {
+        let (g0, g1) = g.green;
+        if !(g0 < g1 && g1 + g.yellow <= sig.cycle) {
+            return invalid(format!(
+                "車流群組 {i} 的綠燈與黃燈必須滿足 起點 < 終點，且終點 + 黃燈 <= 週期"
+            ));
+        }
+    }
+
+    for (i, sp) in lv.spawners.iter().enumerate() {
+        if sp.route.len() < 2 {
+            return invalid(format!("產生器 {i} 的路線至少要 2 個點"));
+        }
+        if !(0.0..=1.0).contains(&sp.yield_chance) {
+            return invalid(format!("產生器 {i} 的禮讓機率必須在 0 到 1 之間"));
+        }
+        if sp.signal_group >= sig.car_groups.len() {
+            return invalid(format!(
+                "產生器 {i} 的號誌群組 {} 不存在（共 {} 組）",
+                sp.signal_group,
+                sig.car_groups.len()
+            ));
+        }
+        if !(sp.interval.0 > 0.0 && sp.interval.0 <= sp.interval.1) {
+            return invalid(format!("產生器 {i} 的間隔必須滿足 0 < 最短 <= 最長"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(yield_chance: f32, group: usize, route: &str) -> String {
+        format!(
+            r#"(
+    id: "t",
+    title: "測試",
+    intro: "測試關",
+    size: (x: 40.0, y: 40.0),
+    start: (x: 5.0, y: 5.0),
+    goal: (min: (x: 30.0, y: 30.0), max: (x: 35.0, y: 35.0)),
+    blocked: [],
+    sidewalks: [],
+    crosswalks: [],
+    occluders: [],
+    signal: (
+        cycle: 60.0,
+        ped_green: (0.0, 20.0),
+        ped_flash_last: 8.0,
+        car_groups: [(green: (0.0, 20.0), yellow: 3.0)],
+    ),
+    spawners: [(
+        kind: car,
+        route: {route},
+        speed: 9.0,
+        interval: (4.0, 9.0),
+        yield_chance: {yield_chance:?},
+        signal_group: {group},
+        stop_line: 5.0,
+        death: right_turn_no_yield,
+    )],
+    seed: 1,
+)"#
+        )
+    }
+
+    const ROUTE2: &str = "[(x: 0.0, y: 0.0), (x: 10.0, y: 0.0)]";
+
+    #[test]
+    fn minimal_level_loads() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).expect("應該能載入");
+        assert_eq!(lv.spawners.len(), 1);
+        assert_eq!(lv.spawners[0].death, DeathKind::RightTurnNoYield);
+    }
+
+    #[test]
+    fn yield_chance_out_of_range_is_invalid() {
+        assert!(matches!(
+            load_level(&text(1.5, 0, ROUTE2)),
+            Err(LevelError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn bad_signal_group_is_invalid() {
+        assert!(matches!(
+            load_level(&text(0.5, 5, ROUTE2)),
+            Err(LevelError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn one_point_route_is_invalid() {
+        assert!(matches!(
+            load_level(&text(0.5, 0, "[(x: 0.0, y: 0.0)]")),
+            Err(LevelError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn garbage_is_parse_error() {
+        assert!(matches!(load_level("not ron"), Err(LevelError::Parse(_))));
+    }
+
+    #[test]
+    fn start_inside_blocked_is_invalid() {
+        let t = text(0.5, 0, ROUTE2).replace(
+            "blocked: []",
+            "blocked: [(min: (x: 0.0, y: 0.0), max: (x: 9.0, y: 9.0))]",
+        );
+        assert!(matches!(load_level(&t), Err(LevelError::Invalid(_))));
+    }
+
+    #[test]
+    fn bad_signal_timing_is_invalid() {
+        let t = text(0.5, 0, ROUTE2).replace("yellow: 3.0", "yellow: 50.0");
+        assert!(matches!(load_level(&t), Err(LevelError::Invalid(_))));
+    }
+
+    #[test]
+    fn bad_interval_is_invalid() {
+        let t = text(0.5, 0, ROUTE2).replace("interval: (4.0, 9.0)", "interval: (9.0, 4.0)");
+        assert!(matches!(load_level(&t), Err(LevelError::Invalid(_))));
+    }
+}
