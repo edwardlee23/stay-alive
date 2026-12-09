@@ -82,6 +82,22 @@ pub struct Spawner {
     pub death: DeathKind,
 }
 
+/// 道具種類：路上的違停機車、攤販與雜物。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PropKind {
+    ParkedScooter,
+    Stall,
+    Clutter,
+}
+
+/// 一個道具：行人走不過去；只有攤販擋視線（其他都矮於眼睛）。
+#[derive(Clone, Debug, Deserialize)]
+pub struct Prop {
+    pub kind: PropKind,
+    pub rect: Rect,
+}
+
 /// 一個關卡的完整定義；地圖範圍為 (0,0)..size。
 #[derive(Clone, Debug, Deserialize)]
 pub struct LevelDef {
@@ -95,6 +111,9 @@ pub struct LevelDef {
     pub sidewalks: Vec<Rect>,
     pub crosswalks: Vec<Rect>,
     pub occluders: Vec<Rect>,
+    /// 道具（違停機車、攤販、雜物）。
+    #[serde(default)]
+    pub props: Vec<Prop>,
     pub signal: SignalPlan,
     pub spawners: Vec<Spawner>,
     pub seed: u64,
@@ -102,6 +121,31 @@ pub struct LevelDef {
     /// 玩家一開局看到的就是已經建立的車流，而不是空路。
     #[serde(default)]
     pub warm_up: f32,
+}
+
+impl LevelDef {
+    /// 行人走不過去的範圍：blocked 加上所有道具。
+    pub fn walk_blocked(&self) -> Vec<Rect> {
+        self.blocked
+            .iter()
+            .copied()
+            .chain(self.props.iter().map(|p| p.rect))
+            .collect()
+    }
+
+    /// 擋視線的範圍：occluders 加上攤販；機車與雜物矮於眼睛，不擋。
+    pub fn sight_blocked(&self) -> Vec<Rect> {
+        self.occluders
+            .iter()
+            .copied()
+            .chain(
+                self.props
+                    .iter()
+                    .filter(|p| p.kind == PropKind::Stall)
+                    .map(|p| p.rect),
+            )
+            .collect()
+    }
 }
 
 /// 載入關卡失敗的原因。
@@ -154,6 +198,22 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
     }
     if blocked_at(goal_center) {
         return invalid("終點中心在不可通行區域內".into());
+    }
+
+    for (i, p) in lv.props.iter().enumerate() {
+        let r = &p.rect;
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("道具 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("道具 {i} 不在地圖範圍內"));
+        }
+        if r.contains(lv.start) {
+            return invalid(format!("道具 {i} 蓋住起點"));
+        }
+        if r.contains(goal_center) {
+            return invalid(format!("道具 {i} 蓋住終點中心"));
+        }
     }
 
     if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
@@ -258,6 +318,32 @@ mod tests {
         }
         let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    warm_up: 45.0,");
         assert_eq!(load_level(&t).expect("應該能載入").warm_up, 45.0);
+    }
+
+    #[test]
+    fn prop_covering_start_is_invalid() {
+        let with = |rect: &str| {
+            text(0.5, 0, ROUTE2).replace(
+                "seed: 1,",
+                &format!("seed: 1,\n    props: [(kind: stall, rect: {rect})],"),
+            )
+        };
+        let ok = with("(min: (x: 20.0, y: 20.0), max: (x: 22.0, y: 22.0))");
+        let lv = load_level(&ok).expect("應該能載入");
+        assert_eq!(lv.props.len(), 1);
+        assert_eq!(lv.walk_blocked().len(), 1);
+        assert_eq!(lv.sight_blocked().len(), 1);
+        for bad in [
+            "(min: (x: 4.0, y: 4.0), max: (x: 6.0, y: 6.0))",
+            "(min: (x: 31.0, y: 31.0), max: (x: 34.0, y: 34.0))",
+            "(min: (x: 38.0, y: 38.0), max: (x: 42.0, y: 42.0))",
+            "(min: (x: 20.0, y: 20.0), max: (x: 20.0, y: 22.0))",
+        ] {
+            assert!(
+                matches!(load_level(&with(bad)), Err(LevelError::Invalid(_))),
+                "rect = {bad}"
+            );
+        }
     }
 
     #[test]

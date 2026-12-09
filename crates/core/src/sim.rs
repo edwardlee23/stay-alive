@@ -1,7 +1,7 @@
 //! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
 
 use crate::death::DeathKind;
-use crate::geom::{angle_diff, circle_hits_obb};
+use crate::geom::{Rect, angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
@@ -37,6 +37,10 @@ pub struct World {
     pub ped: Pedestrian,
     pub vehicles: Vec<Vehicle>,
     pub outcome: Outcome,
+    /// 行人走不過去的範圍（blocked 加道具），開局算一次。
+    walk_blocked: Vec<Rect>,
+    /// 擋視線的範圍（occluders 加攤販），開局算一次。
+    sight_blocked: Vec<Rect>,
     rng: Rng,
     /// 每個產生器下一次放車的時間。
     next_spawn: Vec<f32>,
@@ -70,12 +74,16 @@ impl World {
             })
             .collect();
         let ped = Pedestrian::new(level.start, 0.0, profile);
+        let walk_blocked = level.walk_blocked();
+        let sight_blocked = level.sight_blocked();
         let mut world = World {
             level,
             time: 0.0,
             ped,
             vehicles: Vec::new(),
             outcome: Outcome::Running,
+            walk_blocked,
+            sight_blocked,
             rng,
             next_spawn,
             vehicle_spawner: Vec::new(),
@@ -106,7 +114,7 @@ impl World {
             return &self.outcome;
         }
         let lv = &self.level;
-        self.ped.step(DT, input, lv.size, &lv.blocked);
+        self.ped.step(DT, input, lv.size, &self.walk_blocked);
         self.spawn();
         self.drive(true);
 
@@ -162,7 +170,7 @@ impl World {
             self.ped.pos,
             self.ped.yaw,
             &self.vehicles[i].obb(),
-            &self.level.occluders,
+            &self.sight_blocked,
         )
     }
 
@@ -239,7 +247,7 @@ mod tests {
     use super::*;
     use crate::death::DeathKind;
     use crate::geom::{Rect, V2};
-    use crate::level::{LevelDef, Spawner, VehicleKind};
+    use crate::level::{LevelDef, Prop, PropKind, Spawner, VehicleKind};
     use crate::pedestrian::{PedInput, Profile};
     use crate::signal::{CarPhase, SignalPlan};
 
@@ -276,6 +284,7 @@ mod tests {
             sidewalks: vec![],
             crosswalks: vec![rect(15.0, 8.0, 19.0, 12.0)],
             occluders: vec![],
+            props: vec![],
             signal: SignalPlan {
                 cycle: 60.0,
                 ped_green: (0.0, 60.0),
@@ -380,6 +389,53 @@ mod tests {
     #[test]
     fn yielding_cars_stop_for_pedestrian_on_green() {
         assert_eq!(stand_in_lane((0.0, 60.0)), Outcome::Running);
+    }
+
+    #[test]
+    fn pedestrian_cannot_walk_through_prop() {
+        let mut lv = level(vec![], far_goal());
+        lv.props = vec![Prop {
+            kind: PropKind::ParkedScooter,
+            rect: rect(14.0, 9.0, 15.0, 11.0),
+        }];
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(5.0) {
+            w.step(&FWD);
+        }
+        assert!(
+            (w.ped.pos.x - 14.0).abs() <= 0.32,
+            "x = {}，應停在道具邊緣",
+            w.ped.pos.x
+        );
+        assert!(w.ped.pos.x < 14.0, "不能進到道具裡");
+    }
+
+    /// 行人站 (10, 10) 面向東，車道在 x = 17；回傳車第一次開到行人正前方（y 差 1 公尺內）時看不看得到。
+    fn sees_car_ahead(kind: PropKind) -> bool {
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.props = vec![Prop {
+            kind,
+            rect: rect(12.0, 5.0, 13.0, 15.0),
+        }];
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(30.0) {
+            w.step(&PedInput::default());
+            if let Some(i) = w
+                .vehicles
+                .iter()
+                .position(|v| (v.obb().center.y - 10.0).abs() < 1.0)
+            {
+                return w.vehicle_visible(i);
+            }
+        }
+        panic!("30 秒內沒有車開到行人前方");
+    }
+
+    #[test]
+    fn stall_blocks_sight_scooter_does_not() {
+        assert!(!sees_car_ahead(PropKind::Stall));
+        assert!(sees_car_ahead(PropKind::ParkedScooter));
+        assert!(sees_car_ahead(PropKind::Clutter));
     }
 
     #[test]

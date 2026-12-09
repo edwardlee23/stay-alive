@@ -6,7 +6,7 @@ use crate::sim_plugin::SimWorld;
 use bevy::light::light_consts::lux;
 use bevy::prelude::*;
 use stay_alive_core::geom::{Rect, V2};
-use stay_alive_core::level::LevelDef;
+use stay_alive_core::level::{LevelDef, PropKind};
 use stay_alive_core::signal::PedLight;
 
 /// 地圖邊緣的建築與人行道往外延伸多遠（公尺），讓路看起來繼續延伸。只是畫面，不進模擬。
@@ -251,6 +251,39 @@ fn spawn_world(
                         .with_scale(Vec3::new(sx, sy, sz)),
                 ));
             }
+        }
+    }
+
+    // 道具：程式產生的方塊，不新增模型檔。
+    let mut prop_box = |commands: &mut Commands, r: &Rect, y0: f32, y1: f32, color: u32| {
+        let (shape, t) = rect_box(r, y0, y1);
+        commands.spawn((
+            LevelScoped,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(mat(srgb_hex(color))),
+            t,
+        ));
+    };
+    for p in &lv.props {
+        let r = &p.rect;
+        match p.kind {
+            PropKind::ParkedScooter => {
+                prop_box(&mut commands, r, 0.0, 1.1, 0x3c3f44);
+                // 座墊：車身上面偏中間的一塊色塊。
+                let c = r.center();
+                let half = (r.max - r.min) * 0.3;
+                let seat = Rect {
+                    min: c - half,
+                    max: c + half,
+                };
+                prop_box(&mut commands, &seat, 1.1, 1.25, 0x7a2e2e);
+            }
+            PropKind::Stall => {
+                // 桌面（0.9 m 高的桌子）加彩色棚子（2.0 到 2.2 m）。
+                prop_box(&mut commands, r, 0.0, 0.9, 0x8a6a3a);
+                prop_box(&mut commands, r, 2.0, 2.2, 0xd8433a);
+            }
+            PropKind::Clutter => prop_box(&mut commands, r, 0.0, 0.6, 0xb08a54),
         }
     }
 
