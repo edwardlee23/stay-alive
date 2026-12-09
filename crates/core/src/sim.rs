@@ -73,7 +73,7 @@ impl World {
                     .unwrap_or_default()
             })
             .collect();
-        let ped = Pedestrian::new(level.start, 0.0, profile);
+        let ped = Pedestrian::new(level.start, level.start_yaw, profile);
         let walk_blocked = level.walk_blocked();
         let sight_blocked = level.sight_blocked();
         let mut world = World {
@@ -298,6 +298,7 @@ mod tests {
             spawners,
             seed: 42,
             warm_up: 0.0,
+            start_yaw: 0.0,
         }
     }
 
@@ -327,6 +328,14 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn world_uses_start_yaw() {
+        let mut lv = level(vec![], far_goal());
+        lv.start_yaw = std::f32::consts::FRAC_PI_2;
+        let w = World::new(lv, Profile::ADULT);
+        assert_eq!(w.ped.yaw, std::f32::consts::FRAC_PI_2);
     }
 
     #[test]

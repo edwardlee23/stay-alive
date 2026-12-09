@@ -200,7 +200,7 @@ fn arcade_has_road_detours() {
 fn level3_is_winnable_for_many_seeds() {
     let lv = level3();
     let mut failed = Vec::new();
-    for seed in 1..=20 {
+    for seed in 1..=100 {
         let mut bot = walker(&lv, true);
         let outcome = run_robot(&lv, seed, &mut bot, LIMIT);
         eprintln!("seed {seed}: {outcome:?}");

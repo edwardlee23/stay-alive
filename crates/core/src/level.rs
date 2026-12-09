@@ -124,6 +124,9 @@ pub struct LevelDef {
     /// 玩家一開局看到的就是已經建立的車流，而不是空路。
     #[serde(default)]
     pub warm_up: f32,
+    /// 開局時行人的朝向（弧度）：0 朝東、逆時針為正；沒寫時朝東。
+    #[serde(default)]
+    pub start_yaw: f32,
 }
 
 impl LevelDef {
@@ -221,6 +224,9 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
 
     if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
         return invalid("暖機秒數必須是 >= 0 的有限數".into());
+    }
+    if !lv.start_yaw.is_finite() {
+        return invalid("開局朝向必須是有限數".into());
     }
 
     let sig = &lv.signal;
@@ -345,6 +351,25 @@ mod tests {
             assert!(
                 matches!(load_level(&with(bad)), Err(LevelError::Invalid(_))),
                 "rect = {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn start_yaw_defaults_to_zero() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).expect("應該能載入");
+        assert_eq!(lv.start_yaw, 0.0, "沒寫 start_yaw 時預設 0（朝東）");
+        let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    start_yaw: 1.5707964,");
+        assert_eq!(
+            load_level(&t).expect("應該能載入").start_yaw,
+            std::f32::consts::FRAC_PI_2
+        );
+        for bad in ["NaN", "inf"] {
+            let t = text(0.5, 0, ROUTE2)
+                .replace("seed: 1,", &format!("seed: 1,\n    start_yaw: {bad},"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "start_yaw = {bad}"
             );
         }
     }
