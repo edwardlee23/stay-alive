@@ -1,7 +1,7 @@
 //! 車輛：沿路線行駛，依號誌、行人與前車停等。
 
 use crate::death::DeathKind;
-use crate::geom::{Obb, Rect, V2};
+use crate::geom::{Obb, Rect, V2, circle_hits_obb};
 use crate::level::{Spawner, VehicleKind};
 use crate::signal::CarLight;
 
@@ -18,6 +18,10 @@ const YIELD_LOOKAHEAD: f32 = 12.0;
 const YIELD_MARGIN: f32 = 1.5;
 /// 禮讓：行人在斑馬線外多少公尺內仍算要過馬路。
 const PED_NEAR: f32 = 1.0;
+/// 大客車右側死角：從車身往外多寬（公尺）。
+const RIGHT_BLIND: f32 = 2.5;
+/// 大客車車頭死角：從前保險桿往前多遠（公尺）。
+const FRONT_BLIND: f32 = 2.0;
 /// 跟車：停在前車車尾後多遠（公尺）。
 pub const FOLLOW_GAP: f32 = 2.0;
 
@@ -141,6 +145,42 @@ impl Vehicle {
         }
     }
 
+    /// 駕駛死角（地面座標的 OBB，跟著車身轉）。大客車有兩塊：右側整個車身長、往外 2.5 m，
+    /// 與車頭前方 0–2.0 m、車寬；其他車沒有死角，回空。
+    pub fn blind_spots(&self) -> Vec<Obb> {
+        if self.kind != VehicleKind::Bus {
+            return Vec::new();
+        }
+        let body = self.obb();
+        let fwd = V2::from_angle(body.angle);
+        // 車身座標的 y 軸朝左，右側是 -y。
+        let left = V2::from_angle(body.angle + std::f32::consts::FRAC_PI_2);
+        let half = body.half;
+        let at = |local: V2, half: V2| Obb {
+            center: body.center + fwd * local.x + left * local.y,
+            half,
+            angle: body.angle,
+        };
+        vec![
+            at(
+                V2::new(0.0, -(half.y + RIGHT_BLIND / 2.0)),
+                V2::new(half.x, RIGHT_BLIND / 2.0),
+            ),
+            at(
+                V2::new(half.x + FRONT_BLIND / 2.0, 0.0),
+                V2::new(FRONT_BLIND / 2.0, half.y),
+            ),
+        ]
+    }
+
+    /// 駕駛看不看得到地面上的點 p：不在任何死角內就看得到。
+    pub fn driver_sees(&self, p: V2) -> bool {
+        !self
+            .blind_spots()
+            .iter()
+            .any(|o| circle_hits_obb(p, 0.0, o))
+    }
+
     /// 車尾沿路線的距離。
     pub fn back_s(&self) -> f32 {
         self.s - 2.0 * self.kind.half_extents().x
@@ -168,8 +208,9 @@ impl Vehicle {
     }
 
     fn yield_stop(&self, ctx: &VehicleCtx) -> Option<f32> {
-        // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停。
-        if !self.yields || !ctx.ped_has_right_of_way {
+        // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停；
+        // 行人站在死角裡，駕駛看不到，也不會停。
+        if !self.yields || !ctx.ped_has_right_of_way || !self.driver_sees(ctx.ped_pos) {
             return None;
         }
         let mut best: Option<f32> = None;
@@ -544,6 +585,53 @@ mod tests {
                     angle
                 }
             );
+        }
+    }
+
+    fn bus_at(s: f32) -> Vehicle {
+        let mut v = vehicle_on(VehicleKind::Bus, route());
+        v.speed = 0.0;
+        v.s = s;
+        let ctx = green_ctx();
+        // 原地重算後軸：速度 0 時 step 只更新後軸。
+        v.cruise = 0.0;
+        v.step(DT, &ctx);
+        v
+    }
+
+    #[test]
+    fn bus_cannot_see_right_side() {
+        // 往東開、車頭在 x = 20：車身 x 8–20，右側是南方。
+        let v = bus_at(20.0);
+        assert_eq!(v.blind_spots().len(), 2);
+        // 右側緊貼車身、車身中段與車尾旁。
+        for p in [V2::new(14.0, -2.0), V2::new(9.0, -3.5), V2::new(19.5, -1.5)] {
+            assert!(!v.driver_sees(p), "右側 {p:?} 應在死角內");
+        }
+        // 車頭正前方 0–2 m。
+        for p in [V2::new(20.5, 0.0), V2::new(21.8, 1.0)] {
+            assert!(!v.driver_sees(p), "車頭前 {p:?} 應在死角內");
+        }
+        // 死角外：右側 2.5 m 以外、車頭 2 m 以外。
+        assert!(v.driver_sees(V2::new(14.0, -4.0)));
+        assert!(v.driver_sees(V2::new(23.0, 0.0)));
+    }
+
+    #[test]
+    fn bus_sees_left_side() {
+        let v = bus_at(20.0);
+        for p in [V2::new(14.0, 2.0), V2::new(9.0, 3.5), V2::new(19.5, 1.5)] {
+            assert!(v.driver_sees(p), "左側 {p:?} 應看得到");
+        }
+    }
+
+    #[test]
+    fn car_has_no_blind_spot() {
+        let mut v = car(true, 100.0);
+        v.s = 20.0;
+        assert!(v.blind_spots().is_empty());
+        for p in [V2::new(17.0, -1.5), V2::new(20.5, 0.0), V2::new(17.0, 1.5)] {
+            assert!(v.driver_sees(p), "{p:?}");
         }
     }
 
