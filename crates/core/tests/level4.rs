@@ -70,6 +70,7 @@ fn cannot_cross_in_one_green() {
         t.deaths
     );
     assert!(n >= 100, "綠燈起直走 200 局只有 {n} 局綠燈太短撞死");
+    assert_eq!(t.cleared, 0, "綠燈起直走不該有局一次走完全程");
 }
 
 /// 站在安全島中央 120 秒，兩側車流來來去去也不會被撞。
