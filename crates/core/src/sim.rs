@@ -149,7 +149,8 @@ impl World {
     }
 
     /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是綠或閃爍就算綠燈開始；
-    /// 站在人行道（不在斑馬線上）就重置。斑馬線外的車道上維持原狀。
+    /// 不在斑馬線上（人行道或一般車道）就重置：在斑馬線外被撞不算綠燈出發，
+    /// 之後再踏上斑馬線時依當時的燈號重新記錄。
     fn track_crossing(&mut self) {
         let pos = self.ped.pos;
         if self.level.crosswalks.iter().any(|c| c.contains(pos)) {
@@ -158,7 +159,7 @@ impl World {
                 self.crossing_on_green =
                     Some(matches!(light, PedLight::Green | PedLight::Flashing));
             }
-        } else if self.level.sidewalks.iter().any(|s| s.contains(pos)) {
+        } else {
             self.crossing_on_green = None;
         }
     }
@@ -442,6 +443,47 @@ mod tests {
                 }
             ),
             "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn walking_off_crosswalk_into_road_resets_crossing() {
+        // 綠燈 0–2 秒時踏上斑馬線（x 15.5），往北走出斑馬線到 y 14（車道外緣，不在人行道上），
+        // 紅燈後才往東走進車道 x 17：已經離開斑馬線，不算綠燈出發。
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.signal.ped_green = (0.0, 2.0);
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        let step = 1.4 * DT;
+        for _ in 0..secs(60.0) {
+            let p = w.ped.pos;
+            let input = if p.x < 15.5 - step && p.y < 10.5 {
+                FWD
+            } else if p.y < 14.0 - step {
+                // 朝東時往左平移就是往北。
+                PedInput {
+                    strafe: -1.0,
+                    ..PedInput::default()
+                }
+            } else if w.time >= 5.0 && p.x < 17.0 {
+                FWD
+            } else {
+                PedInput::default()
+            };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+        assert!(
+            matches!(
+                w.outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {:?}",
+            w.outcome
         );
     }
 
