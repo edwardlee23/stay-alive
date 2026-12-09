@@ -5,3 +5,4 @@ pub mod geom;
 pub mod level;
 pub mod rng;
 pub mod signal;
+pub mod vehicle;
