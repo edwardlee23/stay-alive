@@ -33,12 +33,14 @@ fn font_covers_all_game_text() {
     let levels: Vec<_> = (0..level_count())
         .map(|i| load_level_at(i).expect("每一關都應該能載入"))
         .collect();
-    let mut texts: Vec<&str> = book.all_strings();
+    let mut texts: Vec<String> = book.all_strings().into_iter().map(String::from).collect();
+    // 畫面顯示的是解碼後的網址，字型要有中文字形。
+    texts.extend(book.facts.iter().map(|f| f.display_url()));
     for level in &levels {
-        texts.push(&level.title);
-        texts.push(&level.intro);
+        texts.push(level.title.clone());
+        texts.push(level.intro.clone());
     }
-    texts.extend(stay_alive::ui_strings());
+    texts.extend(stay_alive::ui_strings().iter().map(|s| s.to_string()));
 
     let missing = missing_glyphs(&face(), &texts);
     assert!(
