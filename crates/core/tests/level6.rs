@@ -262,6 +262,64 @@ fn forward_only_meets_turning_traffic() {
     assert!(t.total_deaths() > 0, "只按前進 200 局全部過關");
 }
 
+/// 右轉機車也會撞人：只留右轉機車（拉密車流），綠燈才走的機器人要有局被撞死。
+/// 汽車與大客車都拿掉，所以死亡一定來自機車。
+#[test]
+fn right_turn_scooters_kill_too() {
+    let mut lv = level6();
+    let turn_route = lv
+        .spawners
+        .iter()
+        .find(|sp| sp.kind == VehicleKind::Bus)
+        .unwrap()
+        .route
+        .clone();
+    lv.spawners
+        .retain(|sp| sp.kind == VehicleKind::Scooter && sp.route == turn_route);
+    assert!(!lv.spawners.is_empty(), "要有右轉機車");
+    for sp in &mut lv.spawners {
+        sp.interval = (4.0, 6.0);
+        sp.yield_chance = 0.0;
+    }
+    let t = tally(&lv, 0..200, walk_on_green, 90.0);
+    let right_turn = t.dead(DeathKind::RightTurnNoYield);
+    eprintln!(
+        "只有右轉機車、綠燈才走 200 局：過關 {}、右轉車撞死 {right_turn}、其他 {}",
+        t.cleared,
+        t.dead_other(&[DeathKind::RightTurnNoYield])
+    );
+    assert!(right_turn > 0, "右轉機車 200 局沒有撞死任何一局");
+}
+
+/// 右轉汽車也會撞人：只留右轉汽車（拉密車流），綠燈才走的機器人要有局被撞死。
+/// 機車與大客車都拿掉，所以死亡一定來自汽車。
+#[test]
+fn right_turn_cars_kill_too() {
+    let mut lv = level6();
+    let turn_route = lv
+        .spawners
+        .iter()
+        .find(|sp| sp.kind == VehicleKind::Bus)
+        .unwrap()
+        .route
+        .clone();
+    lv.spawners
+        .retain(|sp| sp.kind == VehicleKind::Car && sp.route == turn_route);
+    assert!(!lv.spawners.is_empty(), "要有右轉汽車");
+    for sp in &mut lv.spawners {
+        sp.interval = (4.0, 6.0);
+        sp.yield_chance = 0.0;
+    }
+    let t = tally(&lv, 0..200, walk_on_green, 90.0);
+    let right_turn = t.dead(DeathKind::RightTurnNoYield);
+    eprintln!(
+        "只有右轉汽車、綠燈才走 200 局：過關 {}、右轉車撞死 {right_turn}、其他 {}",
+        t.cleared,
+        t.dead_other(&[DeathKind::RightTurnNoYield])
+    );
+    assert!(right_turn > 0, "右轉汽車 200 局沒有撞死任何一局");
+}
+
 /// 綠燈一亮就直走：停止線排隊的大客車同時起步右轉，應該有局被大車撞死。
 #[test]
 fn walking_on_green_meets_bus() {

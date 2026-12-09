@@ -427,9 +427,13 @@ fn bus_mesh_follows_obb() {
             .iter()
             .map(|v| (v.id, v.obb()))
             .collect();
-        let mut q = app.world_mut().query::<(&VehicleTag, &Transform)>();
-        for (tag, tf) in q.iter(app.world()) {
-            let Some((_, obb)) = bodies.iter().find(|(id, _)| *id == tag.id()) else {
+        let mut q = app.world_mut().query::<(Entity, &VehicleTag, &Transform)>();
+        let tagged: Vec<(Entity, u64, Transform)> = q
+            .iter(app.world())
+            .map(|(e, tag, tf)| (e, tag.id(), *tf))
+            .collect();
+        for (entity, id, tf) in tagged {
+            let Some((_, obb)) = bodies.iter().find(|(bid, _)| *bid == id) else {
                 continue;
             };
             // 車身轉到一半：朝向在東（0）與北（π/2）之間。
@@ -443,6 +447,27 @@ fn bus_mesh_follows_obb() {
                 obb.center
             );
             assert!(tf.rotation.angle_between(yaw_to_rotation(obb.angle)) < 0.001);
+            // 大客車子網格：抬高 1.6 m、依車寬車長縮放，不能偏離車身中心。
+            let half = stay_alive_core::level::VehicleKind::Bus.half_extents();
+            let children = app.world().get::<Children>(entity).expect("車要有子物件");
+            let mesh = children
+                .iter()
+                .find_map(|c| {
+                    let w = app.world();
+                    w.get::<Mesh3d>(c).and(w.get::<Transform>(c))
+                })
+                .expect("大客車要有車身網格");
+            assert_eq!(mesh.translation, Vec3::new(0.0, 1.6, 0.0));
+            assert!(
+                (mesh.scale.x - 2.0 * half.y / 2.5).abs() < 1e-4,
+                "{:?}",
+                mesh.scale
+            );
+            assert!(
+                (mesh.scale.z - 2.0 * half.x / 12.0).abs() < 1e-4,
+                "{:?}",
+                mesh.scale
+            );
             checked += 1;
         }
     }
