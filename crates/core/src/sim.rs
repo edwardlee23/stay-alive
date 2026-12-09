@@ -31,7 +31,8 @@ pub enum Outcome {
 /// 一局進行中的完整狀態。
 #[derive(Clone, Debug)]
 pub struct World {
-    pub level: LevelDef,
+    /// 關卡定義。唯讀：行人與視線的阻擋範圍在開局快取，開局後改關卡會與快取不符。
+    level: LevelDef,
     /// 模擬時間（秒），也是號誌的循環時間；開局時等於 level.warm_up。
     pub time: f32,
     pub ped: Pedestrian,
@@ -58,6 +59,10 @@ pub struct World {
 }
 
 impl World {
+    pub fn level(&self) -> &LevelDef {
+        &self.level
+    }
+
     pub fn new(level: LevelDef, profile: Profile) -> World {
         let mut rng = Rng::new(level.seed);
         let next_spawn = level

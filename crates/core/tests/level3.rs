@@ -148,7 +148,7 @@ fn walk_to(w: &World, target: V2) -> PedInput {
 /// 繞行段 d 的車道上，後方 BEHIND 公尺內或旁邊有沒有北上的車。
 /// 只看車身橫向會碰到繞行路線的車；車尾已經過了繞行段終點的不算。
 fn lane_clear(w: &World, d: &Detour) -> bool {
-    let a = arcade(&w.level);
+    let a = arcade(w.level());
     let (lo, hi) = (d.x - R, a.min.x);
     !w.vehicles.iter().any(|v| {
         let north = v.route[v.route.len() - 1].y > v.route[0].y;
