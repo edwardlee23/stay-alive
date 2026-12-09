@@ -9,8 +9,8 @@ const ACCEL: f32 = 3.0;
 const MAX_DECEL: f32 = 6.0;
 /// 號誌：離停止線多近才開始考慮停（公尺）。
 const SIGNAL_LOOKAHEAD: f32 = 20.0;
-/// 黃燈時已進到停止線前這個距離內就不停（公尺）。
-const YELLOW_COMMIT: f32 = 3.0;
+/// 黃燈：已經在煞車的車，判斷「停不住」時多給的容差（公尺），避免先煞再加速。
+const YELLOW_HYSTERESIS: f32 = 0.5;
 /// 禮讓：往前看多遠有沒有進入斑馬線（公尺）。
 const YIELD_LOOKAHEAD: f32 = 12.0;
 /// 禮讓：停在斑馬線前多遠（公尺）。
@@ -116,12 +116,19 @@ impl Vehicle {
     }
 
     fn signal_stop(&self, light: CarLight) -> Option<f32> {
+        // gap = 0 表示已停在線上，仍要等。
         let gap = self.stop_line - self.s;
-        let must_stop = light != CarLight::Green
-            && gap > 0.0
-            && gap < SIGNAL_LOOKAHEAD
-            && !(light == CarLight::Yellow && gap < YELLOW_COMMIT);
-        must_stop.then_some(self.stop_line)
+        if light == CarLight::Green || !(0.0..SIGNAL_LOOKAHEAD).contains(&gap) {
+            return None;
+        }
+        if light == CarLight::Yellow {
+            // 以最大減速度也停不住就通過；已在煞車的車放寬一點，才不會先煞再加速。
+            let slack = if self.braking { YELLOW_HYSTERESIS } else { 0.0 };
+            if self.speed * self.speed / (2.0 * MAX_DECEL) > gap + slack {
+                return None;
+            }
+        }
+        Some(self.stop_line)
     }
 
     fn yield_stop(&self, ctx: &VehicleCtx) -> Option<f32> {
@@ -174,7 +181,8 @@ impl Vehicle {
         let desired = match stop {
             Some(p) => self
                 .cruise
-                .min((2.0 * MAX_DECEL * (p - self.s).max(0.0)).sqrt()),
+                // 扣掉一步的行駛量，補償離散步長造成的滯後，才不會衝過停車點。
+                .min((2.0 * MAX_DECEL * (p - self.s - self.speed * dt).max(0.0)).sqrt()),
             None => self.cruise,
         };
         if desired < self.speed {
@@ -186,10 +194,14 @@ impl Vehicle {
         }
         let next = self.s + self.speed * dt;
         match stop {
-            // 離散步長的微小衝過去：停在目標點稍前，不要越線
-            // （留 1 毫米，才不會因 s < stop_line 不成立而放行）。
-            Some(p) if self.s <= p && next > p => {
-                self.s = (p - 1e-3).max(self.s);
+            // 離散步長的微小衝過去：車本來就停得住時，停在目標點上。
+            // 停不住（速度遠高於停車剖面）就照常衝過去，不可瞬間停住。
+            Some(p)
+                if self.s <= p
+                    && next > p
+                    && self.speed <= (2.0 * MAX_DECEL * (p - self.s)).sqrt() + MAX_DECEL * dt =>
+            {
+                self.s = p;
                 self.speed = 0.0;
             }
             _ => self.s = next,
@@ -306,6 +318,69 @@ mod tests {
         let mut v = car(true, 100.0);
         run(&mut v, 20.0, &ctx, |_| {});
         assert!(v.finished());
+    }
+
+    #[test]
+    fn unstoppable_car_runs_red_without_instant_stop() {
+        let ctx = VehicleCtx {
+            light: CarLight::Red,
+            ped_pos: V2::new(500.0, 500.0),
+            crosswalks: &[],
+            leader_back: None,
+        };
+        let mut v = car(true, 26.0);
+        v.s = 25.0;
+        let mut prev = v.speed;
+        run(&mut v, 3.0, &ctx, |v| {
+            assert!(prev - v.speed <= 6.0 * DT + 1e-3, "drop {}", prev - v.speed);
+            prev = v.speed;
+        });
+        assert!(v.s > 26.0, "s = {}", v.s);
+    }
+
+    #[test]
+    fn yielding_car_too_close_enters_crosswalk() {
+        let cws = [crosswalk()];
+        let ctx = VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: V2::new(32.0, 0.0),
+            crosswalks: &cws,
+            leader_back: None,
+        };
+        let mut v = car(true, 100.0);
+        v.s = 28.0;
+        let mut prev = v.speed;
+        run(&mut v, 3.0, &ctx, |v| {
+            assert!(prev - v.speed <= 6.0 * DT + 1e-3, "drop {}", prev - v.speed);
+            prev = v.speed;
+        });
+        assert!(v.s > 30.0, "s = {}", v.s);
+    }
+
+    #[test]
+    fn yellow_far_car_stops_near_car_goes() {
+        let ctx = VehicleCtx {
+            light: CarLight::Yellow,
+            ped_pos: V2::new(500.0, 500.0),
+            crosswalks: &[],
+            leader_back: None,
+        };
+        let mut far = car(true, 25.0);
+        far.s = 10.0;
+        let mut prev = far.speed;
+        run(&mut far, 10.0, &ctx, |v| {
+            assert!(v.speed <= prev + 1e-4, "先煞再加速");
+            prev = v.speed;
+        });
+        assert!((24.8..=25.0).contains(&far.s), "s = {}", far.s);
+
+        let mut near = car(true, 25.0);
+        near.s = 22.0;
+        run(&mut near, 3.0, &ctx, |v| {
+            assert!(!v.braking, "不該煞車");
+            assert!(v.speed >= 9.0 - 1e-4);
+        });
+        assert!(near.s > 25.0);
     }
 
     #[test]
