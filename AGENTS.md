@@ -70,12 +70,13 @@ crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
+crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
-crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、各畫面按鍵、游標鎖定（網頁版看 pointer lock）
+crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲
-crates/game/src/screens.rs      標題、暫停、死亡、過關畫面
+crates/game/src/screens.rs      標題、選關、暫停、死亡、過關畫面
 crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡

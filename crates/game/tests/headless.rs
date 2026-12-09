@@ -4,8 +4,12 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
-use stay_alive::{AppState, CursorLocked, PedInputRes, Round, SimPlugin, SimWorld};
+use stay_alive::{
+    AppState, CurrentLevel, CursorLocked, LevelScenePlugin, LevelScoped, LoadedLevel, PedInputRes,
+    Round, SimPlugin, SimWorld,
+};
 use stay_alive_core::geom::angle_diff;
+use stay_alive_core::level::{level_count, load_level_at};
 use stay_alive_core::sim::{DT, Outcome};
 use std::time::Duration;
 
@@ -129,4 +133,149 @@ fn cursor_unlock_pauses() {
     app.update();
     app.update();
     assert_eq!(state(&app), AppState::Playing);
+}
+
+/// 按一下鍵：這一幀 just_pressed，下一幀套用狀態轉換。無頭 App 沒有 InputPlugin，自己放開並清掉。
+fn press(app: &mut App, key: KeyCode) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(key);
+    app.update();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(key);
+    keys.clear();
+    app.update();
+}
+
+fn current_level(app: &App) -> usize {
+    app.world().resource::<CurrentLevel>().0
+}
+
+/// 有第 2 關時選第 2 關，否則選第 1 關；回傳 (按鍵, 關卡索引)。
+fn other_level() -> (KeyCode, usize) {
+    if level_count() >= 2 {
+        (KeyCode::Digit2, 1)
+    } else {
+        (KeyCode::Digit1, 0)
+    }
+}
+
+#[test]
+fn title_enter_opens_level_select() {
+    let mut app = app();
+    assert_eq!(state(&app), AppState::Title);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+}
+
+#[test]
+fn select_second_level_starts_it() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    let (key, index) = other_level();
+    press(&mut app, key);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), index);
+    let expected = load_level_at(index).unwrap().id;
+    assert_eq!(app.world().resource::<SimWorld>().0.level.id, expected);
+}
+
+#[test]
+fn clearing_advances_to_next_level() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    // 把行人放進終點，下一步模擬就過關。
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let goal = world.0.level.goal.center();
+        world.0.ped.pos = goal;
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Cleared);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    let expected = if level_count() >= 2 { 1 } else { 0 };
+    assert_eq!(current_level(&app), expected);
+    let id = load_level_at(expected).unwrap().id;
+    assert_eq!(app.world().resource::<SimWorld>().0.level.id, id);
+}
+
+#[test]
+fn death_enter_retries_same_level() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    die(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), 0);
+}
+
+/// 可以建場景的無頭 App：沒有渲染，但有素材容器，場景與 HUD 的關卡實體會真的產生。
+fn scene_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Font>()
+        .init_asset::<WorldAsset>()
+        .add_plugins((SimPlugin, LevelScenePlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    app.update();
+    app
+}
+
+fn scoped_count(app: &mut App) -> usize {
+    app.world_mut()
+        .query_filtered::<Entity, With<LevelScoped>>()
+        .iter(app.world())
+        .count()
+}
+
+#[test]
+fn switching_level_rebuilds_scene() {
+    let (key, index) = other_level();
+    // 乾淨 App 直接進那一關，記下關卡實體數。
+    let mut fresh = scene_app();
+    press(&mut fresh, KeyCode::Enter);
+    press(&mut fresh, key);
+    assert_eq!(current_level(&fresh), index);
+    let expected = scoped_count(&mut fresh);
+    assert!(expected > 0, "場景應該有關卡實體");
+
+    // 先玩第 1 關，回標題再選那一關。
+    let mut app = scene_app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert!(scoped_count(&mut app) > 0);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, key);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(scoped_count(&mut app), expected);
+}
+
+/// 換關時舊關卡的實體要先移除：假裝場景建的是別關，再進第 1 關，數量不能變成兩份。
+#[test]
+fn rebuild_does_not_duplicate_level_entities() {
+    let mut app = scene_app();
+    let expected = scoped_count(&mut app);
+    assert!(expected > 0, "開機時就該建好目前關卡的場景");
+    app.world_mut().resource_mut::<LoadedLevel>().0 = usize::MAX;
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
+    assert_eq!(scoped_count(&mut app), expected);
 }

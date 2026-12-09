@@ -1,4 +1,5 @@
-//! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角；各畫面的按鍵；游標鎖定。
+//! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角；暫停畫面的按鍵；游標鎖定。
+//! 標題、選關、死亡與過關畫面的按鍵在 levels.rs（無頭測試也會跑）。
 
 use crate::camera::CameraPitch;
 use crate::sim_plugin::{PedInputRes, SimStep, SimWorld};
@@ -19,9 +20,7 @@ pub(crate) fn plugin(app: &mut App) {
             walk_and_look
                 .before(SimStep)
                 .run_if(in_state(AppState::Playing)),
-            title_keys.run_if(in_state(AppState::Title)),
             paused_keys.run_if(in_state(AppState::Paused)),
-            ending_keys.run_if(round_over),
         ),
     )
     .add_systems(OnEnter(AppState::Playing), lock_cursor)
@@ -61,10 +60,6 @@ mod web {
     }
 }
 
-fn round_over(state: Res<State<AppState>>) -> bool {
-    matches!(state.get(), AppState::Dead | AppState::Cleared)
-}
-
 fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
 }
@@ -94,12 +89,6 @@ fn walk_and_look(
     }
 }
 
-fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
-    if enter_pressed(&keys) {
-        next.set(AppState::Playing);
-    }
-}
-
 fn paused_keys(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -107,14 +96,6 @@ fn paused_keys(
 ) {
     if enter_pressed(&keys) || buttons.just_pressed(MouseButton::Left) {
         next.set(AppState::Playing);
-    }
-}
-
-fn ending_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
-    if enter_pressed(&keys) {
-        next.set(AppState::Playing);
-    } else if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::Title);
     }
 }
 

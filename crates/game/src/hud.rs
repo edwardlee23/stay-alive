@@ -2,6 +2,7 @@
 
 use crate::UiFont;
 use crate::camera::{PlayerCamera, ground_to_world};
+use crate::levels::{LevelScoped, LoadedLevel};
 use crate::sim_plugin::{Facts, Round, SimStep, SimWorld};
 use crate::state::AppState;
 use crate::text;
@@ -21,6 +22,13 @@ const BUBBLE_SECS: f32 = 2.0;
 
 #[derive(Component)]
 struct HudRoot;
+
+/// HUD 右上的關卡標題，跟 HudRoot 一起顯示或隱藏。
+#[derive(Component)]
+struct LevelTitle;
+
+/// HUD 顯示或隱藏時一起切換的實體。
+type HudParts = Or<(With<HudRoot>, With<LevelTitle>)>;
 
 #[derive(Component)]
 struct SignalIcon;
@@ -63,7 +71,40 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-fn spawn_hud(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
+/// HUD 的關卡相關部分：開始時與換關時依目前關卡產生，排在顯示 HUD 之前。
+pub(crate) fn level_plugin(app: &mut App) {
+    app.add_systems(
+        Update,
+        spawn_level_title
+            .run_if(resource_changed::<LoadedLevel>)
+            .before(show_hud),
+    );
+}
+
+/// 右上的關卡標題：依目前關卡產生，換關時重建。
+fn spawn_level_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
+    commands
+        .spawn((
+            LevelScoped,
+            LevelTitle,
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(16),
+                top: px(16),
+                padding: UiRect::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
+            Visibility::Hidden,
+        ))
+        .with_child((
+            Text::new(world.0.level.title.clone()),
+            font.at(22.0),
+            TextColor(Color::WHITE),
+        ));
+}
+
+fn spawn_hud(mut commands: Commands, font: Res<UiFont>) {
     let white = TextColor(Color::WHITE);
     let shadow = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45));
     commands
@@ -104,22 +145,6 @@ fn spawn_hud(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
                 p.spawn((SignalLabel, Text::new(""), font.at(22.0), white));
                 p.spawn((SignalSeconds, Text::new(""), font.at(22.0), white));
             });
-            // 右上：關卡標題。
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: px(16),
-                    top: px(16),
-                    padding: UiRect::all(px(8)),
-                    ..default()
-                },
-                shadow,
-            ))
-            .with_child((
-                Text::new(world.0.level.title.clone()),
-                font.at(22.0),
-                white,
-            ));
             // 中央準心。
             for (w, h) in [(18, 2), (2, 18)] {
                 root.spawn((
@@ -148,7 +173,7 @@ fn reset_sworn(mut near: ResMut<NearMiss>) {
 }
 
 /// HUD 只在遊玩與暫停時顯示。
-fn show_hud(state: Res<State<AppState>>, mut hud: Query<&mut Visibility, With<HudRoot>>) {
+fn show_hud(state: Res<State<AppState>>, mut hud: Query<&mut Visibility, HudParts>) {
     let shown = matches!(state.get(), AppState::Playing | AppState::Paused);
     for mut v in &mut hud {
         v.set_if_neq(if shown {

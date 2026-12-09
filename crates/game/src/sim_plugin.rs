@@ -1,10 +1,11 @@
 //! 模擬層：持有 core 的 World，依 Bevy 的時間推進，切換死亡、過關與暫停。只放邏輯，不碰渲染。
 
+use crate::levels::{self, CurrentLevel, LevelScoped, LoadedLevel};
 use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::window::WindowFocused;
 use stay_alive_core::facts::{FACTS_TOML, FactBook, load_factbook};
-use stay_alive_core::level::{LEVEL1_RON, load_level};
+use stay_alive_core::level::load_level_at;
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::sim::{Outcome, World};
 
@@ -51,8 +52,9 @@ impl Plugin for SimPlugin {
             .init_resource::<PedInputRes>()
             .init_resource::<CursorLocked>()
             .init_resource::<Round>()
-            .insert_resource(SimWorld(new_world(0)))
+            .insert_resource(SimWorld(new_world(0, 0)))
             .insert_resource(Facts(book))
+            .add_plugins(levels::plugin)
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(
                 PreUpdate,
@@ -67,7 +69,12 @@ impl Plugin for SimPlugin {
                     .run_if(in_state(AppState::Playing)),
             );
         // 從暫停回來沿用原本的世界，其他情況開新的一局。
-        for from in [AppState::Title, AppState::Dead, AppState::Cleared] {
+        for from in [
+            AppState::Title,
+            AppState::LevelSelect,
+            AppState::Dead,
+            AppState::Cleared,
+        ] {
             app.add_systems(
                 OnTransition {
                     exited: from,
@@ -79,19 +86,30 @@ impl Plugin for SimPlugin {
     }
 }
 
-/// 第 1 關的新世界；第幾局加在關卡種子上。
-fn new_world(attempt: u64) -> World {
-    let mut level = load_level(LEVEL1_RON).expect("內嵌的第 1 關應該能載入");
+/// 第 level 關（0 起算）的新世界；第幾局加在關卡種子上。
+pub fn new_world(level: usize, attempt: u64) -> World {
+    let mut level = load_level_at(level).expect("內嵌的關卡應該能載入");
     level.seed = level.seed.wrapping_add(attempt);
     World::new(level, Profile::ADULT)
 }
 
+/// 開新的一局；關卡換了就移除舊關卡的實體，畫面層看到 LoadedLevel 改變會依新關卡重建。
 fn start_new_round(
+    mut commands: Commands,
     mut world: ResMut<SimWorld>,
     mut input: ResMut<PedInputRes>,
     mut round: ResMut<Round>,
+    current: Res<CurrentLevel>,
+    mut loaded: ResMut<LoadedLevel>,
+    scoped: Query<Entity, With<LevelScoped>>,
 ) {
-    world.0 = new_world(round.0);
+    if loaded.0 != current.0 {
+        for e in &scoped {
+            commands.entity(e).despawn();
+        }
+        loaded.0 = current.0;
+    }
+    world.0 = new_world(current.0, round.0);
     round.0 += 1;
     input.0 = PedInput::default();
 }
