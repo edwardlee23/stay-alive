@@ -1,0 +1,578 @@
+//! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
+
+use crate::death::DeathKind;
+use crate::geom::{angle_diff, circle_hits_obb};
+use crate::level::LevelDef;
+use crate::pedestrian::{PedInput, Pedestrian, Profile};
+use crate::rng::Rng;
+use crate::signal::PedLight;
+use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx};
+use crate::vision::can_see;
+
+/// 固定模擬步長（秒）。
+pub const DT: f32 = 1.0 / 60.0;
+/// advance 一次最多跑幾個步長；落後更多的時間直接丟掉。
+pub const MAX_SUBSTEPS: u32 = 10;
+
+/// 同一路線上的車，車尾至少要離開路線起點多遠才放下一台（公尺）。
+/// 新車以巡航速度出現，所以實際還要加上它的煞停距離，才停得住在前車後方。
+const SPAWN_CLEARANCE: f32 = 2.0;
+/// 速度低於此值（公尺/秒）視為停下，可以和駕駛對上眼。
+const STOPPED_SPEED: f32 = 0.5;
+
+/// 一局的結果。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    Running,
+    Cleared { time: f32 },
+    Dead { kind: DeathKind, time: f32 },
+}
+
+/// 一局進行中的完整狀態。
+#[derive(Clone, Debug)]
+pub struct World {
+    pub level: LevelDef,
+    /// 模擬時間（秒），也是號誌的循環時間；開局時等於 level.warm_up。
+    pub time: f32,
+    pub ped: Pedestrian,
+    pub vehicles: Vec<Vehicle>,
+    pub outcome: Outcome,
+    rng: Rng,
+    /// 每個產生器下一次放車的時間。
+    next_spawn: Vec<f32>,
+    /// vehicles\[i\] 來自哪個產生器。
+    vehicle_spawner: Vec<usize>,
+    /// 每個產生器的路線編號：路線點列相同的產生器共用同一個編號，車輛只跟同路線的前車。
+    route_id: Vec<usize>,
+    /// 下一台車的編號。
+    next_vehicle_id: u64,
+    /// advance 尚未消化的時間。
+    acc: f32,
+}
+
+impl World {
+    pub fn new(level: LevelDef, profile: Profile) -> World {
+        let mut rng = Rng::new(level.seed);
+        let next_spawn = level
+            .spawners
+            .iter()
+            .map(|sp| rng.range(sp.interval.0, sp.interval.1))
+            .collect();
+        let route_id = level
+            .spawners
+            .iter()
+            .map(|sp| {
+                level
+                    .spawners
+                    .iter()
+                    .position(|o| o.route == sp.route)
+                    .unwrap_or_default()
+            })
+            .collect();
+        let ped = Pedestrian::new(level.start, 0.0, profile);
+        let mut world = World {
+            level,
+            time: 0.0,
+            ped,
+            vehicles: Vec::new(),
+            outcome: Outcome::Running,
+            rng,
+            next_spawn,
+            vehicle_spawner: Vec::new(),
+            route_id,
+            next_vehicle_id: 0,
+            acc: 0.0,
+        };
+        world.warm_up();
+        world
+    }
+
+    /// 開局前空跑 level.warm_up 秒：號誌、生車與車輛行駛照常推進，行人不移動、不碰撞、
+    /// 不判定結果。行人此時不在場，所以暖機中車輛不為行人禮讓，車流只受號誌與前車影響。
+    /// 結束時 time 剛好等於 warm_up。
+    fn warm_up(&mut self) {
+        let n = (self.level.warm_up / DT).round() as usize;
+        for i in 0..n {
+            self.time = i as f32 * DT;
+            self.spawn();
+            self.drive(false);
+        }
+        self.time = self.level.warm_up;
+    }
+
+    /// 前進一個 DT；已分出結果就什麼都不做。
+    pub fn step(&mut self, input: &PedInput) -> &Outcome {
+        if self.outcome != Outcome::Running {
+            return &self.outcome;
+        }
+        let lv = &self.level;
+        self.ped.step(DT, input, lv.size, &lv.blocked);
+        self.spawn();
+        self.drive(true);
+
+        let lv = &self.level;
+        let r = self.ped.profile.radius;
+        if let Some(v) = self
+            .vehicles
+            .iter()
+            .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
+        {
+            self.outcome = Outcome::Dead {
+                kind: v.death,
+                time: self.time,
+            };
+        } else if lv.goal.contains(self.ped.pos) {
+            self.outcome = Outcome::Cleared { time: self.time };
+        }
+        self.time += DT;
+        &self.outcome
+    }
+
+    /// 累積實際經過的時間，以 DT 為單位推進，最多 MAX_SUBSTEPS 步；多的時間丟掉。
+    /// input.turn 是這次呼叫要轉的總量：各子步只套用還沒轉完的部分（仍受每步上限限制），
+    /// 一步轉不完的留給下一個子步；子步跑完仍沒轉完的部分丟掉。
+    pub fn advance(&mut self, elapsed: f32, input: &PedInput) -> &Outcome {
+        self.acc += elapsed.max(0.0);
+        let mut sub = *input;
+        let mut n = 0;
+        while self.acc >= DT && n < MAX_SUBSTEPS {
+            let yaw = self.ped.yaw;
+            self.step(&sub);
+            sub.turn -= angle_diff(self.ped.yaw, yaw);
+            self.acc -= DT;
+            n += 1;
+        }
+        if self.acc >= DT {
+            self.acc = 0.0;
+        }
+        &self.outcome
+    }
+
+    pub fn ped_light(&self) -> PedLight {
+        self.level.signal.ped(self.time)
+    }
+
+    pub fn ped_remaining(&self) -> Option<f32> {
+        self.level.signal.ped_remaining(self.time)
+    }
+
+    /// 行人現在看不看得到第 i 台車。
+    pub fn vehicle_visible(&self, i: usize) -> bool {
+        can_see(
+            self.ped.pos,
+            self.ped.yaw,
+            &self.vehicles[i].obb(),
+            &self.level.occluders,
+        )
+    }
+
+    /// 看得到第 i 台車，且它正在煞車或已停下：駕駛看見你了。
+    pub fn eye_contact(&self, i: usize) -> bool {
+        let v = &self.vehicles[i];
+        self.vehicle_visible(i) && (v.braking || v.speed < STOPPED_SPEED)
+    }
+
+    /// 到時間的產生器放車；同路線上有車離起點太近（新車停不住）就延到下一步。
+    fn spawn(&mut self) {
+        for (i, sp) in self.level.spawners.iter().enumerate() {
+            if self.time < self.next_spawn[i] {
+                continue;
+            }
+            let route = self.route_id[i];
+            let clearance = SPAWN_CLEARANCE
+                .max(FOLLOW_GAP + sp.speed * sp.speed / (2.0 * MAX_DECEL) + sp.speed * DT);
+            let blocked = self
+                .vehicles
+                .iter()
+                .zip(&self.vehicle_spawner)
+                .any(|(v, &k)| self.route_id[k] == route && v.back_s() < clearance);
+            if blocked {
+                continue;
+            }
+            let yields = self.rng.next_f32() < sp.yield_chance;
+            let mut v = Vehicle::from_spawner(sp, yields);
+            v.id = self.next_vehicle_id;
+            self.next_vehicle_id += 1;
+            self.vehicles.push(v);
+            self.vehicle_spawner.push(i);
+            self.next_spawn[i] = self.time + self.rng.range(sp.interval.0, sp.interval.1);
+        }
+    }
+
+    /// 每台車依自己的號誌群組與同路線上最近的前車推進，再移除開完路線的車。
+    /// ped_present 為 false（暖機）時，車輛不為行人禮讓。
+    fn drive(&mut self, ped_present: bool) {
+        let lv = &self.level;
+        let ped_light = self.ped_light();
+        // 先記下這一步開始時每台車的路線與位置，前車一律用步進前的狀態。
+        let snapshot: Vec<(usize, f32, f32)> = self
+            .vehicles
+            .iter()
+            .zip(&self.vehicle_spawner)
+            .map(|(v, &k)| (self.route_id[k], v.s, v.back_s()))
+            .collect();
+        for (i, v) in self.vehicles.iter_mut().enumerate() {
+            let (route, s, _) = snapshot[i];
+            let leader_back = snapshot
+                .iter()
+                .enumerate()
+                .filter(|&(j, &(r, sj, _))| j != i && r == route && sj > s)
+                .min_by(|a, b| a.1.1.total_cmp(&b.1.1))
+                .map(|(_, &(_, _, back))| back);
+            let ctx = VehicleCtx {
+                light: lv.signal.car(v.signal_group, self.time),
+                ped_pos: self.ped.pos,
+                ped_has_right_of_way: ped_present && ped_light != PedLight::Red,
+                crosswalks: &lv.crosswalks,
+                leader_back,
+            };
+            v.step(DT, &ctx);
+        }
+        let mut keep = self.vehicles.iter().map(|v| !v.finished());
+        self.vehicle_spawner.retain(|_| keep.next().unwrap_or(true));
+        self.vehicles.retain(|v| !v.finished());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::death::DeathKind;
+    use crate::geom::{Rect, V2};
+    use crate::level::{LevelDef, Spawner, VehicleKind};
+    use crate::pedestrian::{PedInput, Profile};
+    use crate::signal::{CarPhase, SignalPlan};
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect {
+            min: V2::new(x0, y0),
+            max: V2::new(x1, y1),
+        }
+    }
+
+    /// 一條南北向車道 x = 17，起點 (10, 10) 面向東，車流號誌永遠綠燈。
+    fn lane(yield_chance: f32) -> Spawner {
+        Spawner {
+            kind: VehicleKind::Car,
+            route: vec![V2::new(17.0, -10.0), V2::new(17.0, 50.0)],
+            speed: 9.0,
+            interval: (1.0, 2.0),
+            yield_chance,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: DeathKind::RightTurnNoYield,
+        }
+    }
+
+    fn level(spawners: Vec<Spawner>, goal: Rect) -> LevelDef {
+        LevelDef {
+            id: "t".into(),
+            title: "測試".into(),
+            intro: "測試關".into(),
+            size: V2::new(40.0, 40.0),
+            start: V2::new(10.0, 10.0),
+            goal,
+            blocked: vec![],
+            sidewalks: vec![],
+            crosswalks: vec![rect(15.0, 8.0, 19.0, 12.0)],
+            occluders: vec![],
+            signal: SignalPlan {
+                cycle: 60.0,
+                ped_green: (0.0, 60.0),
+                ped_flash_last: 8.0,
+                car_groups: vec![CarPhase {
+                    green: (0.0, 60.0),
+                    yellow: 0.0,
+                }],
+            },
+            spawners,
+            seed: 42,
+            warm_up: 0.0,
+        }
+    }
+
+    fn far_goal() -> Rect {
+        rect(34.0, 34.0, 38.0, 38.0)
+    }
+
+    const FWD: PedInput = PedInput {
+        forward: 1.0,
+        strafe: 0.0,
+        turn: 0.0,
+    };
+
+    fn secs(s: f32) -> usize {
+        (s / DT).round() as usize
+    }
+
+    /// 走到車道中央 x = 17 後站著不動。
+    fn walk_into_lane(w: &mut World) {
+        for _ in 0..secs(60.0) {
+            let input = if w.ped.pos.x < 17.0 {
+                FWD
+            } else {
+                PedInput::default()
+            };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn walking_into_non_yielding_car_dies() {
+        let mut w = World::new(level(vec![lane(0.0)], far_goal()), Profile::ADULT);
+        walk_into_lane(&mut w);
+        assert!(
+            matches!(
+                w.outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {:?}",
+            w.outcome
+        );
+    }
+
+    /// 行人一開局就站在車道中央的斑馬線上，站 30 秒；車流全是會禮讓的車。
+    fn stand_in_lane(ped_green: (f32, f32)) -> Outcome {
+        let mut lv = level(vec![lane(1.0)], far_goal());
+        lv.signal.ped_green = ped_green;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(17.0, 10.0);
+        for _ in 0..secs(30.0) {
+            if *w.step(&PedInput::default()) != Outcome::Running {
+                break;
+            }
+        }
+        w.outcome
+    }
+
+    #[test]
+    fn yielding_cars_do_not_stop_for_jaywalker() {
+        // 行人燈在測試的 30 秒內都是紅燈：行人沒有路權，會禮讓的車也不停。
+        let outcome = stand_in_lane((59.0, 59.5));
+        assert!(
+            matches!(outcome, Outcome::Dead { .. }),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn yielding_cars_stop_for_pedestrian_on_green() {
+        assert_eq!(stand_in_lane((0.0, 60.0)), Outcome::Running);
+    }
+
+    #[test]
+    fn standing_on_sidewalk_survives() {
+        let mut w = World::new(level(vec![lane(0.0)], far_goal()), Profile::ADULT);
+        for _ in 0..secs(60.0) {
+            w.step(&PedInput::default());
+        }
+        assert_eq!(w.outcome, Outcome::Running);
+        assert!(!w.vehicles.is_empty(), "應該有車經過");
+    }
+
+    #[test]
+    fn reaching_goal_clears() {
+        let mut w = World::new(level(vec![], rect(14.0, 9.0, 16.0, 11.0)), Profile::ADULT);
+        for _ in 0..secs(10.0) {
+            if *w.step(&FWD) != Outcome::Running {
+                break;
+            }
+        }
+        assert!(
+            matches!(w.outcome, Outcome::Cleared { .. }),
+            "outcome = {:?}",
+            w.outcome
+        );
+    }
+
+    #[test]
+    fn terminal_outcome_is_sticky() {
+        let mut w = World::new(level(vec![lane(0.0)], far_goal()), Profile::ADULT);
+        walk_into_lane(&mut w);
+        let (outcome, time) = (w.outcome, w.time);
+        assert!(matches!(outcome, Outcome::Dead { .. }));
+        for _ in 0..100 {
+            w.step(&FWD);
+        }
+        assert_eq!(w.outcome, outcome);
+        assert_eq!(w.time, time);
+    }
+
+    #[test]
+    fn same_seed_same_world() {
+        let lv = level(vec![lane(0.5)], far_goal());
+        let mut a = World::new(lv.clone(), Profile::ADULT);
+        let mut b = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(30.0) {
+            a.step(&PedInput::default());
+            b.step(&PedInput::default());
+        }
+        assert!(!a.vehicles.is_empty());
+        assert_eq!(a.vehicles.len(), b.vehicles.len());
+        for (va, vb) in a.vehicles.iter().zip(&b.vehicles) {
+            assert_eq!(va.s, vb.s);
+        }
+    }
+
+    #[test]
+    fn different_spawners_on_same_route_queue_without_overlap() {
+        // 汽車紅燈停在停止線；同一路線的機車是另一個產生器、號誌永遠綠燈，
+        // 只能因為前車而停。
+        let route = vec![V2::new(-10.0, 20.0), V2::new(100.0, 20.0)];
+        let car = Spawner {
+            kind: VehicleKind::Car,
+            route: route.clone(),
+            speed: 9.0,
+            interval: (1.0, 2.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 40.0,
+            death: DeathKind::RightTurnNoYield,
+        };
+        let scooter = Spawner {
+            kind: VehicleKind::Scooter,
+            speed: 11.0,
+            signal_group: 1,
+            ..car.clone()
+        };
+        let mut lv = level(vec![car, scooter], far_goal());
+        lv.signal.car_groups = vec![
+            // 汽車這組在測試的 30 秒內都是紅燈。
+            CarPhase {
+                green: (59.0, 59.5),
+                yellow: 0.0,
+            },
+            CarPhase {
+                green: (0.0, 60.0),
+                yellow: 0.0,
+            },
+        ];
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(30.0) {
+            w.step(&PedInput::default());
+            let mut spans: Vec<(f32, f32)> = w.vehicles.iter().map(|v| (v.back_s(), v.s)).collect();
+            spans.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for pair in spans.windows(2) {
+                assert!(
+                    pair[1].1 <= pair[0].0 + 1e-3,
+                    "t = {}：車身重疊 {:?}",
+                    w.time,
+                    spans
+                );
+            }
+        }
+        let stopped_scooter = w
+            .vehicles
+            .iter()
+            .any(|v| v.kind == VehicleKind::Scooter && v.speed < 0.05);
+        assert!(stopped_scooter, "機車應該停在前車後方");
+    }
+
+    #[test]
+    fn vehicle_ids_are_unique_and_increasing() {
+        let mut w = World::new(level(vec![lane(0.5)], far_goal()), Profile::ADULT);
+        let mut last_new = None;
+        let mut distinct = 0;
+        for _ in 0..secs(60.0) {
+            w.step(&PedInput::default());
+            for pair in w.vehicles.windows(2) {
+                assert!(pair[0].id < pair[1].id, "t = {}：編號沒有遞增", w.time);
+            }
+            if let Some(v) = w.vehicles.last()
+                && Some(v.id) != last_new
+            {
+                assert!(last_new.is_none_or(|l| v.id > l), "編號被重複使用");
+                last_new = Some(v.id);
+                distinct += 1;
+            }
+        }
+        assert!(distinct > 5, "60 秒內應該出現多台車，只有 {distinct}");
+    }
+
+    #[test]
+    fn warm_up_runs_traffic_without_pedestrian() {
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.warm_up = 10.0;
+        // 行人起點直接放在車道中央：暖機時行人不參與碰撞，也不會被判死。
+        lv.start = V2::new(17.0, 10.0);
+        let w = World::new(lv, Profile::ADULT);
+        assert_eq!(w.time, 10.0);
+        assert_eq!(w.outcome, Outcome::Running);
+        assert_eq!(w.ped.pos, V2::new(17.0, 10.0), "暖機時行人不該移動");
+        assert!(!w.vehicles.is_empty(), "暖機後應該已經有車");
+        assert!(
+            w.vehicles.iter().any(|v| v.s > 20.0),
+            "暖機時車輛應該在路線上行駛"
+        );
+    }
+
+    #[test]
+    fn warm_up_is_reproducible() {
+        let mut lv = level(vec![lane(0.5)], far_goal());
+        lv.warm_up = 7.5;
+        let a = World::new(lv.clone(), Profile::ADULT);
+        let b = World::new(lv, Profile::ADULT);
+        assert_eq!(a.vehicles.len(), b.vehicles.len());
+        for (va, vb) in a.vehicles.iter().zip(&b.vehicles) {
+            assert_eq!(va.s, vb.s);
+        }
+    }
+
+    #[test]
+    fn advance_caps_substeps() {
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        w.advance(5.0, &PedInput::default());
+        assert!(w.time <= 10.0 * DT + 1e-6, "time = {}", w.time);
+        assert!(w.time > 0.0);
+        // 丟掉的時間不會留到下一次補跑。
+        let t = w.time;
+        w.advance(0.0, &PedInput::default());
+        assert_eq!(w.time, t, "advance(0.0) 補跑了丟掉的時間");
+    }
+
+    #[test]
+    fn advance_applies_turn_once_per_call() {
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        let before = w.ped.yaw;
+        let t0 = w.time;
+        let input = PedInput {
+            turn: 0.01,
+            ..PedInput::default()
+        };
+        w.advance(3.5 * DT, &input);
+        assert!(((w.time - t0) / DT - 3.0).abs() < 1e-3, "沒跑 3 步");
+        let turned = crate::geom::angle_diff(w.ped.yaw, before);
+        assert!((turned - 0.01).abs() < 1e-6, "轉了 {turned}，應只轉 0.01");
+    }
+
+    #[test]
+    fn advance_spreads_large_turn_over_substeps() {
+        let max_step = Profile::ADULT.turn_speed * DT;
+        // 超過一步上限的量留給同一幀的下一個子步。
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        let before = w.ped.yaw;
+        let input = PedInput {
+            turn: 1.5 * max_step,
+            ..PedInput::default()
+        };
+        w.advance(3.5 * DT, &input);
+        let turned = crate::geom::angle_diff(w.ped.yaw, before);
+        assert!((turned - 1.5 * max_step).abs() < 1e-5, "轉了 {turned}");
+
+        // Q/E 按住一幀 3 步：輸入量是 turn_speed * 幀長，每步都轉滿上限，不會變慢。
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        let before = w.ped.yaw;
+        let input = PedInput {
+            turn: -Profile::ADULT.turn_speed * 3.5 * DT,
+            ..PedInput::default()
+        };
+        w.advance(3.5 * DT, &input);
+        let turned = crate::geom::angle_diff(w.ped.yaw, before);
+        assert!((turned + 3.0 * max_step).abs() < 1e-5, "轉了 {turned}");
+    }
+}

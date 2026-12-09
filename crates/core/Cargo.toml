@@ -8,4 +8,6 @@ repository.workspace = true
 description = "Stay Alive 的純邏輯核心，不依賴 Bevy"
 
 [dependencies]
+ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"

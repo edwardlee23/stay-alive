@@ -1,0 +1,136 @@
+//! Stay Alive 遊戲層的共用部分，供執行檔與整合測試使用。
+
+pub mod camera;
+mod hud;
+mod input;
+mod scene;
+mod screens;
+pub mod sim_plugin;
+pub mod state;
+mod vehicles;
+
+use bevy::prelude::*;
+
+pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
+pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
+pub use state::AppState;
+
+/// 介面上寫死的文字。
+pub(crate) mod text {
+    pub const WINDOW_TITLE: &str = "Stay Alive 台灣過馬路";
+    pub const GAME_TITLE: &str = "Stay Alive：台灣過馬路";
+    pub const CONTROLS: &str = "W A S D 移動　滑鼠或 Q E 轉頭　Esc 暫停";
+    pub const PRESS_START: &str = "按 Enter 開始";
+    pub const PAUSED: &str = "暫停";
+    pub const RESUME: &str = "點一下滑鼠或按 Enter 繼續";
+    pub const DRIVER_QUOTE: &str = "「{}」";
+    pub const NEWS_PREFIX: &str = "【即時新聞】";
+    pub const FACTS_HEADING: &str = "真實數據";
+    pub const SOURCE: &str = "來源：{}（{}；查證 {}）";
+    pub const TIP: &str = "安全提示：{}";
+    pub const DEAD_KEYS: &str = "Enter 再試一次　　Esc 回標題";
+    pub const CLEARED: &str = "過關！";
+    pub const CLEAR_TIME: &str = "花了 {} 秒走到對面";
+    pub const CLEARED_SUB: &str = "今天運氣不錯。明天呢？";
+    pub const CLEARED_KEYS: &str = "Enter 再玩一次　　Esc 回標題";
+    pub const PED_GREEN: &str = "行人綠燈";
+    pub const PED_FLASHING: &str = "綠燈閃爍";
+    pub const PED_RED: &str = "行人紅燈";
+    pub const SECONDS: &str = "{} 秒";
+    pub const DIGITS: &str = "0123456789.";
+
+    /// 依序把 template 裡的每個 {} 換成 args。
+    pub fn fill(template: &str, args: &[&str]) -> String {
+        let mut out = String::new();
+        let mut rest = template;
+        for a in args {
+            match rest.split_once("{}") {
+                Some((head, tail)) => {
+                    out.push_str(head);
+                    out.push_str(a);
+                    rest = tail;
+                }
+                None => break,
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+/// 遊戲介面上寫死的文字，字型覆蓋測試會逐字檢查。
+pub fn ui_strings() -> &'static [&'static str] {
+    use text::*;
+    &[
+        WINDOW_TITLE,
+        GAME_TITLE,
+        CONTROLS,
+        PRESS_START,
+        PAUSED,
+        RESUME,
+        DRIVER_QUOTE,
+        NEWS_PREFIX,
+        FACTS_HEADING,
+        SOURCE,
+        TIP,
+        DEAD_KEYS,
+        CLEARED,
+        CLEAR_TIME,
+        CLEARED_SUB,
+        CLEARED_KEYS,
+        PED_GREEN,
+        PED_FLASHING,
+        PED_RED,
+        SECONDS,
+        DIGITS,
+    ]
+}
+
+/// 內嵌的介面字型。
+#[derive(Resource)]
+pub(crate) struct UiFont(pub Handle<Font>);
+
+impl UiFont {
+    pub fn at(&self, size: f32) -> TextFont {
+        TextFont {
+            font: self.0.clone().into(),
+            font_size: FontSize::Px(size),
+            ..default()
+        }
+    }
+}
+
+/// 畫面層：輸入、3D 場景、車輛、鏡頭、HUD 與各畫面。需要視窗與渲染，搭配 SimPlugin 使用。
+pub struct GamePlugin;
+
+impl Plugin for GamePlugin {
+    fn build(&self, app: &mut App) {
+        // 標題畫面在第一次狀態轉換（Startup 之前）就要用字型，所以在這裡直接載入。
+        let font = app
+            .world_mut()
+            .resource_mut::<Assets<Font>>()
+            .add(Font::from_bytes(FONT.to_vec()));
+        app.insert_resource(UiFont(font)).add_plugins((
+            input::plugin,
+            scene::plugin,
+            vehicles::plugin,
+            camera::plugin,
+            hud::plugin,
+            screens::plugin,
+        ));
+    }
+}
+
+/// 字型編進執行檔：原生與 wasm 走同一條路，不依賴執行時的 assets 目錄位置。
+const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
+
+#[cfg(test)]
+mod tests {
+    use super::text::fill;
+
+    #[test]
+    fn fill_replaces_placeholders_in_order() {
+        assert_eq!(fill("來源：{}（{}）", &["甲", "乙"]), "來源：甲（乙）");
+        assert_eq!(fill("{} 秒", &["3"]), "3 秒");
+    }
+}

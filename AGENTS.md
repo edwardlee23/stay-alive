@@ -17,6 +17,8 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 執行遊戲：`cargo run -p stay-alive`。第一次編譯 Bevy 需要數分鐘。
 
+建置網頁版：`bash scripts/build-web.sh`，產物在 `dist/`（wasm-opt 後約 30 MB）。需要與 `Cargo.lock` 裡 `wasm-bindgen` 同版本的 wasm-bindgen-cli（`cargo install wasm-bindgen-cli --version <版本> --locked`）與 binaryen 的 wasm-opt（`npm install -g binaryen`）；未最佳化的 wasm 超過 60 MB，所以 `wasm-opt -Oz` 是必要步驟。本機試玩：在 `dist/` 起靜態伺服器（`python -m http.server --directory dist`）再開瀏覽器。
+
 ## 絕對不做
 
 - 不出現真實死者姓名或可辨識的個案細節，不嘲弄受害者。諷刺對象是制度、駕駛文化與道路設計。
@@ -41,7 +43,8 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 - 每個變更在自己的 worktree 與分支上做，經 PR 合併到 `main`，只用 squash merge。
 - `main` 的必要檢查是 CI 的 `check` job。
-- 每個 PR 都要有網頁版預覽讓使用者試玩後才合併（第 1 階段 PR #2 起）。
+- `pages.yml` 把網頁版部署到 `gh-pages` 分支：`main` 放根目錄（https://edwardlee23.github.io/stay-alive/），同 repo 的 PR 放 `pr-<編號>/` 並在 PR 留預覽連結，PR 關閉時刪掉。fork 與 Dependabot 的 PR 不部署（Dependabot 由 `GITHUB_TOKEN` 合併，關閉時不會觸發清理）；每週日與手動觸發時重新部署根目錄，跟上 Dependabot 合併後的 main。同一個 PR（或 main）的部署與清理共用 concurrency group `pages-<編號>`（`pages-main`）依序執行；跨 PR 同時推送靠不強制推送的 rebase 重試。PR 已關閉就不部署。
+- 每個 PR 都部署網頁版預覽供試玩（第 1 階段 PR #2 起）；合併不等使用者試玩，自我審查與 `check` 通過就合併（使用者 2026-12-09 決定）。
 - Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號與 0.0.x 的任何升級都是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
 - Dependabot 的 PR 由 `GITHUB_TOKEN` 自動合併，這種 push 不會在 `main` 觸發 CI。這些 commit 只有 PR 上的 `check` 驗證過。
 - 打 tag 時建 Windows 與 Linux 執行檔發到 GitHub Releases（之後的階段加入）。
@@ -64,20 +67,25 @@ crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/game/Cargo.toml          stay-alive（bin）
-crates/game/src/main.rs         App 組裝
+crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
+crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
-crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、FixedUpdate 推進
-crates/game/src/input.rs        鍵盤 → PedInputRes
+crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
+crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、各畫面按鍵、游標鎖定（網頁版看 pointer lock）
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿
-crates/game/src/vehicles.rs     車輛模型與 World 同步
-crates/game/src/hud.rs          行人號誌倒數、眼神接觸標記
-crates/game/src/screens.rs      標題、死亡、過關畫面
-crates/game/src/camera.rs       第一人稱鏡頭、滑鼠/游標鎖定、FOV 換算
+crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記
+crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲
+crates/game/src/screens.rs      標題、暫停、死亡、過關畫面
+crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
+crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
+.cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
+scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 assets/levels/01-right-turn.ron
 assets/data/facts.toml
 assets/fonts/Cubic_11.ttf
-assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb 與 License.txt）
+assets/fonts/OFL.txt
+assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
 web/index.html                  wasm 載入頁
 .github/workflows/ci.yml
 .github/workflows/pages.yml
@@ -87,5 +95,5 @@ web/index.html                  wasm 載入頁
 
 ## Phase status
 
-- 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」未開始。
+- 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」完成。
 - 第 2–5 階段：未開始。

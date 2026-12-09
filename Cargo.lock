@@ -5014,13 +5014,18 @@ name = "stay-alive"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "stay-alive-core",
+ "ttf-parser",
+ "web-sys",
 ]
 
 [[package]]
 name = "stay-alive-core"
 version = "0.1.0"
 dependencies = [
+ "ron",
  "serde",
+ "toml",
 ]
 
 [[package]]
