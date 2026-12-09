@@ -1,7 +1,7 @@
 //! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
 
 use crate::death::DeathKind;
-use crate::geom::circle_hits_obb;
+use crate::geom::{angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
@@ -129,11 +129,16 @@ impl World {
     }
 
     /// 累積實際經過的時間，以 DT 為單位推進，最多 MAX_SUBSTEPS 步；多的時間丟掉。
+    /// input.turn 是這次呼叫要轉的總量：各子步只套用還沒轉完的部分（仍受每步上限限制），
+    /// 一步轉不完的留給下一個子步；子步跑完仍沒轉完的部分丟掉。
     pub fn advance(&mut self, elapsed: f32, input: &PedInput) -> &Outcome {
         self.acc += elapsed.max(0.0);
+        let mut sub = *input;
         let mut n = 0;
         while self.acc >= DT && n < MAX_SUBSTEPS {
-            self.step(input);
+            let yaw = self.ped.yaw;
+            self.step(&sub);
+            sub.turn -= angle_diff(self.ped.yaw, yaw);
             self.acc -= DT;
             n += 1;
         }
@@ -528,5 +533,46 @@ mod tests {
         let t = w.time;
         w.advance(0.0, &PedInput::default());
         assert_eq!(w.time, t, "advance(0.0) 補跑了丟掉的時間");
+    }
+
+    #[test]
+    fn advance_applies_turn_once_per_call() {
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        let before = w.ped.yaw;
+        let t0 = w.time;
+        let input = PedInput {
+            turn: 0.01,
+            ..PedInput::default()
+        };
+        w.advance(3.5 * DT, &input);
+        assert!(((w.time - t0) / DT - 3.0).abs() < 1e-3, "沒跑 3 步");
+        let turned = crate::geom::angle_diff(w.ped.yaw, before);
+        assert!((turned - 0.01).abs() < 1e-6, "轉了 {turned}，應只轉 0.01");
+    }
+
+    #[test]
+    fn advance_spreads_large_turn_over_substeps() {
+        let max_step = Profile::ADULT.turn_speed * DT;
+        // 超過一步上限的量留給同一幀的下一個子步。
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        let before = w.ped.yaw;
+        let input = PedInput {
+            turn: 1.5 * max_step,
+            ..PedInput::default()
+        };
+        w.advance(3.5 * DT, &input);
+        let turned = crate::geom::angle_diff(w.ped.yaw, before);
+        assert!((turned - 1.5 * max_step).abs() < 1e-5, "轉了 {turned}");
+
+        // Q/E 按住一幀 3 步：輸入量是 turn_speed * 幀長，每步都轉滿上限，不會變慢。
+        let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+        let before = w.ped.yaw;
+        let input = PedInput {
+            turn: -Profile::ADULT.turn_speed * 3.5 * DT,
+            ..PedInput::default()
+        };
+        w.advance(3.5 * DT, &input);
+        let turned = crate::geom::angle_diff(w.ped.yaw, before);
+        assert!((turned + 3.0 * max_step).abs() < 1e-5, "轉了 {turned}");
     }
 }
