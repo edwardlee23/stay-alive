@@ -13,6 +13,9 @@ fn main() {
                 primary_window: Some(Window {
                     title: "Stay Alive 台灣過馬路".into(),
                     resolution: WindowResolution::new(1280, 720),
+                    // 網頁版讓 canvas 跟著父層（填滿可視區的 body）縮放，矮視窗也看得到上緣的 HUD。
+                    // 原生版不受影響。
+                    fit_canvas_to_parent: true,
                     ..default()
                 }),
                 ..default()
