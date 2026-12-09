@@ -176,3 +176,43 @@ fn forward_only_does_not_always_clear() {
         "只按前進 200 局全部過關，開局沒有車流威脅"
     );
 }
+
+/// 回歸：第 1 關的核心情境是「等到綠燈就走」。機器人在行人燈轉綠前不動，轉綠後立刻只按前進；
+/// 綠燈一亮，停止線排隊的右轉車同時起步轉進斑馬線，應該有局被不禮讓的右轉車撞死。
+#[test]
+fn walking_on_green_meets_right_turn_cars() {
+    let fwd = PedInput {
+        forward: 1.0,
+        ..PedInput::default()
+    };
+    let (mut cleared, mut dead_right_turn, mut dead_other) = (0, 0, 0);
+    for seed in 0..200 {
+        let mut lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
+        lv.seed = seed;
+        let mut w = World::new(lv, Profile::ADULT);
+        let mut go = false;
+        for _ in 0..(90.0 / DT) as usize {
+            go |= w.ped_light() == PedLight::Green;
+            let input = if go { fwd } else { PedInput::default() };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+        match w.outcome {
+            Outcome::Cleared { .. } => cleared += 1,
+            Outcome::Dead {
+                kind: DeathKind::RightTurnNoYield,
+                ..
+            } => dead_right_turn += 1,
+            Outcome::Dead { .. } => dead_other += 1,
+            Outcome::Running => {}
+        }
+    }
+    eprintln!(
+        "綠燈才走 200 局：過關 {cleared}、右轉車撞死 {dead_right_turn}、其他死因 {dead_other}"
+    );
+    assert!(
+        dead_right_turn > 0,
+        "綠燈才走 200 局沒有任何一局被右轉車撞死"
+    );
+}
