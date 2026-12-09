@@ -71,12 +71,13 @@
         ],
     ),
     spawners: [
-        // 北上外側汽車：貼著騎樓開。
+        // 北上外側汽車：貼著騎樓開。外側車道的車流間隔（汽車 7–18 秒、機車 10–22 秒）決定
+        // 不回頭看就繞出去的死亡率（#9 調整：原本 3–8、3–7 秒，200 局死 84.5%，現在約 54%）。
         (
             kind: car,
             route: [(x: 19.9, y: -35), (x: 19.9, y: 105)],
             speed: 9.0,
-            interval: (3.0, 8.0),
+            interval: (7.0, 18.0),
             yield_chance: 0.0,
             signal_group: 0,
             stop_line: 0.0,
@@ -87,7 +88,7 @@
             kind: scooter,
             route: [(x: 19.9, y: -35), (x: 19.9, y: 105)],
             speed: 11.0,
-            interval: (3.0, 7.0),
+            interval: (10.0, 22.0),
             yield_chance: 0.0,
             signal_group: 0,
             stop_line: 0.0,
