@@ -26,14 +26,6 @@ period = "2026-12-09 查閱的現行條文"
 verified_on = "2026-12-09"
 
 [[facts]]
-id = "unsignalized-death-share"
-text = "交通部統計：無號誌路口的死亡人數，占路口死亡人數近 35%。"
-source_name = "東森新聞（交通部提供的宣導內容，2022-12-14）"
-source_url = "https://news.ebc.net.tw/news/living/348241"
-period = "交通部 2022 年 12 月宣導引用，未載明統計期間"
-verified_on = "2026-12-09"
-
-[[facts]]
 id = "unsignalized-crosswalk-rule"
 text = "沒有號誌的行人穿越道，汽車也要減速慢行；遇有行人穿越，不論有沒有號誌，都應暫停讓行人先行通過。"
 source_name = "全國法規資料庫：道路交通安全規則第 103 條"
@@ -100,5 +92,5 @@ driver_lines = [
   "找死喔！沒看到車這麼多喔？",
   "閃啦！要過不會等沒車喔！",
 ]
-fact_ids = ["unsignalized-death-share", "unsignalized-crosswalk-rule", "no-yield-fine"]
+fact_ids = ["unsignalized-crosswalk-rule", "no-yield-fine"]
 tip = "沒有號誌的斑馬線，車輛依法要停讓，但很多車不會停。等兩個方向都有空檔再走，走到路中間也要再看另一邊。"

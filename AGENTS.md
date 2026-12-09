@@ -65,7 +65,11 @@ crates/core/src/vision.rs       視野錐與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭
 crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
+crates/core/tests/robots.rs     關卡測試共用的機器人策略、run_robot、tally（各測試以 #[path] 引入）
 crates/core/tests/level1.rs     真實關卡檔整合測試
+crates/core/tests/level2.rs     第 2 關（左轉車）整合測試
+crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
+crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
@@ -77,12 +81,15 @@ crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲
 crates/game/src/screens.rs      標題、選關、暫停、死亡、過關畫面
+crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
 crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 assets/levels/01-right-turn.ron
+assets/levels/02-left-turn.ron
+assets/levels/05-no-signal.ron
 assets/data/facts.toml
 assets/fonts/Cubic_11.ttf
 assets/fonts/OFL.txt
