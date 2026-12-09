@@ -10,7 +10,7 @@ use stay_alive::{
     vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::geom::{V2, angle_diff};
-use stay_alive_core::level::{level_count, load_level_at};
+use stay_alive_core::level::{level_count, level_number_at, load_level_at};
 use stay_alive_core::sim::{DT, Outcome};
 use std::time::Duration;
 
@@ -161,9 +161,9 @@ fn other_level() -> (KeyCode, usize) {
     }
 }
 
-/// 關卡 id 開頭的兩位數編號。
+/// 關卡 id 開頭的數字編號（與遊戲同一套解析）。
 fn number_of(index: usize) -> u32 {
-    load_level_at(index).unwrap().id[..2].parse().unwrap()
+    level_number_at(index).unwrap()
 }
 
 #[test]
