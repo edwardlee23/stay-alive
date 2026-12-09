@@ -13,6 +13,8 @@ cargo check -p stay-alive --target wasm32-unknown-unknown
 
 **完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑的就是這四個。
 
+Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；升級 Rust 用獨立的 PR。
+
 執行遊戲：`cargo run -p stay-alive`。第一次編譯 Bevy 需要數分鐘。
 
 ## 絕對不做
@@ -40,7 +42,7 @@ cargo check -p stay-alive --target wasm32-unknown-unknown
 - 每個變更在自己的 worktree 與分支上做，經 PR 合併到 `main`，只用 squash merge。
 - `main` 的必要檢查是 CI 的 `check` job。
 - 每個 PR 都要有網頁版預覽讓使用者試玩後才合併（第 1 階段 PR #2 起）。
-- Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。
+- Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
 - 打 tag 時建 Windows 與 Linux 執行檔發到 GitHub Releases（之後的階段加入）。
 
 ## Repository layout
@@ -82,10 +84,7 @@ web/index.html                  wasm 載入頁
 .github/dependabot.yml
 ```
 
----
-```
-
 ## Phase status
 
-- 第 1 階段：PR #1 骨架（本 PR）。PR #2 核心與第 1 關「右轉車不停讓」未開始。
+- 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」未開始。
 - 第 2–5 階段：未開始。

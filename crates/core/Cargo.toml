@@ -2,6 +2,7 @@
 name = "stay-alive-core"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Stay Alive 的純邏輯核心，不依賴 Bevy"
