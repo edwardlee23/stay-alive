@@ -30,7 +30,7 @@ const DESIGN_HEIGHT: f32 = 720.0;
 
 const PAPER: Color = Color::srgb(0.95, 0.92, 0.84);
 const INK: Color = Color::srgb(0.1, 0.1, 0.1);
-const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
+pub(crate) const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<DeathTimer>()
@@ -69,7 +69,7 @@ fn fit_ui_to_window(
 }
 
 /// 置中的直排疊層。
-fn overlay(alpha: f32) -> (Node, BackgroundColor) {
+pub(crate) fn overlay(alpha: f32) -> (Node, BackgroundColor) {
     (
         Node {
             position_type: PositionType::Absolute,
@@ -86,11 +86,11 @@ fn overlay(alpha: f32) -> (Node, BackgroundColor) {
     )
 }
 
-fn line(font: &UiFont, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+pub(crate) fn line(font: &UiFont, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     line_with(font, s, size, color, LineBreak::default())
 }
 
-fn line_with(
+pub(crate) fn line_with(
     font: &UiFont,
     s: impl Into<String>,
     size: f32,
@@ -121,6 +121,7 @@ fn spawn_title(mut commands: Commands, font: Res<UiFont>) {
                 30.0,
                 Color::srgb(1.0, 0.85, 0.3),
             ));
+            p.spawn(line(&font, text::ABOUT_HINT, 20.0, DIM));
         });
 }
 

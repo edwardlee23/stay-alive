@@ -1,0 +1,167 @@
+//! 關於數據頁：列出遊戲用到的每一筆真實數據與來源，三筆一頁。
+
+use crate::UiFont;
+use crate::screens::{DIM, line, line_with, overlay};
+use crate::sim_plugin::Facts;
+use crate::state::AppState;
+use crate::text;
+use bevy::prelude::*;
+use stay_alive_core::facts::Fact;
+
+/// 每頁幾筆數據。
+pub const ABOUT_PER_PAGE: usize = 3;
+
+/// 目前翻到第幾頁（0 起算）。每次進入關於頁都從第 1 頁開始。
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AboutPage(pub usize);
+
+/// n 筆數據要幾頁，至少 1 頁。
+pub fn about_pages(n: usize) -> usize {
+    n.div_ceil(ABOUT_PER_PAGE).max(1)
+}
+
+/// 第 page 頁（0 起算）的數據；超出範圍回空。
+pub(crate) fn page_facts(facts: &[Fact], page: usize) -> &[Fact] {
+    let start = (page * ABOUT_PER_PAGE).min(facts.len());
+    let end = (start + ABOUT_PER_PAGE).min(facts.len());
+    &facts[start..end]
+}
+
+/// 按鍵與頁碼：只放邏輯，無頭測試也能跑（由 SimPlugin 掛上）。
+pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<AboutPage>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(
+            Update,
+            (
+                title_about_key.run_if(in_state(AppState::Title)),
+                about_keys.run_if(in_state(AppState::About)),
+            ),
+        )
+        .add_systems(OnEnter(AppState::About), reset_page);
+}
+
+/// 畫面層：關於頁的內容。
+pub(crate) fn ui_plugin(app: &mut App) {
+    app.add_systems(OnEnter(AppState::About), spawn_about)
+        .add_systems(
+            Update,
+            respawn_about
+                .run_if(in_state(AppState::About))
+                .run_if(resource_changed::<AboutPage>),
+        );
+}
+
+fn reset_page(mut page: ResMut<AboutPage>) {
+    page.0 = 0;
+}
+
+fn title_about_key(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+    if keys.just_pressed(KeyCode::KeyI) {
+        next.set(AppState::About);
+    }
+}
+
+/// ←→（A/D）翻頁、Esc 回標題。
+fn about_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    facts: Res<Facts>,
+    mut page: ResMut<AboutPage>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    let last = about_pages(facts.0.facts.len()) - 1;
+    if keys.just_pressed(KeyCode::Escape) {
+        next.set(AppState::Title);
+    } else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
+        page.set_if_neq(AboutPage(page.0.saturating_sub(1)));
+    } else if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
+        page.set_if_neq(AboutPage((page.0 + 1).min(last)));
+    }
+}
+
+#[derive(Component)]
+struct AboutRoot;
+
+fn spawn_about(mut commands: Commands, font: Res<UiFont>, facts: Res<Facts>, page: Res<AboutPage>) {
+    let (mut node, bg) = overlay(0.8);
+    node.row_gap = px(10);
+    node.padding = UiRect::axes(px(32), px(12));
+    commands
+        .spawn((DespawnOnExit(AppState::About), AboutRoot, node, bg))
+        .with_children(|p| fill_page(p, &font, &facts.0.facts, page.0));
+}
+
+/// 翻頁：清掉舊內容，重畫這一頁。
+fn respawn_about(
+    mut commands: Commands,
+    font: Res<UiFont>,
+    facts: Res<Facts>,
+    page: Res<AboutPage>,
+    root: Query<Entity, With<AboutRoot>>,
+) {
+    for e in &root {
+        commands
+            .entity(e)
+            .despawn_children()
+            .with_children(|p| fill_page(p, &font, &facts.0.facts, page.0));
+    }
+}
+
+fn fill_page(p: &mut ChildSpawnerCommands, font: &UiFont, facts: &[Fact], page: usize) {
+    p.spawn(line(font, text::ABOUT_TITLE, 44.0, Color::WHITE));
+    p.spawn(line(font, text::ABOUT_NOTE, 20.0, DIM));
+    for f in page_facts(facts, page) {
+        p.spawn(line(font, f.text.clone(), 22.0, Color::WHITE));
+        p.spawn(line(
+            font,
+            text::fill(text::SOURCE, &[&f.source_name, &f.period, &f.verified_on]),
+            16.0,
+            DIM,
+        ));
+        // 網址不折行：在斜線處斷開會看不出是同一個網址。
+        p.spawn(line_with(
+            font,
+            f.source_url.clone(),
+            14.0,
+            DIM,
+            LineBreak::NoWrap,
+        ));
+    }
+    p.spawn(line(
+        font,
+        text::fill(
+            text::ABOUT_PAGE,
+            &[
+                &(page + 1).to_string(),
+                &about_pages(facts.len()).to_string(),
+            ],
+        ),
+        22.0,
+        Color::srgb(1.0, 0.85, 0.3),
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stay_alive_core::facts::{FACTS_TOML, load_factbook};
+
+    #[test]
+    fn about_pages_fit() {
+        assert_eq!(about_pages(0), 1);
+        assert_eq!(about_pages(3), 1);
+        assert_eq!(about_pages(4), 2);
+    }
+
+    #[test]
+    fn pages_cover_every_fact_once() {
+        let book = load_factbook(FACTS_TOML).unwrap();
+        let n = book.facts.len();
+        let mut ids = Vec::new();
+        for p in 0..about_pages(n) {
+            ids.extend(page_facts(&book.facts, p).iter().map(|f| f.id.clone()));
+        }
+        let all: Vec<String> = book.facts.iter().map(|f| f.id.clone()).collect();
+        assert_eq!(ids, all);
+    }
+}

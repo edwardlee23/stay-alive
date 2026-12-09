@@ -5,8 +5,8 @@ use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::{
-    AppState, CurrentLevel, CursorLocked, LevelScenePlugin, LevelScoped, LoadedLevel, PedInputRes,
-    Round, SimPlugin, SimWorld,
+    AboutPage, AppState, CurrentLevel, CursorLocked, Facts, LevelScenePlugin, LevelScoped,
+    LoadedLevel, PedInputRes, Round, SimPlugin, SimWorld, about_pages,
 };
 use stay_alive_core::geom::angle_diff;
 use stay_alive_core::level::{level_count, load_level_at};
@@ -215,6 +215,34 @@ fn death_enter_retries_same_level() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(current_level(&app), 0);
+}
+
+#[test]
+fn about_opens_and_returns() {
+    let mut app = app();
+    press(&mut app, KeyCode::KeyI);
+    assert_eq!(state(&app), AppState::About);
+    assert_eq!(app.world().resource::<AboutPage>().0, 0);
+    // 往左不會小於 0。
+    press(&mut app, KeyCode::ArrowLeft);
+    assert_eq!(app.world().resource::<AboutPage>().0, 0);
+    // 一直往右翻，停在最後一頁。
+    let n = app.world().resource::<Facts>().0.facts.len();
+    let last = about_pages(n) - 1;
+    for _ in 0..last + 3 {
+        press(&mut app, KeyCode::ArrowRight);
+    }
+    assert_eq!(app.world().resource::<AboutPage>().0, last);
+    press(&mut app, KeyCode::KeyA);
+    assert_eq!(
+        app.world().resource::<AboutPage>().0,
+        last.saturating_sub(1)
+    );
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 再進來從第 1 頁開始。
+    press(&mut app, KeyCode::KeyI);
+    assert_eq!(app.world().resource::<AboutPage>().0, 0);
 }
 
 /// 可以建場景的無頭 App：沒有渲染，但有素材容器，場景與 HUD 的關卡實體會真的產生。

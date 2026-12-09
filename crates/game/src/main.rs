@@ -35,6 +35,7 @@ fn main() {
 /// 只在 debug 建置：用環境變數讓遊戲直接進入特定情境，方便截圖與手動測試。
 ///
 /// - `STAY_ALIVE_DEBUG_START=1`：跳過標題直接開始。
+/// - `STAY_ALIVE_DEBUG_ABOUT=1`：直接開關於數據頁。
 /// - `STAY_ALIVE_DEBUG_LEVEL=n`：搭配 START，直接開始第 n 關（1 起算）。
 /// - `STAY_ALIVE_DEBUG_POS=x,y`：開局時把行人放在地面座標 (x, y)。
 /// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
@@ -63,6 +64,8 @@ mod debug {
         }
         if var("STAY_ALIVE_DEBUG_START").is_some() {
             next.set(AppState::Playing);
+        } else if var("STAY_ALIVE_DEBUG_ABOUT").is_some() {
+            next.set(AppState::About);
         }
     }
 

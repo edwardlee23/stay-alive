@@ -1,5 +1,6 @@
 //! Stay Alive 遊戲層的共用部分，供執行檔與整合測試使用。
 
+mod about;
 pub mod camera;
 mod hud;
 mod input;
@@ -12,6 +13,7 @@ mod vehicles;
 
 use bevy::prelude::*;
 
+pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
@@ -23,6 +25,10 @@ pub(crate) mod text {
     pub const GAME_TITLE: &str = "Stay Alive：台灣過馬路";
     pub const CONTROLS: &str = "W A S D 移動　滑鼠或 Q E 轉頭　Esc 暫停";
     pub const PRESS_START: &str = "按 Enter 開始";
+    pub const ABOUT_HINT: &str = "I 關於數據";
+    pub const ABOUT_TITLE: &str = "關於數據";
+    pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
+    pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
     pub const LEVEL_SELECT: &str = "選擇關卡";
     pub const LEVEL_SELECT_KEYS: &str =
         "上下鍵或 W S 選擇　　Enter 開始　　數字鍵直接開始　　Esc 回標題";
@@ -39,7 +45,7 @@ pub(crate) mod text {
     pub const CLEARED_SUB: &str = "今天運氣不錯。明天呢？";
     pub const CLEARED_KEYS: &str = "Enter 再玩一次　　Esc 回標題";
     pub const CLEARED_KEYS_NEXT: &str = "Enter 下一關　　R 再玩一次　　Esc 回標題";
-    pub const ALL_CLEARED: &str = "六關都活下來了。明天還要出門。";
+    pub const ALL_CLEARED: &str = "全部關卡都活下來了。明天還要出門。";
     pub const PED_GREEN: &str = "行人綠燈";
     pub const PED_FLASHING: &str = "綠燈閃爍";
     pub const PED_RED: &str = "行人紅燈";
@@ -74,6 +80,10 @@ pub fn ui_strings() -> &'static [&'static str] {
         GAME_TITLE,
         CONTROLS,
         PRESS_START,
+        ABOUT_HINT,
+        ABOUT_TITLE,
+        ABOUT_NOTE,
+        ABOUT_PAGE,
         LEVEL_SELECT,
         LEVEL_SELECT_KEYS,
         PAUSED,
@@ -149,6 +159,7 @@ impl Plugin for GamePlugin {
             camera::plugin,
             hud::plugin,
             screens::plugin,
+            about::ui_plugin,
         ));
     }
 }
