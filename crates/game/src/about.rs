@@ -178,6 +178,33 @@ mod tests {
         roots[0]
     }
 
+    /// 關於頁根節點各子節點的文字，依畫面順序。
+    fn root_texts(app: &mut App) -> Vec<String> {
+        let w = app.world_mut();
+        let mut roots = w.query_filtered::<&Children, With<AboutRoot>>();
+        let kids: Vec<Entity> = roots.single(w).expect("一個根節點").iter().collect();
+        kids.into_iter()
+            .map(|e| w.get::<Text>(e).expect("每個子節點都是文字").0.clone())
+            .collect()
+    }
+
+    /// 這一頁畫面上的內容要對：頁碼文字、第一筆數據文字、子節點數。
+    fn assert_page_shown(app: &mut App, page: usize, why: &str) {
+        let book = load_factbook(FACTS_TOML).unwrap();
+        let texts = root_texts(app);
+        let want_page = text::fill(
+            text::ABOUT_PAGE,
+            &[
+                &(page + 1).to_string(),
+                &about_pages(book.facts.len()).to_string(),
+            ],
+        );
+        assert_eq!(texts.last(), Some(&want_page), "{why}：頁碼");
+        let first = &page_facts(&book.facts, page)[0];
+        assert_eq!(texts[2], first.text, "{why}：第一筆數據");
+        assert_eq!(texts.len(), expected_children(page), "{why}：子節點數");
+    }
+
     fn expected_children(page: usize) -> usize {
         let book = load_factbook(FACTS_TOML).unwrap();
         3 + 3 * page_facts(&book.facts, page).len()
@@ -196,6 +223,7 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(root_children(&mut app), expected_children(0));
+        assert_page_shown(&mut app, 0, "第 1 頁");
         for page in 1..=last {
             press(&mut app, KeyCode::ArrowRight);
             assert_eq!(app.world().resource::<AboutPage>().0, page);
@@ -204,9 +232,11 @@ mod tests {
                 expected_children(page),
                 "第 {page} 頁"
             );
+            assert_page_shown(&mut app, page, &format!("第 {} 頁", page + 1));
         }
         press(&mut app, KeyCode::ArrowLeft);
         assert_eq!(root_children(&mut app), expected_children(last - 1));
+        assert_page_shown(&mut app, last - 1, "往回翻");
         // 停在後面的頁離開，再進來要是第 1 頁。
         press(&mut app, KeyCode::Escape);
         app.world_mut()
@@ -216,6 +246,7 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<AboutPage>().0, 0);
         assert_eq!(root_children(&mut app), expected_children(0));
+        assert_page_shown(&mut app, 0, "重新進入");
     }
 
     #[test]

@@ -569,11 +569,15 @@ mod tests {
             assert!(steps < 100_000, "沒開完路線");
         }
         eprintln!("front_min = {front_min}, rear_min = {rear_min}");
-        // 內輪差有下界（後軸確實切進去）也有上界：不超過軸距，否則車身就不連貫了。
+        // 內輪差要貼近幾何值：前軸走半徑 R 的圓弧，後軸（軸距 L）走半徑 sqrt(R² - L²) 的圓，
+        // 差 R - sqrt(R² - L²)。R = 10、L = 7 時約 2.86 公尺。
+        // 後軸是追著前軸走的曳線，90 度彎還沒走到穩態，實測約 2.2，所以容差放 0.8 公尺。
+        let (radius, wheelbase) = (10.0_f32, 7.0_f32);
+        let expected = radius - (radius * radius - wheelbase * wheelbase).sqrt();
         let offtrack = front_min - rear_min;
         assert!(
-            (2.0..7.0).contains(&offtrack),
-            "front_min = {front_min}, rear_min = {rear_min}"
+            (offtrack - expected).abs() < 0.8,
+            "內輪差 {offtrack}，幾何值 {expected}（front_min = {front_min}, rear_min = {rear_min}）"
         );
     }
 
