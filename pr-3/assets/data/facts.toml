@@ -1,0 +1,96 @@
+# 事故數據與死亡文案。
+# 每筆數據都要有 https 來源（實際讀到該數字的頁面）、資料期間與查證日期；不寫得比來源更誇張。
+
+[[facts]]
+id = "ped-deaths-2024"
+text = "2024 年全國有 366 名行人死於交通事故，平均每天 1 人。"
+source_name = "交通部新聞稿（2025-03-05）"
+source_url = "https://www.motc.gov.tw/ch/app/news_list/view?module=news&id=14&serno=30b3f1ba-5a69-4922-9182-aa56c3734419"
+period = "2024 年全年（30 日死亡）"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "no-yield-share-2024h1"
+text = "2024 年上半年行人死亡 183 人，最大肇因是車輛未依規定暫停讓行人先行，占 21.3%。"
+source_name = "中央社（引交通部）"
+source_url = "https://www.cna.com.tw/news/ahel/202409050304.aspx"
+period = "2024 年 1 至 6 月"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "no-yield-fine"
+text = "汽車不暫停讓行人先行，罰 1,200 至 6,000 元；因而撞死或撞成重傷，罰 36,000 元並吊銷駕照。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 44 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=44"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "unsignalized-crosswalk-rule"
+text = "沒有號誌的行人穿越道，汽車也要減速慢行；遇有行人穿越，不論有沒有號誌，都應暫停讓行人先行通過。"
+source_name = "全國法規資料庫：道路交通安全規則第 103 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=103"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
+[[deaths]]
+kind = "right_turn_no_yield"
+headlines = [
+  "行人疑似未注意右轉來車　送醫不治",
+  "駕駛：轉彎時沒看到人",
+  "警方呼籲：行人過馬路應穿著亮色衣物",
+]
+driver_lines = [
+  "幹！走路不會看喔！",
+  "靠北，突然衝出來是要死喔！",
+  "看三小，綠燈了不起喔？",
+  "找死喔！沒看到我在轉彎喔？",
+]
+fact_ids = ["ped-deaths-2024", "no-yield-share-2024h1", "no-yield-fine"]
+tip = "綠燈過馬路，也要轉頭看轉彎車。看不到駕駛的眼睛，就當他沒看到你。"
+
+[[deaths]]
+kind = "jaywalk"
+headlines = [
+  "行人闖紅燈遭撞　家屬求償恐難",
+  "路口監視器拍下行人違規穿越",
+]
+driver_lines = [
+  "幹！紅燈還敢衝，找死喔！",
+  "靠北喔，會不會走路啊！",
+  "三小啦！紅燈還在走，眼睛放家裡喔？",
+]
+fact_ids = ["ped-deaths-2024"]
+tip = "行人紅燈時，直行車不會停。等下一個綠燈，別賭秒數。"
+
+[[deaths]]
+kind = "left_turn_no_yield"
+headlines = [
+  "行人綠燈遭左轉車撞　駕駛：只顧看對向來車",
+  "左轉車搶快切過斑馬線　警方呼籲行人注意轉彎車",
+  "駕駛：我有打方向燈啊",
+]
+driver_lines = [
+  "幹！我在轉彎你還走！",
+  "靠北喔，綠燈是給我左轉的啦！",
+  "看三小？我趕時間啦！",
+  "閃啦！沒看到我要轉喔？",
+]
+fact_ids = ["no-yield-share-2024h1", "no-yield-fine"]
+tip = "對向左轉車會切過你的斑馬線，駕駛常只盯著對向直行車。綠燈過馬路，也要看前方轉過來的車。"
+
+[[deaths]]
+kind = "no_ped_signal"
+headlines = [
+  "行人走無號誌斑馬線遭撞　駕駛：又沒紅燈為什麼要停",
+  "斑馬線前等半天沒車停　行人：我以為這裡是賽車場",
+  "專家建議：無號誌斑馬線請行人自行判斷車流",
+]
+driver_lines = [
+  "幹！這裡又沒紅綠燈，走三小！",
+  "靠北，斑馬線了不起喔？",
+  "找死喔！沒看到車這麼多喔？",
+  "閃啦！要過不會等沒車喔！",
+]
+fact_ids = ["unsignalized-crosswalk-rule", "no-yield-fine"]
+tip = "沒有號誌的斑馬線，車輛依法要停讓，但很多車不會停。等兩個方向都有空檔再走，走到路中間也要再看另一邊。"
