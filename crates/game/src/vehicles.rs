@@ -1,4 +1,4 @@
-//! 車輛：每台 core Vehicle 對應一個實體，每幀依 pose() 更新位置；駕駛看見你時擋風玻璃上方浮出眼睛。
+//! 車輛：每台 core Vehicle 對應一個實體，每幀依 obb() 的中心與角度更新位置；駕駛看見你時擋風玻璃上方浮出眼睛。
 
 use crate::camera::{ground_to_world, yaw_to_rotation};
 use crate::sim_plugin::{Round, SimStep, SimWorld};
