@@ -1,0 +1,29 @@
+name: 錯誤回報
+description: 回報遊戲或數據的錯誤
+labels: ["type: bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 遊戲版本或 commit，網頁版請寫瀏覽器
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 預期結果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 實際結果
+    validations:
+      required: true

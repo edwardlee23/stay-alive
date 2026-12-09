@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 回報安全性漏洞
+    url: https://github.com/edwardlee23/stay-alive/security/advisories/new
+    about: 請用私密漏洞回報，不要開公開 issue。

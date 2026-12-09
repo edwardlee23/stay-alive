@@ -1,5 +1,6 @@
 # stay-alive
 
+[![CI](https://github.com/edwardlee23/stay-alive/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardlee23/stay-alive/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 在台灣過馬路求生的 3D 第一人稱遊戲。用真實的事故型態與統計數據推廣交通安全，也諷刺「行人地獄」的現況。以 Rust 與 [Bevy](https://bevy.org) 開發。
@@ -35,8 +36,8 @@
 cargo run -p stay-alive
 ```
 
-指令、規則與專案結構見 [AGENTS.md](AGENTS.md)（第一個 PR 加入）。設計文件在 `docs/superpowers/specs/`。
+指令、規則與專案結構見 [AGENTS.md](AGENTS.md)。設計文件在 `docs/superpowers/specs/`。
 
 ## 授權
 
-程式碼以 [MIT](LICENSE) 授權。第三方素材的來源與授權列在 `ASSETS.md`。
+程式碼以 [MIT](LICENSE) 授權。第三方素材的來源與授權列在 [ASSETS.md](ASSETS.md)。

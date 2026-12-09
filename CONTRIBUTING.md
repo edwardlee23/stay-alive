@@ -1,0 +1,15 @@
+# 貢獻指南
+
+## 建置與測試
+
+需要 Rust stable。指令與完整本機檢查見 [AGENTS.md](AGENTS.md)。送 PR 前請先跑完整本機檢查。
+
+## Commit
+
+用 [Conventional Commits](https://www.conventionalcommits.org/)，主旨可用中文，例如 `feat: 加入右轉車禮讓判定`。
+
+## Pull request
+
+歡迎：錯誤修正、可查證的數據更正（附官方來源）、新的真實路口危險型態提案（先開 issue 討論）。
+
+不收：沒有來源的數據、沒有授權的素材、真實事故個案或死者資訊、血腥內容。

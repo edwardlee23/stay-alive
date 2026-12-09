@@ -1,0 +1,91 @@
+# stay-alive
+
+在台灣過馬路求生的 3D 第一人稱遊戲，以 Rust 與 Bevy 0.20 開發。用真實的事故型態與統計數據推廣交通安全，也諷刺「行人地獄」的現況。玩家每死一次，死亡畫面會依序顯示諷刺新聞標題、真實統計與來源、一條安全提示。設計文件在 `docs/superpowers/specs/`，實作計畫在 `docs/superpowers/plans/`。
+
+## Commands
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo check -p stay-alive --target wasm32-unknown-unknown
+```
+
+**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑的就是這四個。
+
+執行遊戲：`cargo run -p stay-alive`。第一次編譯 Bevy 需要數分鐘。
+
+## 絕對不做
+
+- 不出現真實死者姓名或可辨識的個案細節，不嘲弄受害者。諷刺對象是制度、駕駛文化與道路設計。
+- 死亡畫面不畫血。
+- 不用 Google Street View 截圖、新聞照片，或任何沒有授權的字型、模型、音效。
+- 數據不寫成比來源更誇張的數字；沒有來源的數字不進遊戲。
+- 不改 `.git/config` 裡的 noreply email。
+
+## Rules
+
+- 介面文字、文件、註解、commit 一律繁體中文（台灣）；程式識別字用英文。commit 用 Conventional Commits，主旨可中文。
+- `stay-alive-core` 是純邏輯，不依賴 Bevy，全部單元測試；`stay-alive` 只負責輸入、3D 畫面與狀態切換。
+- 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺。
+- 鏡頭水平 FOV 85°；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
+- 模擬固定步長 `DT = 1.0 / 60.0`。
+- 素材只能自製、CC0 或 OFL，每個都列在 `ASSETS.md`（檔名、作者、授權、來源 URL）。
+- 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。
+- 每筆數據都要有 https 來源 URL、資料期間與 `verified_on`（YYYY-MM-DD）。
+- 網頁版需要 Bevy 的 `webgl2` feature：多數瀏覽器還沒有 WebGPU。只加在 wasm32 target 的依賴上。
+
+## 合併、發佈與依賴更新
+
+- 每個變更在自己的 worktree 與分支上做，經 PR 合併到 `main`，只用 squash merge。
+- `main` 的必要檢查是 CI 的 `check` job。
+- 每個 PR 都要有網頁版預覽讓使用者試玩後才合併（第 1 階段 PR #2 起）。
+- Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。
+- 打 tag 時建 Windows 與 Linux 執行檔發到 GitHub Releases（之後的階段加入）。
+
+## Repository layout
+
+```
+Cargo.toml                      workspace、profile 設定
+crates/core/Cargo.toml          stay-alive-core（lib）
+crates/core/src/lib.rs          模組宣告、re-export
+crates/core/src/geom.rs         V2、Rect、Obb、相交判定、角度差
+crates/core/src/rng.rs          可重現的 xorshift 亂數
+crates/core/src/signal.rs       號誌時相
+crates/core/src/death.rs        DeathKind
+crates/core/src/level.rs        LevelDef（RON）與驗證
+crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
+crates/core/src/vision.rs       視野錐與遮蔽
+crates/core/src/pedestrian.rs   行人移動與轉頭
+crates/core/src/sim.rs          World：一步模擬、結果判定
+crates/core/src/facts.rs        FactBook（TOML）與驗證
+crates/core/tests/level1.rs     真實關卡檔整合測試
+crates/game/Cargo.toml          stay-alive（bin）
+crates/game/src/main.rs         App 組裝
+crates/game/src/state.rs        AppState
+crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、FixedUpdate 推進
+crates/game/src/input.rs        鍵盤 → PedInputRes
+crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿
+crates/game/src/vehicles.rs     車輛模型與 World 同步
+crates/game/src/hud.rs          行人號誌倒數、眼神接觸標記
+crates/game/src/screens.rs      標題、死亡、過關畫面
+crates/game/src/camera.rs       第一人稱鏡頭、滑鼠/游標鎖定、FOV 換算
+crates/game/tests/headless.rs   無頭整合測試
+assets/levels/01-right-turn.ron
+assets/data/facts.toml
+assets/fonts/Cubic_11.ttf
+assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb 與 License.txt）
+web/index.html                  wasm 載入頁
+.github/workflows/ci.yml
+.github/workflows/pages.yml
+.github/workflows/dependabot-auto-merge.yml
+.github/dependabot.yml
+```
+
+---
+```
+
+## Phase status
+
+- 第 1 階段：PR #1 骨架（本 PR）。PR #2 核心與第 1 關「右轉車不停讓」未開始。
+- 第 2–5 階段：未開始。
