@@ -4,6 +4,11 @@ name: Pages
 on:
   push:
     branches: [main]
+  # Dependabot 的 PR 由 GITHUB_TOKEN 合併，不會觸發 main 的 push 部署；
+  # 每週重新部署一次根目錄，讓網頁版跟上 main。也可手動觸發。
+  schedule:
+    - cron: "0 20 * * 0"
+  workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, closed]
 
@@ -11,11 +16,13 @@ permissions: {}
 
 jobs:
   build:
-    # fork 的 PR 拿不到寫入權限，不部署。
+    # fork 的 PR 拿不到寫入權限，不部署。Dependabot 的 PR 不部署預覽：它們由
+    # GITHUB_TOKEN 自動合併，關閉事件不會觸發 cleanup，預覽會永遠留著。
     if: >-
-      github.event_name == 'push' ||
+      github.event_name != 'pull_request' ||
       (github.event.action != 'closed' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
     # 沒有快取時 Bevy 的 wasm-release（LTO）編譯很久，留足空間。
     timeout-minutes: 60
@@ -79,7 +86,7 @@ jobs:
           state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .state)
           echo "PR #$PR_NUMBER：$state"
           if [ "$state" = open ]; then echo "open=true" >> "$GITHUB_OUTPUT"; fi
-      - if: github.event_name == 'push' || steps.pr.outputs.open == 'true'
+      - if: github.event_name != 'pull_request' || steps.pr.outputs.open == 'true'
         uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
         with:
           folder: dist
