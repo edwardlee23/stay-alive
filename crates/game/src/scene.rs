@@ -293,34 +293,60 @@ fn spawn_world(
 
     // 騎樓：建築臨人行道的一側，柱子在路緣那一側，斑馬線前後不放柱子。
     let column = meshes.add(Cuboid::new(PILLAR, ARCADE_HEIGHT, PILLAR));
-    for b in &blocked {
-        for s in &sidewalks {
-            let Some((strip, out)) = arcade_strip(b, s) else {
-                continue;
-            };
-            let (shape, t) = rect_box(&strip, ARCADE_HEIGHT, ARCADE_HEIGHT + 0.3);
+    for (strip, pillars) in arcades(lv) {
+        let (shape, t) = rect_box(&strip, ARCADE_HEIGHT, ARCADE_HEIGHT + 0.3);
+        commands.spawn((
+            LevelScoped,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(ceiling.clone()),
+            t,
+        ));
+        for p in pillars {
             commands.spawn((
                 LevelScoped,
-                Mesh3d(meshes.add(shape)),
-                MeshMaterial3d(ceiling.clone()),
-                t,
+                Mesh3d(column.clone()),
+                MeshMaterial3d(pillar.clone()),
+                Transform::from_translation(ground_to_world(p, ARCADE_HEIGHT / 2.0)),
             ));
-            // 柱子排在騎樓外緣，沿騎樓長邊每 PILLAR_SPACING 一根。
-            let along_x = out.y != 0.0;
+        }
+    }
+}
+
+/// 關卡的每一段騎樓：(騎樓範圍, 柱子中心)。建築與人行道和畫面一樣先往地圖外延伸 EXTEND，
+/// 柱子排在騎樓外緣，沿騎樓長邊從延伸後的起點算起每 PILLAR_SPACING 一根，斑馬線前後不放。
+fn arcades(lv: &LevelDef) -> Vec<(Rect, Vec<V2>)> {
+    let blocked: Vec<Rect> = lv
+        .blocked
+        .iter()
+        .map(|b| extend_to_outside(b, lv.size))
+        .collect();
+    let sidewalks: Vec<Rect> = lv
+        .sidewalks
+        .iter()
+        .map(|s| extend_to_outside(s, lv.size))
+        .collect();
+    let mut out = Vec::new();
+    for b in &blocked {
+        for s in &sidewalks {
+            let Some((strip, dir)) = arcade_strip(b, s) else {
+                continue;
+            };
+            let along_x = dir.y != 0.0;
             let (lo, hi) = if along_x {
                 (strip.min.x, strip.max.x)
             } else {
                 (strip.min.y, strip.max.y)
             };
-            let edge = if out.x > 0.0 {
+            let edge = if dir.x > 0.0 {
                 strip.max.x - PILLAR
-            } else if out.x < 0.0 {
+            } else if dir.x < 0.0 {
                 strip.min.x + PILLAR
-            } else if out.y > 0.0 {
+            } else if dir.y > 0.0 {
                 strip.max.y - PILLAR
             } else {
                 strip.min.y + PILLAR
             };
+            let mut pillars = Vec::new();
             let mut a = lo + PILLAR_SPACING / 2.0;
             while a < hi {
                 let p = if along_x {
@@ -329,17 +355,14 @@ fn spawn_world(
                     V2::new(edge, a)
                 };
                 if !lv.crosswalks.iter().any(|cw| cw.expand(1.0).contains(p)) {
-                    commands.spawn((
-                        LevelScoped,
-                        Mesh3d(column.clone()),
-                        MeshMaterial3d(pillar.clone()),
-                        Transform::from_translation(ground_to_world(p, ARCADE_HEIGHT / 2.0)),
-                    ));
+                    pillars.push(p);
                 }
                 a += PILLAR_SPACING;
             }
+            out.push((strip, pillars));
         }
     }
+    out
 }
 
 /// 行人號誌桿的根實體；沒有行人號誌的關卡不會有。
@@ -585,8 +608,45 @@ fn show_ped_signal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stay_alive_core::level::{LEVEL1_RON, LEVEL4_RON, LEVEL5_RON, load_level};
+    use stay_alive_core::level::{
+        LEVEL1_RON, LEVEL4_RON, LEVEL5_RON, level_count, load_level, load_level_at,
+    };
     use std::f32::consts::PI;
+
+    /// 柱子中心 p 的地面範圍（邊長 PILLAR 的正方形，和畫面上的柱子一樣大）。
+    fn pillar_rect(p: V2) -> Rect {
+        let h = V2::new(PILLAR / 2.0, PILLAR / 2.0);
+        Rect {
+            min: p - h,
+            max: p + h,
+        }
+    }
+
+    #[test]
+    fn props_do_not_overlap_arcade_pillars() {
+        for i in 0..level_count() {
+            let lv = load_level_at(i).unwrap();
+            let pillars: Vec<Rect> = arcades(&lv)
+                .into_iter()
+                .flat_map(|(_, ps)| ps)
+                .map(pillar_rect)
+                .collect();
+            for p in &lv.props {
+                let r = &p.rect;
+                for q in &pillars {
+                    let overlap = r.min.x < q.max.x
+                        && q.min.x < r.max.x
+                        && r.min.y < q.max.y
+                        && q.min.y < r.max.y;
+                    assert!(
+                        !overlap,
+                        "{}：道具 {:?} {:?} 和騎樓柱 {:?} 重疊",
+                        lv.id, p.kind, r, q
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn default_posts_at_both_ends_of_each_crosswalk() {

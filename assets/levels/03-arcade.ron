@@ -4,7 +4,9 @@
 // 台灣靠右行駛：南下在西半（外側 x 10.1、內側 x 13.5），北上在東半（內側 x 16.5、外側 x 19.9）。
 // 北上外側車道汽機車同一條路線（機車跟在汽車後面，不會互相穿過）：汽車車身 x 19.0–20.8，
 // 貼著違停走的行人（中心 x 20.65，身體 x 20.35–20.95）仍會被汽車擦撞。
-// 騎樓柱子（畫面上 y = 2 + 4k、±0.2，在路緣側）之間才放靠路緣的道具，畫面上不和柱子重疊。
+// 騎樓柱子在路緣側（東 x 21.2–21.6、西 x 8.4–8.8），畫面把騎樓往地圖外延伸 30 公尺後
+// 從 y = -28 起每 4 公尺一根，也就是 y = 4k（±0.2）；靠路緣的道具都放在柱子之間，畫面上不重疊
+// （scene.rs 的 props_do_not_overlap_arcade_pillars 檢查）。
 // 車輛路線的起訖點放在地圖外 35 公尺，車才不會在畫面路面中憑空出現或消失。
 // 沒有斑馬線，沒有人會停讓。
 (
@@ -32,30 +34,30 @@
         (min: (x: 24, y: 0), max: (x: 30, y: 70)),
     ],
     props: [
-        // 東側第一段堵死（y 14.4–16.5）：三台機車橫停整排，靠店面那側堆滿紙箱。
-        (kind: parked_scooter, rect: (min: (x: 21, y: 14.4), max: (x: 22.9, y: 15.1))),
-        (kind: parked_scooter, rect: (min: (x: 21, y: 15.1), max: (x: 22.9, y: 15.8))),
-        (kind: parked_scooter, rect: (min: (x: 21, y: 15.8), max: (x: 22.9, y: 16.5))),
-        (kind: clutter, rect: (min: (x: 22.9, y: 14.4), max: (x: 24, y: 16.5))),
+        // 東側第一段堵死（y 12.4–14.5）：三台機車橫停整排，靠店面那側堆滿紙箱。
+        (kind: parked_scooter, rect: (min: (x: 21, y: 12.4), max: (x: 22.9, y: 13.1))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 13.1), max: (x: 22.9, y: 13.8))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 13.8), max: (x: 22.9, y: 14.5))),
+        (kind: clutter, rect: (min: (x: 22.9, y: 12.4), max: (x: 24, y: 14.5))),
         // 店家的貨堆到騎樓中間，還過得去。
         (kind: clutter, rect: (min: (x: 23, y: 22), max: (x: 24, y: 23.5))),
-        // 第二段堵死（y 30.4–32.6）：小吃攤把整個騎樓佔滿。
-        (kind: stall, rect: (min: (x: 21, y: 30.4), max: (x: 24, y: 32.6))),
+        // 第二段堵死（y 28.4–30.6）：小吃攤把整個騎樓佔滿。
+        (kind: stall, rect: (min: (x: 21, y: 28.4), max: (x: 24, y: 30.6))),
         // 靠店面的攤販，還過得去，但擋住視線。
         (kind: stall, rect: (min: (x: 22.9, y: 37), max: (x: 24, y: 39))),
-        // 第三段堵死（y 46.4–48.5）：三台機車橫停，旁邊再擺一攤。
-        (kind: parked_scooter, rect: (min: (x: 21, y: 46.4), max: (x: 22.9, y: 47.1))),
-        (kind: parked_scooter, rect: (min: (x: 21, y: 47.1), max: (x: 22.9, y: 47.8))),
-        (kind: parked_scooter, rect: (min: (x: 21, y: 47.8), max: (x: 22.9, y: 48.5))),
-        (kind: stall, rect: (min: (x: 22.9, y: 46.4), max: (x: 24, y: 48.5))),
+        // 第三段堵死（y 44.4–46.5）：三台機車橫停，旁邊再擺一攤。
+        (kind: parked_scooter, rect: (min: (x: 21, y: 44.4), max: (x: 22.9, y: 45.1))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 45.1), max: (x: 22.9, y: 45.8))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 45.8), max: (x: 22.9, y: 46.5))),
+        (kind: stall, rect: (min: (x: 22.9, y: 44.4), max: (x: 24, y: 46.5))),
         // 靠店面順向停的機車，還過得去。
         (kind: parked_scooter, rect: (min: (x: 23.2, y: 55), max: (x: 23.9, y: 56.9))),
         // 西側騎樓也一樣。
         (kind: parked_scooter, rect: (min: (x: 7.1, y: 18.4), max: (x: 9, y: 19.1))),
         (kind: parked_scooter, rect: (min: (x: 7.1, y: 19.1), max: (x: 9, y: 19.8))),
         (kind: clutter, rect: (min: (x: 6, y: 26), max: (x: 7.2, y: 28))),
-        (kind: stall, rect: (min: (x: 6, y: 38.4), max: (x: 9, y: 40.9))),
-        (kind: parked_scooter, rect: (min: (x: 7.1, y: 52), max: (x: 9, y: 52.7))),
+        (kind: stall, rect: (min: (x: 6, y: 36.4), max: (x: 9, y: 38.9))),
+        (kind: parked_scooter, rect: (min: (x: 7.1, y: 52.4), max: (x: 9, y: 53.1))),
     ],
     // 沒有行人號誌；車流群組常綠。
     signal: (
