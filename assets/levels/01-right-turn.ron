@@ -54,7 +54,7 @@
             route: [(x: -6, y: 24), (x: 10, y: 24), (x: 13, y: 24), (x: 14.8, y: 23.6), (x: 16, y: 22.7), (x: 16.5, y: 21.3), (x: 16.5, y: -8)],
             speed: 9.0,
             interval: (4.0, 9.0),
-            yield_chance: 0.45,
+            yield_chance: 0.0,
             signal_group: 0,
             stop_line: 16.0,
             death: right_turn_no_yield,
