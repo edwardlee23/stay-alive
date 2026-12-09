@@ -159,6 +159,28 @@ impl FactBook {
     pub fn fact(&self, id: &str) -> Option<&Fact> {
         self.facts.iter().find(|f| f.id == id)
     }
+
+    /// 所有數據與死亡文案的字串，供字型覆蓋測試逐字檢查。
+    pub fn all_strings(&self) -> Vec<&str> {
+        let mut all = Vec::new();
+        for f in &self.facts {
+            all.extend([
+                f.id.as_str(),
+                &f.text,
+                &f.source_name,
+                &f.source_url,
+                &f.period,
+                &f.verified_on,
+            ]);
+        }
+        for d in &self.deaths {
+            all.extend(d.headlines.iter().map(String::as_str));
+            all.extend(d.driver_lines.iter().map(String::as_str));
+            all.extend(d.fact_ids.iter().map(String::as_str));
+            all.push(&d.tip);
+        }
+        all
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +209,26 @@ tip = "提示"
     }
 
     const LINES: &str = r#"["幹！"]"#;
+
+    #[test]
+    fn all_strings_covers_every_text_field() {
+        let book = load_factbook(&text("https://example.org/", "2026-12-09", "a", LINES))
+            .expect("範例應該合法");
+        let all = book.all_strings();
+        for want in [
+            "a",
+            "測試數據",
+            "測試來源",
+            "https://example.org/",
+            "2024 年全年",
+            "2026-12-09",
+            "標題",
+            "幹！",
+            "提示",
+        ] {
+            assert!(all.contains(&want), "all_strings 少了「{want}」：{all:?}");
+        }
+    }
 
     #[test]
     fn sample_is_valid() {

@@ -63,6 +63,8 @@ pub struct VehicleCtx<'a> {
 /// 一台行駛中的車。
 #[derive(Clone, Debug)]
 pub struct Vehicle {
+    /// 同一局內每台車唯一的編號，依出現順序遞增，不重複使用。
+    pub id: u64,
     pub kind: VehicleKind,
     pub route: Vec<V2>,
     /// 前保險桿沿路線的距離。
@@ -79,6 +81,7 @@ pub struct Vehicle {
 impl Vehicle {
     pub fn from_spawner(sp: &Spawner, yields: bool) -> Vehicle {
         Vehicle {
+            id: 0,
             kind: sp.kind,
             route: sp.route.clone(),
             s: 0.0,

@@ -6,42 +6,36 @@ use std::collections::BTreeSet;
 
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
 
+fn face() -> ttf_parser::Face<'static> {
+    ttf_parser::Face::parse(FONT, 0).expect("字型應該能解析")
+}
+
+/// texts 裡字型沒有字形的字元；半形空白與換行不需要字形，略過。
+fn missing_glyphs<S: AsRef<str>>(face: &ttf_parser::Face, texts: &[S]) -> BTreeSet<char> {
+    texts
+        .iter()
+        .flat_map(|s| s.as_ref().chars())
+        .filter(|&c| c != ' ' && c != '\n')
+        .filter(|&c| face.glyph_index(c).is_none())
+        .collect()
+}
+
+#[test]
+fn missing_glyphs_reports_absent_char() {
+    let missing = missing_glyphs(&face(), &["測試\u{E000}龘"]);
+    assert_eq!(missing, BTreeSet::from(['\u{E000}', '龘']));
+}
+
 #[test]
 fn font_covers_all_game_text() {
-    let face = ttf_parser::Face::parse(FONT, 0).expect("字型應該能解析");
-
     let book = load_factbook(FACTS_TOML).expect("facts.toml 應該能載入");
-    let mut texts: Vec<String> = Vec::new();
-    for f in &book.facts {
-        texts.extend(
-            [
-                &f.id,
-                &f.text,
-                &f.source_name,
-                &f.source_url,
-                &f.period,
-                &f.verified_on,
-            ]
-            .map(String::clone),
-        );
-    }
-    for d in &book.deaths {
-        texts.extend(d.headlines.iter().cloned());
-        texts.extend(d.driver_lines.iter().cloned());
-        texts.extend(d.fact_ids.iter().cloned());
-        texts.push(d.tip.clone());
-    }
     let level = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
-    texts.push(level.title);
-    texts.push(level.intro);
-    texts.extend(stay_alive::ui_strings().iter().map(|s| s.to_string()));
+    let mut texts: Vec<&str> = book.all_strings();
+    texts.push(&level.title);
+    texts.push(&level.intro);
+    texts.extend(stay_alive::ui_strings());
 
-    let missing: BTreeSet<char> = texts
-        .iter()
-        .flat_map(|s| s.chars())
-        .filter(|c| !c.is_whitespace())
-        .filter(|&c| face.glyph_index(c).is_none())
-        .collect();
+    let missing = missing_glyphs(&face(), &texts);
     assert!(
         missing.is_empty(),
         "字型缺字：{}",

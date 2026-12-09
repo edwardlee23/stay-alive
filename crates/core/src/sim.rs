@@ -44,6 +44,8 @@ pub struct World {
     vehicle_spawner: Vec<usize>,
     /// 每個產生器的路線編號：路線點列相同的產生器共用同一個編號，車輛只跟同路線的前車。
     route_id: Vec<usize>,
+    /// 下一台車的編號。
+    next_vehicle_id: u64,
     /// advance 尚未消化的時間。
     acc: f32,
 }
@@ -78,6 +80,7 @@ impl World {
             next_spawn,
             vehicle_spawner: Vec::new(),
             route_id,
+            next_vehicle_id: 0,
             acc: 0.0,
         }
     }
@@ -167,7 +170,10 @@ impl World {
                 continue;
             }
             let yields = self.rng.next_f32() < sp.yield_chance;
-            self.vehicles.push(Vehicle::from_spawner(sp, yields));
+            let mut v = Vehicle::from_spawner(sp, yields);
+            v.id = self.next_vehicle_id;
+            self.next_vehicle_id += 1;
+            self.vehicles.push(v);
             self.vehicle_spawner.push(i);
             self.next_spawn[i] = self.time + self.rng.range(sp.interval.0, sp.interval.1);
         }
@@ -412,6 +418,27 @@ mod tests {
             .iter()
             .any(|v| v.kind == VehicleKind::Scooter && v.speed < 0.05);
         assert!(stopped_scooter, "機車應該停在前車後方");
+    }
+
+    #[test]
+    fn vehicle_ids_are_unique_and_increasing() {
+        let mut w = World::new(level(vec![lane(0.5)], far_goal()), Profile::ADULT);
+        let mut last_new = None;
+        let mut distinct = 0;
+        for _ in 0..secs(60.0) {
+            w.step(&PedInput::default());
+            for pair in w.vehicles.windows(2) {
+                assert!(pair[0].id < pair[1].id, "t = {}：編號沒有遞增", w.time);
+            }
+            if let Some(v) = w.vehicles.last()
+                && Some(v.id) != last_new
+            {
+                assert!(last_new.is_none_or(|l| v.id > l), "編號被重複使用");
+                last_new = Some(v.id);
+                distinct += 1;
+            }
+        }
+        assert!(distinct > 5, "60 秒內應該出現多台車，只有 {distinct}");
     }
 
     #[test]

@@ -1,0 +1,5 @@
+# cargo run／cargo test 時，Bevy 的 AssetServer 從 repo 根目錄的 assets/ 讀檔
+# （預設會用 CARGO_MANIFEST_DIR，也就是 crates/game/assets）。
+# 網頁版不受影響：wasm 用相對網址 "assets/"。
+[env]
+BEVY_ASSET_ROOT = { value = ".", relative = true }

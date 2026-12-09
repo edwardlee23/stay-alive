@@ -1,61 +1,85 @@
 //! Stay Alive：台灣過馬路。3D 第一人稱遊戲層，負責輸入、畫面與狀態切換。
 
+use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
+use stay_alive::{GamePlugin, SimPlugin};
 
 fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Stay Alive 台灣過馬路".into(),
-                resolution: WindowResolution::new(1280, 720),
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Stay Alive 台灣過馬路".into(),
+                    resolution: WindowResolution::new(1280, 720),
+                    ..default()
+                }),
+                ..default()
+            })
+            // 素材旁不放 .meta 檔；網頁版不必為每個模型多發一次會 404 的請求。
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
-            ..default()
-        }))
-        .add_systems(Startup, setup)
-        .run();
+    )
+    .add_plugins((SimPlugin, GamePlugin));
+    #[cfg(debug_assertions)]
+    app.add_plugins(debug::plugin);
+    app.run();
 }
 
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut fonts: ResMut<Assets<Font>>,
-) {
-    // 灰色地面，暫代路口。
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(40.0, 40.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.45, 0.45, 0.47))),
-    ));
-    commands.spawn((
-        DirectionalLight::default(),
-        Transform::from_xyz(4.0, 10.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    // 行人眼睛高度 1.6 公尺。
-    commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(0.0, 1.6, 8.0).looking_at(Vec3::new(0.0, 0.0, -4.0), Vec3::Y),
-    ));
+/// 只在 debug 建置：用環境變數讓遊戲直接進入特定情境，方便截圖與手動測試。
+///
+/// - `STAY_ALIVE_DEBUG_START=1`：跳過標題直接開始。
+/// - `STAY_ALIVE_DEBUG_POS=x,y`：開局時把行人放在地面座標 (x, y)。
+/// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
+/// - `STAY_ALIVE_DEBUG_WARMUP=秒`：開局前先讓車流跑這麼久（行人不動）。
+#[cfg(debug_assertions)]
+mod debug {
+    use bevy::prelude::*;
+    use stay_alive::{AppState, SimWorld};
+    use stay_alive_core::geom::V2;
+    use stay_alive_core::pedestrian::PedInput;
 
-    // 字型編進執行檔：原生與 wasm 走同一條路，不依賴執行時的 assets 目錄位置。
-    let font = fonts.add(Font::from_bytes(
-        include_bytes!("../../../assets/fonts/Cubic_11.ttf").to_vec(),
-    ));
-    commands
-        .spawn(Node {
-            width: percent(100),
-            height: percent(100),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .with_child((
-            Text::new("Stay Alive：台灣過馬路"),
-            TextFont {
-                font: font.into(),
-                font_size: FontSize::Px(48.),
-                ..default()
-            },
-        ));
+    fn var(name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    pub fn plugin(app: &mut App) {
+        app.add_systems(Startup, auto_start)
+            .add_systems(OnEnter(AppState::Playing), setup_round);
+    }
+
+    fn auto_start(mut next: ResMut<NextState<AppState>>) {
+        if var("STAY_ALIVE_DEBUG_START").is_some() {
+            next.set(AppState::Playing);
+        }
+    }
+
+    fn setup_round(mut world: ResMut<SimWorld>, mut done: Local<bool>) {
+        if *done {
+            return;
+        }
+        *done = true;
+        let w = &mut world.0;
+        if let Some(secs) = var("STAY_ALIVE_DEBUG_WARMUP").and_then(|s| s.parse::<f32>().ok()) {
+            // 暖機時把行人移到地圖角落，免得被撞或擋到禮讓。
+            let start = w.ped.pos;
+            w.ped.pos = V2::new(1.0, 21.0);
+            for _ in 0..(secs / stay_alive_core::sim::DT) as usize {
+                w.step(&PedInput::default());
+            }
+            w.ped.pos = start;
+        }
+        if let Some((x, y)) = var("STAY_ALIVE_DEBUG_POS").and_then(|s| {
+            let (x, y) = s.split_once(',')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        }) {
+            w.ped.pos = V2::new(x, y);
+        }
+        if let Some(deg) = var("STAY_ALIVE_DEBUG_YAW").and_then(|s| s.parse::<f32>().ok()) {
+            w.ped.yaw = deg.to_radians();
+        }
+    }
 }

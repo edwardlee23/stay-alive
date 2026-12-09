@@ -1,0 +1,292 @@
+//! HUD：左上行人號誌與倒數、右上關卡標題、中央準心；不禮讓的車擦身而過時浮出駕駛的罵聲。
+
+use crate::UiFont;
+use crate::camera::{PlayerCamera, ground_to_world};
+use crate::sim_plugin::{Facts, Round, SimStep, SimWorld};
+use crate::state::AppState;
+use crate::text;
+use bevy::platform::collections::HashSet;
+use bevy::prelude::*;
+use stay_alive_core::geom::circle_hits_obb;
+use stay_alive_core::rng::Rng;
+use stay_alive_core::signal::PedLight;
+
+/// 不禮讓的車離行人多近算擦身而過（公尺，行人中心到車身）。
+const NEAR_MISS: f32 = 2.5;
+/// 離開時車速超過多少才算擦身而過（公尺/秒）；行人走離停著的車不算。
+const NEAR_MISS_SPEED: f32 = 1.0;
+/// 罵聲對話框顯示幾秒。
+const BUBBLE_SECS: f32 = 2.0;
+
+#[derive(Component)]
+struct HudRoot;
+
+#[derive(Component)]
+struct SignalIcon;
+
+#[derive(Component)]
+struct SignalLabel;
+
+#[derive(Component)]
+struct SignalSeconds;
+
+/// 駕駛罵聲對話框：哪台車、還剩幾秒。
+#[derive(Component)]
+struct SwearBubble {
+    vehicle: u64,
+    left: f32,
+}
+
+/// 擦身而過的判定狀態：現在在行人身邊的車、這一局已經罵過的車（每台只罵一次）。
+#[derive(Resource, Default)]
+struct NearMiss {
+    close: HashSet<u64>,
+    sworn: HashSet<u64>,
+}
+
+pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<NearMiss>()
+        .add_systems(Startup, spawn_hud)
+        .add_systems(
+            Update,
+            (
+                reset_sworn.run_if(resource_changed::<Round>),
+                show_hud,
+                update_signal,
+                near_miss_swearing
+                    .after(SimStep)
+                    .run_if(in_state(AppState::Playing)),
+                move_bubbles,
+            )
+                .chain(),
+        );
+}
+
+fn spawn_hud(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
+    let white = TextColor(Color::WHITE);
+    let shadow = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45));
+    commands
+        .spawn((
+            HudRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            Visibility::Hidden,
+        ))
+        .with_children(|root| {
+            // 左上：行人號誌圖示與倒數。
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(16),
+                    top: px(16),
+                    padding: UiRect::all(px(8)),
+                    column_gap: px(10),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                shadow,
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    SignalIcon,
+                    Node {
+                        width: px(28),
+                        height: px(28),
+                        ..default()
+                    },
+                    BackgroundColor(Color::BLACK),
+                ));
+                p.spawn((SignalLabel, Text::new(""), font.at(22.0), white));
+                p.spawn((SignalSeconds, Text::new(""), font.at(22.0), white));
+            });
+            // 右上：關卡標題。
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(16),
+                    top: px(16),
+                    padding: UiRect::all(px(8)),
+                    ..default()
+                },
+                shadow,
+            ))
+            .with_child((
+                Text::new(world.0.level.title.clone()),
+                font.at(22.0),
+                white,
+            ));
+            // 中央準心。
+            for (w, h) in [(18, 2), (2, 18)] {
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(50.0),
+                        top: Val::Percent(50.0),
+                        width: px(w),
+                        height: px(h),
+                        margin: UiRect {
+                            left: px(-w / 2),
+                            top: px(-h / 2),
+                            ..default()
+                        },
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
+                ));
+            }
+        });
+}
+
+fn reset_sworn(mut near: ResMut<NearMiss>) {
+    near.close.clear();
+    near.sworn.clear();
+}
+
+/// HUD 只在遊玩與暫停時顯示。
+fn show_hud(state: Res<State<AppState>>, mut hud: Query<&mut Visibility, With<HudRoot>>) {
+    let shown = matches!(state.get(), AppState::Playing | AppState::Paused);
+    for mut v in &mut hud {
+        v.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+fn update_signal(
+    world: Res<SimWorld>,
+    mut icon: Query<&mut BackgroundColor, With<SignalIcon>>,
+    mut label: Query<&mut Text, (With<SignalLabel>, Without<SignalSeconds>)>,
+    mut secs: Query<&mut Text, (With<SignalSeconds>, Without<SignalLabel>)>,
+) {
+    let w = &world.0;
+    let light = w.ped_light();
+    let blink_on = (w.time * 2.0).fract() < 0.5;
+    let (color, name) = match light {
+        PedLight::Green => (Color::srgb(0.1, 0.85, 0.3), text::PED_GREEN),
+        PedLight::Flashing if blink_on => (Color::srgb(0.1, 0.85, 0.3), text::PED_FLASHING),
+        PedLight::Flashing => (Color::srgb(0.05, 0.2, 0.08), text::PED_FLASHING),
+        PedLight::Red => (Color::srgb(0.9, 0.1, 0.08), text::PED_RED),
+    };
+    for mut c in &mut icon {
+        c.set_if_neq(BackgroundColor(color));
+    }
+    for mut t in &mut label {
+        if t.0 != name {
+            t.0 = name.to_string();
+        }
+    }
+    let remaining = w
+        .ped_remaining()
+        .map(|r| text::fill(text::SECONDS, &[&format!("{}", r.ceil() as u32)]))
+        .unwrap_or_default();
+    for mut t in &mut secs {
+        if t.0 != remaining {
+            t.0.clone_from(&remaining);
+        }
+    }
+}
+
+/// 不禮讓的車開進行人身邊 NEAR_MISS 公尺內、又沒撞上就離開時，駕駛罵一句。每台車只罵一次。
+fn near_miss_swearing(
+    mut commands: Commands,
+    world: Res<SimWorld>,
+    facts: Res<Facts>,
+    font: Res<UiFont>,
+    time: Res<Time<Real>>,
+    mut near: ResMut<NearMiss>,
+) {
+    let w = &world.0;
+    if w.outcome != stay_alive_core::sim::Outcome::Running {
+        return;
+    }
+    let close_now: HashSet<u64> = w
+        .vehicles
+        .iter()
+        .filter(|v| !v.yields && circle_hits_obb(w.ped.pos, NEAR_MISS, &v.obb()))
+        .map(|v| v.id)
+        .collect();
+    // 上一幀還在身邊、這一幀開走了的車，就是擦身而過；行人自己走開、車停著的不算。
+    let passed: Vec<u64> = near.close.difference(&close_now).copied().collect();
+    near.close = close_now;
+    for id in passed {
+        let Some(v) = w.vehicles.iter().find(|v| v.id == id) else {
+            continue;
+        };
+        if v.speed < NEAR_MISS_SPEED || !near.sworn.insert(id) {
+            continue;
+        }
+        let Some(copy) = facts.0.death(v.death) else {
+            continue;
+        };
+        let seed = time.elapsed().as_nanos() as u64 ^ v.id.wrapping_mul(0x9E37_79B9);
+        let Some(line) = pick(&copy.driver_lines, seed) else {
+            continue;
+        };
+        commands
+            .spawn((
+                SwearBubble {
+                    vehicle: v.id,
+                    left: BUBBLE_SECS,
+                },
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(40),
+                    top: percent(30),
+                    max_width: px(420),
+                    padding: UiRect::axes(px(14), px(10)),
+                    border_radius: BorderRadius::all(px(12)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
+            ))
+            .with_child((
+                Text::new(line.to_string()),
+                font.at(26.0),
+                TextColor(Color::srgb(0.75, 0.05, 0.05)),
+            ));
+    }
+}
+
+/// 隨機挑一句。
+pub(crate) fn pick(items: &[String], seed: u64) -> Option<&str> {
+    if items.is_empty() {
+        return None;
+    }
+    let i = (Rng::new(seed).next_u64() % items.len() as u64) as usize;
+    Some(&items[i])
+}
+
+/// 對話框跟著那台車（車頂上方），時間到就移除。
+fn move_bubbles(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    world: Res<SimWorld>,
+    camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    mut bubbles: Query<(Entity, &mut SwearBubble, &mut Node)>,
+) {
+    let cam = camera.single().ok();
+    for (e, mut b, mut node) in &mut bubbles {
+        b.left -= time.delta_secs();
+        if b.left <= 0.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let Some(v) = world.0.vehicles.iter().find(|v| v.id == b.vehicle) else {
+            continue;
+        };
+        let Some((camera, gt)) = cam else {
+            continue;
+        };
+        let (center, _) = v.pose();
+        if let Ok(p) = camera.world_to_viewport(gt, ground_to_world(center, 2.6)) {
+            node.left = px(p.x - 120.0);
+            node.top = px((p.y - 70.0).max(8.0));
+        }
+    }
+}

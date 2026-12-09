@@ -1,0 +1,83 @@
+//! 無頭整合測試：不開視窗、不渲染，只跑狀態切換與模擬。
+
+use bevy::prelude::*;
+use bevy::state::app::StatesPlugin;
+use bevy::time::TimeUpdateStrategy;
+use bevy::window::WindowFocused;
+use stay_alive::{AppState, PedInputRes, SimPlugin, SimWorld};
+use stay_alive_core::geom::angle_diff;
+use stay_alive_core::sim::DT;
+use std::time::Duration;
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, StatesPlugin, SimPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    app.update();
+    app
+}
+
+fn state(app: &App) -> AppState {
+    *app.world().resource::<State<AppState>>().get()
+}
+
+fn sim_time(app: &App) -> f32 {
+    app.world().resource::<SimWorld>().0.time
+}
+
+fn enter_playing(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Playing);
+    app.update();
+    assert_eq!(state(app), AppState::Playing);
+}
+
+#[test]
+fn enters_playing_and_runs() {
+    let mut app = app();
+    enter_playing(&mut app);
+    for _ in 0..60 {
+        app.update();
+    }
+    assert!(sim_time(&app) > 0.9, "time = {}", sim_time(&app));
+}
+
+#[test]
+fn walking_into_traffic_goes_to_dead() {
+    let mut app = app();
+    enter_playing(&mut app);
+    // 先轉向東（面對斑馬線），再往前走到右轉車道中央（x = 16.5）站著不動。
+    // 一路直走會在第 773 次 update 走到對面過關，所以停在車道上等不禮讓的車。
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    app.world_mut().resource_mut::<PedInputRes>().0.turn = angle_diff(0.0, yaw);
+    app.update();
+    for _ in 0..600 {
+        if state(&app) != AppState::Playing {
+            break;
+        }
+        let x = app.world().resource::<SimWorld>().0.ped.pos.x;
+        app.world_mut().resource_mut::<PedInputRes>().0.forward = if x < 16.5 { 1.0 } else { 0.0 };
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Dead);
+}
+
+#[test]
+fn focus_loss_pauses() {
+    let mut app = app();
+    enter_playing(&mut app);
+    app.world_mut().write_message(WindowFocused {
+        window: Entity::PLACEHOLDER,
+        focused: false,
+    });
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    let t = sim_time(&app);
+    for _ in 0..60 {
+        app.update();
+    }
+    assert_eq!(sim_time(&app), t);
+}
