@@ -9,6 +9,22 @@ use std::fmt;
 /// 第 1 關的 RON 原文，遊戲與測試共用。
 pub const LEVEL1_RON: &str = include_str!("../../../assets/levels/01-right-turn.ron");
 
+/// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
+pub const LEVELS: &[&str] = &[LEVEL1_RON];
+
+/// 關卡總數。
+pub fn level_count() -> usize {
+    LEVELS.len()
+}
+
+/// 載入第 `index` 關（0 起算）；超出範圍回 `LevelError::Invalid`。
+pub fn load_level_at(index: usize) -> Result<LevelDef, LevelError> {
+    match LEVELS.get(index) {
+        Some(text) => load_level(text),
+        None => invalid(format!("沒有第 {index} 號關卡（共 {} 關）", level_count())),
+    }
+}
+
 /// 車種。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
