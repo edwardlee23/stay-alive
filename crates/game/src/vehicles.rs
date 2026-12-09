@@ -8,7 +8,14 @@ use stay_alive_core::level::VehicleKind;
 
 /// 車輛實體對應的 core 車輛編號。
 #[derive(Component)]
-pub struct VehicleTag(pub u64);
+pub struct VehicleTag(u64);
+
+impl VehicleTag {
+    /// 對應的 `Vehicle::id`。
+    pub fn id(&self) -> u64 {
+        self.0
+    }
+}
 
 /// 眼神接觸圖示（兩顆白色小球）。
 #[derive(Component)]
@@ -193,11 +200,11 @@ fn sync_vehicles(
     };
     let mut seen = Vec::with_capacity(w.vehicles.len());
     for (e, tag, mut t, children) in &mut vehicles {
-        let Some(&i) = index.get(&tag.0) else {
+        let Some(&i) = index.get(&tag.id()) else {
             commands.entity(e).despawn();
             continue;
         };
-        seen.push(tag.0);
+        seen.push(tag.id());
         *t = pose(i);
         // 只有行人看得到這台車、而且駕駛在煞車或停下時才顯示眼睛。
         let contact = w.eye_contact(i);

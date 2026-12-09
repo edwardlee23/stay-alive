@@ -81,7 +81,7 @@ fn retry_after_death_starts_a_new_world() {
     let mut app = app();
     enter_playing(&mut app);
     die(&mut app);
-    let warm_up = app.world().resource::<SimWorld>().0.level.warm_up;
+    let warm_up = app.world().resource::<SimWorld>().0.level().warm_up;
     let died_at = sim_time(&app);
     assert!(died_at - warm_up > 1.0, "time = {died_at}");
     let round = app.world().resource::<Round>().0;
@@ -185,7 +185,7 @@ fn select_second_level_starts_it() {
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(current_level(&app), index);
     let expected = load_level_at(index).unwrap().id;
-    assert_eq!(app.world().resource::<SimWorld>().0.level.id, expected);
+    assert_eq!(app.world().resource::<SimWorld>().0.level().id, expected);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn clearing_advances_to_next_level() {
     // 把行人放進終點，下一步模擬就過關。
     {
         let mut world = app.world_mut().resource_mut::<SimWorld>();
-        let goal = world.0.level.goal.center();
+        let goal = world.0.level().goal.center();
         world.0.ped.pos = goal;
     }
     for _ in 0..5 {
@@ -209,7 +209,7 @@ fn clearing_advances_to_next_level() {
     let expected = if level_count() >= 2 { 1 } else { 0 };
     assert_eq!(current_level(&app), expected);
     let id = load_level_at(expected).unwrap().id;
-    assert_eq!(app.world().resource::<SimWorld>().0.level.id, id);
+    assert_eq!(app.world().resource::<SimWorld>().0.level().id, id);
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn digit_matches_level_number() {
     assert_eq!(state(&app), AppState::LevelSelect);
     press(&mut app, KeyCode::Digit5);
     assert_eq!(state(&app), AppState::Playing);
-    let id = app.world().resource::<SimWorld>().0.level.id.clone();
+    let id = app.world().resource::<SimWorld>().0.level().id.clone();
     assert_eq!(id, "05-no-signal");
 }
 
@@ -429,7 +429,7 @@ fn bus_mesh_follows_obb() {
             .collect();
         let mut q = app.world_mut().query::<(&VehicleTag, &Transform)>();
         for (tag, tf) in q.iter(app.world()) {
-            let Some((_, obb)) = bodies.iter().find(|(id, _)| *id == tag.0) else {
+            let Some((_, obb)) = bodies.iter().find(|(id, _)| *id == tag.id()) else {
                 continue;
             };
             // 車身轉到一半：朝向在東（0）與北（π/2）之間。

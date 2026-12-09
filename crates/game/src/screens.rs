@@ -9,7 +9,7 @@ use crate::text;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use stay_alive_core::death::DeathKind;
-use stay_alive_core::level::{LevelDef, level_count, load_level_at};
+use stay_alive_core::level::{level_count, load_level_at};
 use stay_alive_core::sim::Outcome;
 
 /// 死亡時鏡頭倒下並淡出成黑的秒數。
@@ -133,17 +133,28 @@ const SELECTED: Color = Color::srgba(1.0, 0.85, 0.3, 0.25);
 const UNSELECTED: Color = Color::NONE;
 
 /// 選關畫面：列出每關的標題與簡介，目前選的那一列加底色。
-fn spawn_level_select(mut commands: Commands, font: Res<UiFont>, current: Res<CurrentLevel>) {
-    let levels: Vec<LevelDef> = (0..level_count())
-        .map(|i| load_level_at(i).expect("內嵌的關卡應該能載入"))
-        .collect();
+/// 標題與簡介解析一次就存在 Local，之後每次進選關畫面不再重解析 RON。
+fn spawn_level_select(
+    mut commands: Commands,
+    font: Res<UiFont>,
+    current: Res<CurrentLevel>,
+    mut levels: Local<Vec<(String, String)>>,
+) {
+    if levels.is_empty() {
+        *levels = (0..level_count())
+            .map(|i| {
+                let lv = load_level_at(i).expect("內嵌的關卡應該能載入");
+                (lv.title, lv.intro)
+            })
+            .collect();
+    }
     let (mut node, bg) = overlay(0.7);
     node.row_gap = px(8);
     commands
         .spawn((DespawnOnExit(AppState::LevelSelect), node, bg))
         .with_children(|p| {
             p.spawn(line(&font, text::LEVEL_SELECT, 44.0, Color::WHITE));
-            for (i, lv) in levels.iter().enumerate() {
+            for (i, (title, intro)) in levels.iter().enumerate() {
                 p.spawn((
                     LevelRow(i),
                     Node {
@@ -159,8 +170,8 @@ fn spawn_level_select(mut commands: Commands, font: Res<UiFont>, current: Res<Cu
                 ))
                 .with_children(|row| {
                     // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
-                    row.spawn(line(&font, lv.title.clone(), 26.0, Color::WHITE));
-                    row.spawn(line(&font, lv.intro.clone(), 18.0, DIM));
+                    row.spawn(line(&font, title.clone(), 26.0, Color::WHITE));
+                    row.spawn(line(&font, intro.clone(), 18.0, DIM));
                 });
             }
             p.spawn(line(
@@ -306,7 +317,7 @@ fn spawn_cleared(
     let time = match world.0.outcome {
         Outcome::Cleared { time } => time,
         _ => world.0.time,
-    } - world.0.level.warm_up;
+    } - world.0.level().warm_up;
     commands
         .spawn((DespawnOnExit(AppState::Cleared), overlay(0.7)))
         .with_children(|p| {

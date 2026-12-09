@@ -53,7 +53,7 @@ impl Gapper {
 
     /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
     fn clear(w: &World, dir: f32) -> bool {
-        let cw = w.level.crosswalks[0];
+        let cw = w.level().crosswalks[0];
         !w.vehicles.iter().any(|v| {
             let heading = (v.route[v.route.len() - 1] - v.route[0]).y.signum();
             if heading != dir || v.speed < 0.5 {
