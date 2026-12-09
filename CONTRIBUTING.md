@@ -2,7 +2,7 @@
 
 ## 建置與測試
 
-需要 Rust stable。指令與完整本機檢查見 [AGENTS.md](AGENTS.md)。送 PR 前請先跑完整本機檢查。
+裝好 [rustup](https://rustup.rs/) 即可，Rust 版本由 `rust-toolchain.toml` 決定（1.100）。指令與完整本機檢查見 [AGENTS.md](AGENTS.md)。送 PR 前請先跑完整本機檢查。
 
 ## Commit
 

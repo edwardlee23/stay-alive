@@ -30,7 +30,7 @@
 
 ## 開發
 
-需要 Rust stable。
+需要 [rustup](https://rustup.rs/)；Rust 版本由 `rust-toolchain.toml` 釘在 1.100。
 
 ```bash
 cargo run -p stay-alive

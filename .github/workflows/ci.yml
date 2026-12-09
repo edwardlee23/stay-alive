@@ -18,8 +18,11 @@ jobs:
   check:                 # = main 的必要檢查
     name: check
     runs-on: ubuntu-latest
-    # 卡住的 job 否則會跑到 GitHub 預設的 360 分鐘。Bevy 首次編譯較久。
-    timeout-minutes: 30
+    # 卡住的 job 否則會跑到 GitHub 預設的 360 分鐘。沒有快取時 Bevy 編譯約 27 分鐘，留足空間。
+    timeout-minutes: 60
+    env:
+      # CI 不需要除錯資訊；關掉可縮短 Bevy 的編譯與連結時間。
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
