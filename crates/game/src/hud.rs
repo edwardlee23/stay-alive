@@ -302,10 +302,11 @@ pub(crate) fn pick(items: &[String], seed: u64) -> Option<&str> {
 }
 
 /// 車頂在視窗中的位置（邏輯像素）換成對話框的 left、top。
-/// UI 的 px 會再乘上 UiScale（矮視窗縮小時小於 1），所以要先除掉，否則對話框會往左上偏。
+/// UI 的 px 會再乘上 UiScale（矮視窗縮小時小於 1）：先把車頂換成 UI 座標，再減 UI 單位的偏移，
+/// 對話框與偏移才會一起縮放，不會往左上偏。
 fn bubble_position(p: Vec2, ui_scale: f32) -> (f32, f32) {
     let s = if ui_scale > 0.0 { ui_scale } else { 1.0 };
-    ((p.x - 120.0) / s, ((p.y - 70.0).max(8.0)) / s)
+    (p.x / s - 120.0, (p.y / s - 70.0).max(8.0))
 }
 
 /// 對話框跟著那台車（車頂上方），時間到就移除。倒數用虛擬時間，只在遊玩中進行。
@@ -365,9 +366,9 @@ mod tests {
 
     #[test]
     fn bubble_position_undoes_ui_scale() {
-        // 矮視窗 UiScale = 0.5：畫面上的位置 = px * 0.5，要等於車頂的視窗座標減偏移（620 - 120、270 - 70）。
+        // 矮視窗 UiScale = 0.5：對話框跟偏移一起縮小，畫面上的位置 = 車頂 - (120, 70) * 0.5。
         let (x, y) = bubble_position(Vec2::new(620.0, 270.0), 0.5);
-        assert_eq!((x * 0.5, y * 0.5), (500.0, 200.0));
+        assert_eq!((x * 0.5, y * 0.5), (560.0, 235.0));
         assert_eq!(
             bubble_position(Vec2::new(620.0, 270.0), 1.0),
             (500.0, 200.0)
