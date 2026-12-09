@@ -1,6 +1,9 @@
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::facts::{FACTS_TOML, load_factbook};
+use stay_alive_core::geom::obb_hits_obb;
 use stay_alive_core::level::{LevelError, level_count, load_level_at};
+use stay_alive_core::pedestrian::{PedInput, Profile};
+use stay_alive_core::sim::{DT, Outcome, World};
 
 #[test]
 fn every_level_loads() {
@@ -41,6 +44,36 @@ fn every_death_kind_has_copy() {
             }
         }
     }
+}
+
+/// 每一關、每個 seed 跑 240 秒（行人站在起點不動）：任何時刻都不該有兩台車的車身重疊。
+/// 路線部分重疊（右轉匯入、左轉穿過對向車道）的車也要互相看路、跟車或停等。
+#[test]
+fn vehicles_never_overlap() {
+    let mut bad = Vec::new();
+    for i in 0..level_count() {
+        let mut lv = load_level_at(i).unwrap();
+        for seed in 1..=10 {
+            lv.seed = seed;
+            let mut w = World::new(lv.clone(), Profile::ADULT);
+            let mut steps = 0;
+            for _ in 0..(240.0 / DT) as usize {
+                if *w.step(&PedInput::default()) != Outcome::Running {
+                    break;
+                }
+                let obbs: Vec<_> = w.vehicles.iter().map(|v| v.obb()).collect();
+                let hit = (0..obbs.len())
+                    .any(|a| (a + 1..obbs.len()).any(|b| obb_hits_obb(&obbs[a], &obbs[b])));
+                if hit {
+                    steps += 1;
+                }
+            }
+            if steps > 0 {
+                bad.push(format!("{} seed {seed}：{steps} 步", lv.id));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "車身重疊：{bad:?}");
 }
 
 #[test]

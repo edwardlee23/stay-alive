@@ -58,6 +58,24 @@ fn level4_geometry_fits_design() {
     assert!(!w.vehicles.is_empty(), "開局應該已經有車流");
 }
 
+/// 安全島是斑馬線中間的行人庇護島，不是整條路的中央分隔帶：沿道路方向只比斑馬線各多出幾公尺，
+/// 不碰到地圖邊緣（畫面上不會往外延伸成全長的分隔島）。
+#[test]
+fn island_is_refuge_not_full_median() {
+    let lv = level4();
+    let isl = island(&lv);
+    let cw = lv.crosswalks[0];
+    assert!(
+        isl.min.y > 0.0 && isl.max.y < lv.size.y,
+        "安全島 {isl:?} 碰到地圖邊緣"
+    );
+    let extra = (isl.max.y - isl.min.y) - (cw.max.y - cw.min.y);
+    assert!(
+        (2.0..=8.0).contains(&extra),
+        "安全島比斑馬線長 {extra} 公尺"
+    );
+}
+
 /// 綠燈第 0 秒起直走：一個綠燈走不完，紅燈時還在路上，被直行車撞。
 #[test]
 fn cannot_cross_in_one_green() {

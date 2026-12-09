@@ -75,6 +75,36 @@ fn level6_basics() {
     );
 }
 
+/// 三點的外接圓半徑；三點共線回無限大。
+fn circumradius(a: V2, b: V2, c: V2) -> f32 {
+    let (ab, bc, ca) = ((b - a).len(), (c - b).len(), (a - c).len());
+    let cross = (b - a).x * (c - a).y - (b - a).y * (c - a).x;
+    if cross.abs() < 1e-6 {
+        f32::INFINITY
+    } else {
+        ab * bc * ca / (2.0 * cross.abs())
+    }
+}
+
+/// 大客車右轉弧線的半徑要比軸距大上兩成：前輪走的圓比軸距還小，真車轉不過去，
+/// 畫面上車身會轉得太急。
+#[test]
+fn bus_turn_radius_is_drivable() {
+    let lv = level6();
+    let sp = lv
+        .spawners
+        .iter()
+        .find(|sp| sp.kind == VehicleKind::Bus)
+        .unwrap();
+    let wb = sp.kind.wheelbase().unwrap();
+    let min = sp
+        .route
+        .windows(3)
+        .map(|w| circumradius(w[0], w[1], w[2]))
+        .fold(f32::INFINITY, f32::min);
+    assert!(min >= 1.2 * wb, "轉彎半徑 {min} 公尺，軸距 {wb} 公尺");
+}
+
 #[test]
 fn bus_swept_area_reaches_sidewalk() {
     let lv = level6();
