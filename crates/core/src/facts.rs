@@ -22,6 +22,37 @@ pub struct Fact {
     pub verified_on: String,
 }
 
+impl Fact {
+    /// 給玩家看的網址：把百分比編碼的非 ASCII 位元組（例如中文）解回文字。
+    /// 只解 %80 以上的序列；%20、%26 這類 ASCII 保持編碼，網址語意不變。
+    /// 解出來不是合法 UTF-8 時，原樣回傳。
+    pub fn display_url(&self) -> String {
+        decode_non_ascii(&self.source_url)
+    }
+}
+
+fn decode_non_ascii(url: &str) -> String {
+    let b = url.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            && v >= 0x80
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| url.to_string())
+}
+
 /// 一種死因的死亡畫面文案。
 #[derive(Clone, Debug, Deserialize)]
 pub struct DeathCopy {
@@ -186,6 +217,45 @@ impl FactBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fact_with_url(url: &str) -> Fact {
+        Fact {
+            id: "a".into(),
+            text: "t".into(),
+            source_name: "s".into(),
+            source_url: url.into(),
+            period: "p".into(),
+            verified_on: "2026-12-09".into(),
+        }
+    }
+
+    #[test]
+    fn display_url_decodes_chinese() {
+        let f = fact_with_url(
+            "https://roadsafety.tw/AccCauseOrder?type=%E5%A4%A7%E5%9E%8B%E8%BB%8A%E5%B7%A6%E5%8F%B3%E8%BD%89",
+        );
+        assert_eq!(
+            f.display_url(),
+            "https://roadsafety.tw/AccCauseOrder?type=大型車左右轉"
+        );
+        assert!(f.source_url.contains("%E5"), "原始網址不變");
+    }
+
+    #[test]
+    fn display_url_keeps_ascii_escapes_and_bad_utf8() {
+        assert_eq!(
+            fact_with_url("https://a.org/?q=a%20b%26c%2").display_url(),
+            "https://a.org/?q=a%20b%26c%2"
+        );
+        assert_eq!(
+            fact_with_url("https://a.org/?q=%E5%A4").display_url(),
+            "https://a.org/?q=%E5%A4"
+        );
+        assert_eq!(
+            fact_with_url("https://a.org/").display_url(),
+            "https://a.org/"
+        );
+    }
 
     fn text(url: &str, date: &str, fact_id: &str, driver_lines: &str) -> String {
         format!(
