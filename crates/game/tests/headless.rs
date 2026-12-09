@@ -252,6 +252,11 @@ fn about_opens_and_returns() {
 
 /// 可以建場景的無頭 App：沒有渲染，但有素材容器，場景與 HUD 的關卡實體會真的產生。
 fn scene_app() -> App {
+    scene_app_at(None)
+}
+
+/// 帶場景的無頭 App；給 Some(i) 時開機就直接建第 i 個關卡，不經過換關。
+fn scene_app_at(level: Option<usize>) -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
         .init_asset::<Mesh>()
@@ -262,6 +267,11 @@ fn scene_app() -> App {
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
             DT,
         )));
+    if let Some(i) = level {
+        app.insert_resource(CurrentLevel(i))
+            .insert_resource(LoadedLevel(i))
+            .insert_resource(SimWorld(stay_alive::sim_plugin::new_world(i, 0)));
+    }
     app.update();
     app
 }
@@ -301,11 +311,8 @@ fn switching_level_rebuilds_scene() {
         .find(|&i| number_of(i) == 5)
         .expect("要有第 5 關");
     let title5 = load_level_at(idx5).unwrap().title;
-    // 乾淨 App 直接進第 5 關，記下基準。
-    let mut fresh = scene_app();
-    press(&mut fresh, KeyCode::Enter);
-    press(&mut fresh, KeyCode::Digit5);
-    assert_eq!(current_level(&fresh), idx5);
+    // 開機就直接建第 5 關的 App 當基準（不經過換關，換關時從不重建的話兩邊才會不同）。
+    let mut fresh = scene_app_at(Some(idx5));
     let expected = scoped_count(&mut fresh);
     assert!(expected > 0, "場景應該有關卡實體");
     assert_eq!(post_count(&mut fresh), 0, "第 5 關沒有行人號誌，不放號誌桿");
