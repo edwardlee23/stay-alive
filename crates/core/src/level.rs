@@ -12,11 +12,14 @@ pub const LEVEL1_RON: &str = include_str!("../../../assets/levels/01-right-turn.
 /// 第 2 關的 RON 原文。
 pub const LEVEL2_RON: &str = include_str!("../../../assets/levels/02-left-turn.ron");
 
+/// 第 3 關的 RON 原文。
+pub const LEVEL3_RON: &str = include_str!("../../../assets/levels/03-arcade.ron");
+
 /// 第 5 關的 RON 原文。
 pub const LEVEL5_RON: &str = include_str!("../../../assets/levels/05-no-signal.ron");
 
 /// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
-pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL5_RON];
+pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON];
 
 /// 關卡總數。
 pub fn level_count() -> usize {

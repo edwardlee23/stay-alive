@@ -33,6 +33,30 @@ source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno
 period = "2026-12-09 查閱的現行條文"
 verified_on = "2026-12-09"
 
+[[facts]]
+id = "arcade-is-sidewalk"
+text = "法律上，騎樓也是「道路」；專供行人通行的騎樓、走廊，就是「人行道」。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 3 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=3"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "sidewalk-no-stopping"
+text = "人行道、行人穿越道，連臨時停車都不行。"
+source_name = "全國法規資料庫：道路交通安全規則第 111 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=111"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "obstruction-fine"
+text = "在道路堆放足以妨礙交通的東西，或未經許可在道路擺攤，罰行為人或雇主 1,200 至 2,400 元。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 82 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=82"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
 [[deaths]]
 kind = "right_turn_no_yield"
 headlines = [
@@ -94,3 +118,19 @@ driver_lines = [
 ]
 fact_ids = ["unsignalized-crosswalk-rule", "no-yield-fine"]
 tip = "沒有號誌的斑馬線，車輛依法要停讓，但很多車不會停。等兩個方向都有空檔再走，走到路中間也要再看另一邊。"
+
+[[deaths]]
+kind = "arcade_blocked"
+headlines = [
+  "騎樓停滿機車　行人走車道遭撞",
+  "店家：騎樓是我家的　行人：那我要走哪",
+  "警方呼籲：行人應走騎樓，請自行想辦法",
+]
+driver_lines = [
+  "幹！走車道是要死喔！",
+  "靠北，騎樓不走走馬路喔！",
+  "看三小，閃邊啦！",
+  "走路還要佔車道喔？",
+]
+fact_ids = ["arcade-is-sidewalk", "sidewalk-no-stopping", "obstruction-fine"]
+tip = "騎樓被堵住、只能走到車道時，先停下來回頭看後方來車，等一段空檔再繞出去，繞過就馬上回騎樓。"
