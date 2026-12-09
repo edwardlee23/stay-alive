@@ -3,6 +3,7 @@
 pub mod death;
 pub mod geom;
 pub mod level;
+pub mod pedestrian;
 pub mod rng;
 pub mod signal;
 pub mod vehicle;
