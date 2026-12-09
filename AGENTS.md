@@ -44,7 +44,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 每個變更在自己的 worktree 與分支上做，經 PR 合併到 `main`，只用 squash merge。
 - `main` 的必要檢查是 CI 的 `check` job。
 - `pages.yml` 把網頁版部署到 `gh-pages` 分支：`main` 放根目錄（https://edwardlee23.github.io/stay-alive/），同 repo 的 PR 放 `pr-<編號>/` 並在 PR 留預覽連結，PR 關閉時刪掉。fork 的 PR 不部署。同一個 PR（或 main）的部署與清理共用 concurrency group `pages-<編號>`（`pages-main`）依序執行；跨 PR 同時推送靠不強制推送的 rebase 重試。PR 已關閉就不部署。
-- 每個 PR 都要有網頁版預覽讓使用者試玩後才合併（第 1 階段 PR #2 起）。
+- 每個 PR 都部署網頁版預覽供試玩（第 1 階段 PR #2 起）；合併不等使用者試玩，自我審查與 `check` 通過就合併（使用者 2026-12-09 決定）。
 - Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號與 0.0.x 的任何升級都是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
 - Dependabot 的 PR 由 `GITHUB_TOKEN` 自動合併，這種 push 不會在 `main` 觸發 CI。這些 commit 只有 PR 上的 `check` 驗證過。
 - 打 tag 時建 Windows 與 Linux 執行檔發到 GitHub Releases（之後的階段加入）。
@@ -91,5 +91,5 @@ web/index.html                  wasm 載入頁
 
 ## Phase status
 
-- 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」未開始。
+- 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」完成。
 - 第 2–5 階段：未開始。
