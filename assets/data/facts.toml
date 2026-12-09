@@ -73,6 +73,30 @@ source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040014&flno
 period = "2026-12-09 查閱的現行條文"
 verified_on = "2026-12-09"
 
+[[facts]]
+id = "big-vehicle-turn-ped-2025"
+text = "2025 年大型車左右轉時與行人發生的事故有 89 件，造成 11 人死亡、81 人受傷；其中大客車最多，44 件。"
+source_name = "道安總動員（交通部路政及道安司）：大型車左右轉，選 114 年、全國"
+source_url = "https://roadsafety.tw/AccCauseOrder?type=%E5%A4%A7%E5%9E%8B%E8%BB%8A%E5%B7%A6%E5%8F%B3%E8%BD%89"
+period = "2025 年全年（初估值）"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "big-vehicle-offtracking"
+text = "大車轉彎時後輪會往內切，前後輪軌跡的差距叫內輪差：大貨車 3.5 至 4.5 公尺，聯結車 6 至 7.5 公尺。"
+source_name = "交通安全入口網：容易忽略的死亡陷阱「內輪差與視野死角」（交通部公路總局）"
+source_url = "https://168.motc.gov.tw/theme/motorcycle/post/1908021141423"
+period = "2019-08-06 發布的說明"
+verified_on = "2026-12-09"
+
+[[facts]]
+id = "vision-aid-rule"
+text = "2018 年 1 月 1 日起新領牌照的大客車與大貨車，依法要裝行車視野輔助系統。"
+source_name = "全國法規資料庫：道路交通安全規則第 39 條第 31 款"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=39"
+period = "2026-12-09 查閱的現行條文"
+verified_on = "2026-12-09"
+
 [[deaths]]
 kind = "right_turn_no_yield"
 headlines = [
@@ -166,3 +190,19 @@ driver_lines = [
 ]
 fact_ids = ["elderly-ped-share-2024", "flashing-green-island-rule"]
 tip = "一個綠燈走不完的路口，綠燈開始閃就別再往前；有安全島就停在島上，等下一個綠燈。"
+
+[[deaths]]
+kind = "blind_spot"
+headlines = [
+  "公車右轉捲入路口行人　業者：車上有裝視野輔助系統",
+  "大車轉彎輾上人行道　交通局：請行人與大車保持距離",
+  "駕駛：後照鏡裡沒有人啊",
+]
+driver_lines = [
+  "幹！站那麼前面是要死喔！",
+  "靠北，大車要轉彎不會閃喔！",
+  "看三小，我這裡看不到你啦！",
+  "閃啦！公車要過啦！",
+]
+fact_ids = ["big-vehicle-turn-ped-2025", "big-vehicle-offtracking", "vision-aid-rule"]
+tip = "大車轉彎，後輪會往內切，大貨車可切進 4.5 公尺，駕駛也看不到車頭和右側的人。退到離路緣 4.5 公尺外，等車尾完全過彎再走。"
