@@ -125,7 +125,7 @@ driver_lines = [
   "三小啦！紅燈還在走，眼睛放家裡喔？",
 ]
 fact_ids = ["ped-deaths-2024"]
-tip = "行人紅燈時，直行車不會停。等下一個綠燈，別賭秒數。"
+tip = "行人紅燈時，車子不會為你停，轉彎車也一樣。等下一個綠燈，別賭秒數。"
 
 [[deaths]]
 kind = "left_turn_no_yield"
