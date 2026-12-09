@@ -2,7 +2,7 @@
 
 use crate::state::AppState;
 use bevy::prelude::*;
-use stay_alive_core::level::level_count;
+use stay_alive_core::level::{level_count, level_index_for_number};
 
 /// 目前選的關卡（0 起算）。選關畫面的游標也是它。
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub struct LoadedLevel(pub usize);
 #[derive(Component)]
 pub struct LevelScoped;
 
-/// 數字鍵 1–9 對應第 1–9 關。
+/// 數字鍵 1–9 對應關卡 id 開頭的編號 1–9（不是第幾個選項；有的編號可能還沒有關卡）。
 const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
@@ -59,18 +59,18 @@ fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppSta
     }
 }
 
-/// ↑↓（或 W/S）選、Enter 開始、數字鍵直接開始該關、Esc 回標題。
+/// ↑↓（或 W/S）選、Enter 開始、數字鍵（對應關卡編號）直接開始該關、Esc 回標題。
 fn select_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut current: ResMut<CurrentLevel>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let count = level_count();
-    if let Some(i) = DIGITS
+    let digit_level = DIGITS
         .iter()
         .position(|k| keys.just_pressed(*k))
-        .filter(|&i| i < count)
-    {
+        .and_then(|d| level_index_for_number(d as u32 + 1));
+    if let Some(i) = digit_level {
         current.set_if_neq(CurrentLevel(i));
         next.set(AppState::Playing);
     } else if enter_pressed(&keys) {

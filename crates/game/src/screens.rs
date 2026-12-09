@@ -158,7 +158,7 @@ fn spawn_level_select(mut commands: Commands, font: Res<UiFont>, current: Res<Cu
                     BackgroundColor(if i == current.0 { SELECTED } else { UNSELECTED }),
                 ))
                 .with_children(|row| {
-                    // 關卡標題本身就以「第 n 關」開頭，對應數字鍵 n。
+                    // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
                     row.spawn(line(&font, lv.title.clone(), 26.0, Color::WHITE));
                     row.spawn(line(&font, lv.intro.clone(), 18.0, DIM));
                 });

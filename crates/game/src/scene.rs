@@ -305,6 +305,10 @@ fn spawn_world(
     }
 }
 
+/// 行人號誌桿的根實體；沒有行人號誌的關卡不會有。
+#[derive(Component)]
+pub struct PedSignalPost;
+
 /// 行人號誌的紅燈或綠燈燈箱。
 #[derive(Component)]
 struct Lamp {
@@ -395,6 +399,7 @@ fn spawn_signals(
             commands
                 .spawn((
                     LevelScoped,
+                    PedSignalPost,
                     Transform::from_translation(ground_to_world(pos, CURB))
                         .with_rotation(yaw_to_rotation(facing)),
                     Visibility::default(),

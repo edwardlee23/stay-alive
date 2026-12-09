@@ -23,6 +23,17 @@ pub fn level_count() -> usize {
     LEVELS.len()
 }
 
+/// 第 `index` 關（0 起算）的編號：關卡 id 開頭的兩位數，例如 "05-no-signal" 是 5。
+pub fn level_number_at(index: usize) -> Option<u32> {
+    let id = load_level_at(index).ok()?.id;
+    id.get(..2)?.parse().ok()
+}
+
+/// 編號 `number` 的關卡索引（0 起算）；沒有這一關回 None。
+pub fn level_index_for_number(number: u32) -> Option<usize> {
+    (0..level_count()).find(|&i| level_number_at(i) == Some(number))
+}
+
 /// 載入第 `index` 關（0 起算）；超出範圍回 `LevelError::Invalid`。
 pub fn load_level_at(index: usize) -> Result<LevelDef, LevelError> {
     match LEVELS.get(index) {

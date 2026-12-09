@@ -16,6 +16,7 @@ use bevy::prelude::*;
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
+pub use scene::PedSignalPost;
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
 
@@ -45,7 +46,7 @@ pub(crate) mod text {
     pub const CLEARED_SUB: &str = "今天運氣不錯。明天呢？";
     pub const CLEARED_KEYS: &str = "Enter 再玩一次　　Esc 回標題";
     pub const CLEARED_KEYS_NEXT: &str = "Enter 下一關　　R 再玩一次　　Esc 回標題";
-    pub const ALL_CLEARED: &str = "全部關卡都活下來了。明天還要出門。";
+    pub const ALL_CLEARED: &str = "最後一關也活下來了。明天還要出門。";
     pub const PED_GREEN: &str = "行人綠燈";
     pub const PED_FLASHING: &str = "綠燈閃爍";
     pub const PED_RED: &str = "行人紅燈";

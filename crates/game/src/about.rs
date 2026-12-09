@@ -83,7 +83,7 @@ fn about_keys(
 struct AboutRoot;
 
 fn spawn_about(mut commands: Commands, font: Res<UiFont>, facts: Res<Facts>, page: Res<AboutPage>) {
-    let (mut node, bg) = overlay(0.8);
+    let (mut node, bg) = overlay(0.9);
     node.row_gap = px(10);
     node.padding = UiRect::axes(px(32), px(12));
     commands
