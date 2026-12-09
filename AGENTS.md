@@ -42,7 +42,8 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 每個變更在自己的 worktree 與分支上做，經 PR 合併到 `main`，只用 squash merge。
 - `main` 的必要檢查是 CI 的 `check` job。
 - 每個 PR 都要有網頁版預覽讓使用者試玩後才合併（第 1 階段 PR #2 起）。
-- Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
+- Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號與 0.0.x 的任何升級都是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
+- Dependabot 的 PR 由 `GITHUB_TOKEN` 自動合併，這種 push 不會在 `main` 觸發 CI。這些 commit 只有 PR 上的 `check` 驗證過。
 - 打 tag 時建 Windows 與 Linux 執行檔發到 GitHub Releases（之後的階段加入）。
 
 ## Repository layout

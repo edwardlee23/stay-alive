@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # 只取消同一個 PR 的舊 run；main 上每個 commit 都要有 CI 結果。
+  # 只取消同一個 PR 的舊 run；push 到 main 的 run 不互相取消。
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
