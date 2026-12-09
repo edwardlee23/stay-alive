@@ -135,12 +135,16 @@ pub struct LevelDef {
     pub ped_signal_posts: Vec<V2>,
 }
 
-/// 人行道 s 與斑馬線 c 有一條邊貼在一起（且沿那條邊有重疊）。
+/// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
+const EDGE_EPS: f32 = 1e-3;
+
+/// 人行道 s 與斑馬線 c 有一條邊貼在一起（差距在 EDGE_EPS 內，且沿那條邊有重疊）。
 fn touches(s: &Rect, c: &Rect) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() <= EDGE_EPS;
     let x_overlap = s.min.x < c.max.x && c.min.x < s.max.x;
     let y_overlap = s.min.y < c.max.y && c.min.y < s.max.y;
-    (y_overlap && (s.max.x == c.min.x || s.min.x == c.max.x))
-        || (x_overlap && (s.max.y == c.min.y || s.min.y == c.max.y))
+    (y_overlap && (near(s.max.x, c.min.x) || near(s.min.x, c.max.x)))
+        || (x_overlap && (near(s.max.y, c.min.y) || near(s.min.y, c.max.y)))
 }
 
 impl LevelDef {
@@ -375,6 +379,26 @@ mod tests {
                 "rect = {bad}"
             );
         }
+    }
+
+    #[test]
+    fn touches_tolerates_float_error() {
+        let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect {
+            min: V2::new(x0, y0),
+            max: V2::new(x1, y1),
+        };
+        let s = r(0.0, 0.0, 10.0, 4.0);
+        assert!(touches(&s, &r(10.0, 1.0, 14.0, 3.0)));
+        assert!(touches(&s, &r(10.0004, 1.0, 14.0, 3.0)), "浮點誤差內算相鄰");
+        assert!(touches(&s, &r(2.0, 3.9996, 6.0, 8.0)), "浮點誤差內算相鄰");
+        assert!(
+            !touches(&s, &r(10.1, 1.0, 14.0, 3.0)),
+            "隔 0.1 公尺不算相鄰"
+        );
+        assert!(
+            !touches(&s, &r(10.0, 5.0, 14.0, 8.0)),
+            "沿邊沒有重疊不算相鄰"
+        );
     }
 
     #[test]
