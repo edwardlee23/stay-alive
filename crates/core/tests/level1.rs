@@ -42,7 +42,8 @@ struct Run {
 
 /// 全知機器人：暖機後，等到綠燈還夠久、斑馬線附近沒有行駛中的車才出發
 /// （停在停止線等候的車不算），先到斑馬線西端再直走到終點中心；
-/// 途中有行駛中（speed > 0.5）的不禮讓車離自己不到 6 公尺就停步，停著排隊的車不算。
+/// 途中有行駛中（speed > 0.5）的不禮讓車離自己不到 6 公尺就停步，停著排隊的車不算；
+/// 還在人行道上被右轉車流擋住時，綠燈剩不到 12 秒就不踏上斑馬線，等下一個綠燈。
 fn robot_plays(seed: u64) -> Run {
     let mut lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
     lv.seed = seed;
@@ -86,10 +87,15 @@ fn robot_plays(seed: u64) -> Run {
                 .vehicles
                 .iter()
                 .any(|v| v.speed > 0.5 && !v.yields && circle_hits_obb(w.ped.pos, 6.0, &v.obb()));
+            // 還沒踏上斑馬線時，綠燈剩不到 12 秒就留在人行道等下一個綠燈。
+            let on_crosswalk = w.ped.pos.x >= cw.min.x - 0.05;
+            let hold = !on_crosswalk
+                && !(w.ped_light() == PedLight::Green
+                    && w.ped_remaining().is_some_and(|r| r >= 12.0));
             if let Some(&target) = waypoints.get(next) {
                 let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
                 input.turn = turn;
-                if turn.abs() < 0.05 && !danger {
+                if turn.abs() < 0.05 && !danger && !hold {
                     input.forward = 1.0;
                 }
             }

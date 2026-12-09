@@ -67,21 +67,25 @@ crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/game/Cargo.toml          stay-alive（bin）
-crates/game/src/main.rs         App 組裝
+crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
+crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
-crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、FixedUpdate 推進
-crates/game/src/input.rs        鍵盤 → PedInputRes
+crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
+crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、各畫面按鍵、游標鎖定（網頁版看 pointer lock）
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿
-crates/game/src/vehicles.rs     車輛模型與 World 同步
-crates/game/src/hud.rs          行人號誌倒數、眼神接觸標記
-crates/game/src/screens.rs      標題、死亡、過關畫面
-crates/game/src/camera.rs       第一人稱鏡頭、滑鼠/游標鎖定、FOV 換算
+crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記
+crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲
+crates/game/src/screens.rs      標題、暫停、死亡、過關畫面
+crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
+crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
+.cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 assets/levels/01-right-turn.ron
 assets/data/facts.toml
 assets/fonts/Cubic_11.ttf
-assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb 與 License.txt）
+assets/fonts/OFL.txt
+assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
 web/index.html                  wasm 載入頁
 .github/workflows/ci.yml
 .github/workflows/pages.yml
