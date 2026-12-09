@@ -395,7 +395,7 @@ const BUS_TURN_LEVEL: &str = r#"(
             interval: (3.0, 3.0),
             yield_chance: 0.0,
             signal_group: 0,
-            stop_line: 1000.0,
+            stop_line: 100.0,
             death: jaywalk,
         ),
     ],
