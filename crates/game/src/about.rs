@@ -83,8 +83,10 @@ fn about_keys(
 struct AboutRoot;
 
 fn spawn_about(mut commands: Commands, font: Res<UiFont>, facts: Res<Facts>, page: Res<AboutPage>) {
-    let (mut node, bg) = overlay(0.9);
+    let (mut node, bg) = overlay(0.96);
     node.row_gap = px(10);
+    // 從上緣排起：最後一頁數據較少時，標題與內容不會因置中而跳動。
+    node.justify_content = JustifyContent::FlexStart;
     node.padding = UiRect::axes(px(32), px(12));
     commands
         .spawn((DespawnOnExit(AppState::About), AboutRoot, node, bg))
@@ -121,7 +123,7 @@ fn fill_page(p: &mut ChildSpawnerCommands, font: &UiFont, facts: &[Fact], page: 
         // 網址不折行：在斜線處斷開會看不出是同一個網址。
         p.spawn(line_with(
             font,
-            f.source_url.clone(),
+            f.display_url(),
             14.0,
             DIM,
             LineBreak::NoWrap,

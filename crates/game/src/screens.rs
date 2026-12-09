@@ -267,7 +267,7 @@ fn death_sequence(
                     // 網址不折行：在斜線處斷開會看不出是同一個網址。
                     p.spawn(line_with(
                         &font,
-                        f.source_url.clone(),
+                        f.display_url(),
                         14.0,
                         DIM,
                         LineBreak::NoWrap,
