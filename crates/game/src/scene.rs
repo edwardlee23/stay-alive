@@ -279,8 +279,10 @@ fn spawn_world(
                 prop_box(&mut commands, &seat, 1.1, 1.25, 0x7a2e2e);
             }
             PropKind::Stall => {
-                // 桌面（0.9 m 高的桌子）加彩色棚子（2.0 到 2.2 m）。
+                // 0–2.2 m 整個範圍都實心，和判定的擋視線一致：
+                // 桌面（0–0.9 m）、堆滿貨品的貨架（0.9–2.0 m）、彩色棚子（2.0–2.2 m）。
                 prop_box(&mut commands, r, 0.0, 0.9, 0x8a6a3a);
+                prop_box(&mut commands, r, 0.9, 2.0, 0xc9a24a);
                 prop_box(&mut commands, r, 2.0, 2.2, 0xd8433a);
             }
             PropKind::Clutter => prop_box(&mut commands, r, 0.0, 0.6, 0xb08a54),

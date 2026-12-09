@@ -403,7 +403,7 @@ mod tests {
             w.step(&FWD);
         }
         assert!(
-            (w.ped.pos.x - 14.0).abs() <= 0.32,
+            (w.ped.pos.x - 14.0).abs() <= w.ped.profile.radius + w.ped.profile.walk_speed * DT,
             "x = {}，應停在道具邊緣",
             w.ped.pos.x
         );
