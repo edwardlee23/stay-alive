@@ -301,12 +301,20 @@ pub(crate) fn pick(items: &[String], seed: u64) -> Option<&str> {
     Some(&items[i])
 }
 
+/// 車頂在視窗中的位置（邏輯像素）換成對話框的 left、top。
+/// UI 的 px 會再乘上 UiScale（矮視窗縮小時小於 1），所以要先除掉，否則對話框會往左上偏。
+fn bubble_position(p: Vec2, ui_scale: f32) -> (f32, f32) {
+    let s = if ui_scale > 0.0 { ui_scale } else { 1.0 };
+    ((p.x - 120.0) / s, ((p.y - 70.0).max(8.0)) / s)
+}
+
 /// 對話框跟著那台車（車頂上方），時間到就移除。倒數用虛擬時間，只在遊玩中進行。
 fn move_bubbles(
     mut commands: Commands,
     time: Res<Time>,
     world: Res<SimWorld>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    ui_scale: Res<UiScale>,
     mut bubbles: Query<(Entity, &mut SwearBubble, &mut Node)>,
 ) {
     let cam = camera.single().ok();
@@ -324,8 +332,9 @@ fn move_bubbles(
         };
         let (center, _) = v.pose();
         if let Ok(p) = camera.world_to_viewport(gt, ground_to_world(center, 2.6)) {
-            node.left = px(p.x - 120.0);
-            node.top = px((p.y - 70.0).max(8.0));
+            let (x, y) = bubble_position(p, ui_scale.0);
+            node.left = px(x);
+            node.top = px(y);
         }
     }
 }
@@ -352,6 +361,19 @@ mod tests {
         assert!(swear_allowed(&w));
         w.ped.pos = V2::new(16.5, 26.0);
         assert!(swear_allowed(&w));
+    }
+
+    #[test]
+    fn bubble_position_undoes_ui_scale() {
+        // 矮視窗 UiScale = 0.5：畫面上的位置 = px * 0.5，要等於車頂的視窗座標減偏移（620 - 120、270 - 70）。
+        let (x, y) = bubble_position(Vec2::new(620.0, 270.0), 0.5);
+        assert_eq!((x * 0.5, y * 0.5), (500.0, 200.0));
+        assert_eq!(
+            bubble_position(Vec2::new(620.0, 270.0), 1.0),
+            (500.0, 200.0)
+        );
+        // 貼著上緣時留 8 px。
+        assert_eq!(bubble_position(Vec2::new(300.0, 10.0), 1.0).1, 8.0);
     }
 
     #[test]
