@@ -154,7 +154,7 @@ fn forward_only_does_not_always_clear() {
         forward: 1.0,
         ..PedInput::default()
     };
-    let (mut cleared, mut dead_right_turn, mut dead_other) = (0, 0, 0);
+    let (mut cleared, mut dead_right_turn, mut dead_jaywalk, mut dead_other) = (0, 0, 0, 0);
     for seed in 0..200 {
         let mut lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
         lv.seed = seed;
@@ -170,15 +170,20 @@ fn forward_only_does_not_always_clear() {
                 kind: DeathKind::RightTurnNoYield,
                 ..
             } => dead_right_turn += 1,
+            Outcome::Dead {
+                kind: DeathKind::Jaywalk,
+                ..
+            } => dead_jaywalk += 1,
             Outcome::Dead { .. } => dead_other += 1,
             Outcome::Running => {}
         }
     }
     eprintln!(
-        "只按前進 200 局：過關 {cleared}、右轉車撞死 {dead_right_turn}、其他死因 {dead_other}"
+        "只按前進 200 局：過關 {cleared}、右轉車撞死 {dead_right_turn}、闖紅燈撞死 {dead_jaywalk}、其他死因 {dead_other}"
     );
+    assert_eq!(dead_other, 0, "主幹道撞死應該是 Jaywalk，不該有其他死因");
     assert!(
-        dead_right_turn + dead_other > 0,
+        dead_right_turn + dead_jaywalk > 0,
         "只按前進 200 局全部過關，開局沒有車流威脅"
     );
 }

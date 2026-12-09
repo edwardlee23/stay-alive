@@ -15,7 +15,12 @@ fn level_ids_unique_and_ordered() {
         .map(|i| load_level_at(i).unwrap().id)
         .collect();
     for w in ids.windows(2) {
-        assert!(w[0] < w[1], "關卡 id 應依序嚴格遞增：{} 之後是 {}", w[0], w[1]);
+        assert!(
+            w[0] < w[1],
+            "關卡 id 應依序嚴格遞增：{} 之後是 {}",
+            w[0],
+            w[1]
+        );
     }
 }
 

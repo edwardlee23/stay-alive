@@ -11,6 +11,7 @@ pub enum DeathKind {
     ArcadeBlocked,
     ShortGreen,
     NoPedSignal,
+    Jaywalk,
     BlindSpot,
 }
 
@@ -24,5 +25,7 @@ mod tests {
         assert_eq!(k, DeathKind::RightTurnNoYield);
         let k: DeathKind = ron::from_str("blind_spot").unwrap();
         assert_eq!(k, DeathKind::BlindSpot);
+        let k: DeathKind = ron::from_str("jaywalk").unwrap();
+        assert_eq!(k, DeathKind::Jaywalk);
     }
 }

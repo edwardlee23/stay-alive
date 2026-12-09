@@ -42,7 +42,7 @@ fact_ids = ["ped-deaths-2024", "no-yield-share-2024h1", "no-yield-fine"]
 tip = "綠燈過馬路，也要轉頭看轉彎車。看不到駕駛的眼睛，就當他沒看到你。"
 
 [[deaths]]
-kind = "no_ped_signal"
+kind = "jaywalk"
 headlines = [
   "行人闖紅燈遭撞　家屬求償恐難",
   "路口監視器拍下行人違規穿越",
