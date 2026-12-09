@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/core", "crates/game"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/edwardlee23/stay-alive"
+
+# 開發時自己的程式碼稍微最佳化，依賴（Bevy）全速，否則 3D 跑不動。
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# 網頁版：盡量縮小 wasm。
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1

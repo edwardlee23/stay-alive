@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # 發佈滿一週才提議：被挾持的版本通常幾天內就下架，而 minor/patch 會自動合併。
+    cooldown:
+      default-days: 7
+    # Bevy 每 3–4 個月一次破壞性改版（0.x 的 minor），當成計畫中的遷移來做，不自動提議。
+    ignore:
+      - dependency-name: "bevy*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]

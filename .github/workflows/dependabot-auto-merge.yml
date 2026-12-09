@@ -1,0 +1,38 @@
+name: Dependabot auto-merge
+
+# minor 與 patch 更新在 main 的必要檢查通過後自動 squash 合併；major 等人審。
+# 0.x 版本的 minor 號、0.0.x 的任何升級都是破壞性改版（Cargo 的 semver 規則），也等人審。
+on: pull_request
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    permissions:
+      contents: write
+      pull-requests: write
+    # 看開 PR 的人，不是觸發這次執行的 github.actor。
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      # 逐筆檢查：一個 group PR 可能同時有 0.x 的 minor 和 1.x 的 patch，
+      # 只看整個 PR 的 update-type 與第一個 previous-version 會漏掉。
+      # 只放行 patch 與 minor（allowlist）；0.x 的 minor、0.0.x 的任何升級、
+      # 舊版本不明（fetch-metadata 給空字串）都等人審。版本前的 v 先去掉。
+      - id: gate
+        env:
+          DEPS: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          unsafe=$(jq '[.[] | (.prevVersion // "" | ltrimstr("v")) as $p | select(($p == "") or (.updateType != "version-update:semver-patch" and .updateType != "version-update:semver-minor") or ($p | startswith("0.0.")) or (.updateType == "version-update:semver-minor" and ($p | startswith("0."))))] | length' <<< "$DEPS")
+          echo "unsafe=$unsafe"
+          if [ "$unsafe" = "0" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.gate.outputs.ok == 'true'
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

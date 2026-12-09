@@ -1,0 +1,30 @@
+name: 數據更正
+description: 遊戲裡的數字、來源或日期有誤
+labels: ["type: bug"]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: 位置
+      description: 哪一關的死亡畫面，或「關於數據」頁的哪一筆
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 目前寫的內容
+    validations:
+      required: true
+  - type: textarea
+    id: correct
+    attributes:
+      label: 正確的內容
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: 官方來源 URL
+      description: 必須是 https，最好是交通部、警政署等官方資料
+    validations:
+      required: true
