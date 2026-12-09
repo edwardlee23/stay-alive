@@ -568,8 +568,11 @@ mod tests {
             steps += 1;
             assert!(steps < 100_000, "沒開完路線");
         }
+        eprintln!("front_min = {front_min}, rear_min = {rear_min}");
+        // 內輪差有下界（後軸確實切進去）也有上界：不超過軸距，否則車身就不連貫了。
+        let offtrack = front_min - rear_min;
         assert!(
-            rear_min < front_min - 2.0,
+            (2.0..7.0).contains(&offtrack),
             "front_min = {front_min}, rear_min = {rear_min}"
         );
     }

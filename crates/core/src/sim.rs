@@ -585,19 +585,26 @@ mod tests {
     fn bus_does_not_yield_to_ped_in_blind_spot() {
         // 大客車車頭在 y = 7.9，斑馬線 y 8–12 就在前面；行人站在車頭右前 (19.5, 7.5)，
         // 在斑馬線旁 1 m 內、行人綠燈，但在右側死角裡：駕駛看不到，不減速。
+        // 車身長 12 m，行人在車頭後 0.4 m：車頭前進 11 m 內（車尾還沒過行人）都在死角裡。
         let mut w = one_bus_world(
             vec![V2::new(17.0, 7.9), V2::new(17.0, 50.0)],
             0.0,
             (0.0, 60.0),
         );
         w.ped.pos = V2::new(19.5, 7.5);
-        for _ in 0..secs(2.0) {
+        let mut max_s: f32 = 0.0;
+        for _ in 0..secs(10.0) {
             assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
             let v = &w.vehicles[0];
-            assert!(!v.driver_sees(w.ped.pos) || v.s > 4.0, "行人應在死角內");
+            if v.s >= 11.0 {
+                break;
+            }
+            max_s = max_s.max(v.s);
+            assert!(!v.driver_sees(w.ped.pos), "s = {}：行人應在死角內", v.s);
             assert!(!v.braking, "s = {}：駕駛看不到行人，不該煞車", v.s);
             assert!(v.speed >= v.cruise - 0.01, "speed = {}", v.speed);
         }
+        assert!(max_s > 10.0, "只檢查到車頭前進 {max_s} m");
     }
 
     #[test]
