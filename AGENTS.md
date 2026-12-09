@@ -17,6 +17,8 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 執行遊戲：`cargo run -p stay-alive`。第一次編譯 Bevy 需要數分鐘。
 
+建置網頁版：`bash scripts/build-web.sh`，產物在 `dist/`（wasm-opt 後約 30 MB）。需要與 `Cargo.lock` 裡 `wasm-bindgen` 同版本的 wasm-bindgen-cli（`cargo install wasm-bindgen-cli --version <版本> --locked`）與 binaryen 的 wasm-opt（`npm install -g binaryen`）；未最佳化的 wasm 超過 60 MB，所以 `wasm-opt -Oz` 是必要步驟。本機試玩：在 `dist/` 起靜態伺服器（`python -m http.server --directory dist`）再開瀏覽器。
+
 ## 絕對不做
 
 - 不出現真實死者姓名或可辨識的個案細節，不嘲弄受害者。諷刺對象是制度、駕駛文化與道路設計。
@@ -41,6 +43,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 - 每個變更在自己的 worktree 與分支上做，經 PR 合併到 `main`，只用 squash merge。
 - `main` 的必要檢查是 CI 的 `check` job。
+- `pages.yml` 把網頁版部署到 `gh-pages` 分支：`main` 放根目錄（https://edwardlee23.github.io/stay-alive/），同 repo 的 PR 放 `pr-<編號>/` 並在 PR 留預覽連結，PR 關閉時刪掉。fork 的 PR 不部署。寫入 `gh-pages` 的 job 共用 concurrency group `pages`，部署不強制推送。
 - 每個 PR 都要有網頁版預覽讓使用者試玩後才合併（第 1 階段 PR #2 起）。
 - Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號與 0.0.x 的任何升級都是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
 - Dependabot 的 PR 由 `GITHUB_TOKEN` 自動合併，這種 push 不會在 `main` 觸發 CI。這些 commit 只有 PR 上的 `check` 驗證過。
@@ -74,6 +77,7 @@ crates/game/src/hud.rs          行人號誌倒數、眼神接觸標記
 crates/game/src/screens.rs      標題、死亡、過關畫面
 crates/game/src/camera.rs       第一人稱鏡頭、滑鼠/游標鎖定、FOV 換算
 crates/game/tests/headless.rs   無頭整合測試
+scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 assets/levels/01-right-turn.ron
 assets/data/facts.toml
 assets/fonts/Cubic_11.ttf

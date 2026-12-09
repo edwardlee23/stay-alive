@@ -1,0 +1,125 @@
+name: Pages
+
+# 網頁版部署到 gh-pages 分支：main 放根目錄，每個 PR 放 pr-<編號>/ 讓使用者試玩，PR 關閉時刪掉。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+
+jobs:
+  build:
+    # fork 的 PR 拿不到寫入權限，不部署。
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.action != 'closed' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # 沒有快取時 Bevy 的 wasm-release（LTO）編譯很久，留足空間。
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 依 rust-toolchain.toml 安裝釘住的版本與 wasm target。
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: 安裝與 Cargo.lock 同版本的 wasm-bindgen-cli
+        run: |
+          version=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]; then
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
+      - name: 安裝 wasm-opt（binaryen）
+        run: npm install -g binaryen@132.0.0
+      - run: bash scripts/build-web.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 所有寫入 gh-pages 的 job 共用一個 group，依序執行，不取消進行中的部署。
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
+        with:
+          folder: dist
+          # main 放根目錄（空字串）並保留各 PR 的預覽；PR 只動自己的子目錄。
+          target-folder: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || '' }}
+          clean-exclude: pr-*
+          # 不強制推送：另一個部署先推了就 rebase 重試，不蓋掉別人的預覽。
+          force: false
+          attempt-limit: 10
+      - name: 在 PR 留預覽連結（更新同一則）
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.number }}
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          marker='<!-- pages-preview -->'
+          url="https://${OWNER,,}.github.io/$REPO_NAME/pr-$PR_NUMBER/"
+          body=$(printf '%s\n網頁版預覽：%s\n\n建置自 %s。GitHub Pages 更新約需一兩分鐘。' "$marker" "$url" "$HEAD_SHA")
+          id=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$body" > /dev/null
+          fi
+
+  cleanup:
+    # PR 關閉（含合併）時刪掉它的預覽。fork 的 PR 沒有部署過。
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+      - name: 刪除 pr-<編號>/
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+        run: |
+          dir="pr-$PR_NUMBER"
+          if [ ! -d "$dir" ]; then
+            echo "$dir 不存在，不用刪"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r --quiet "$dir"
+          git commit --quiet -m "刪除 PR #$PR_NUMBER 的預覽"
+          for _ in 1 2 3 4 5; do
+            git push origin HEAD:gh-pages && exit 0
+            git pull --rebase origin gh-pages
+          done
+          exit 1

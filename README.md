@@ -26,7 +26,7 @@
 
 ## 遊玩
 
-完成後會提供網頁版（GitHub Pages）與 Windows、Linux 執行檔。
+網頁版：https://edwardlee23.github.io/stay-alive/ （開發中；每個 PR 的預覽在 `pr-<編號>/`）。完成後另提供 Windows、Linux 執行檔。
 
 ## 開發
 
@@ -35,6 +35,8 @@
 ```bash
 cargo run -p stay-alive
 ```
+
+網頁版用 `bash scripts/build-web.sh` 建置到 `dist/`，所需工具見 [AGENTS.md](AGENTS.md)。
 
 指令、規則與專案結構見 [AGENTS.md](AGENTS.md)。設計文件在 `docs/superpowers/specs/`。
 
