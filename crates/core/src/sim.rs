@@ -1,7 +1,7 @@
 //! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
 
 use crate::death::DeathKind;
-use crate::geom::{angle_diff, circle_hits_obb};
+use crate::geom::{Rect, angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
@@ -37,6 +37,10 @@ pub struct World {
     pub ped: Pedestrian,
     pub vehicles: Vec<Vehicle>,
     pub outcome: Outcome,
+    /// 行人走不過去的範圍（blocked 加道具），開局算一次。
+    walk_blocked: Vec<Rect>,
+    /// 擋視線的範圍（occluders 加攤販），開局算一次。
+    sight_blocked: Vec<Rect>,
     rng: Rng,
     /// 每個產生器下一次放車的時間。
     next_spawn: Vec<f32>,
@@ -48,6 +52,9 @@ pub struct World {
     next_vehicle_id: u64,
     /// advance 尚未消化的時間。
     acc: f32,
+    /// 這次穿越是不是在行人綠燈（含閃爍）時踏上斑馬線：None 表示還沒踏上；
+    /// 踏上任一斑馬線時記下，回到人行道（含安全島）時清掉。
+    crossing_on_green: Option<bool>,
 }
 
 impl World {
@@ -69,19 +76,24 @@ impl World {
                     .unwrap_or_default()
             })
             .collect();
-        let ped = Pedestrian::new(level.start, 0.0, profile);
+        let ped = Pedestrian::new(level.start, level.start_yaw, profile);
+        let walk_blocked = level.walk_blocked();
+        let sight_blocked = level.sight_blocked();
         let mut world = World {
             level,
             time: 0.0,
             ped,
             vehicles: Vec::new(),
             outcome: Outcome::Running,
+            walk_blocked,
+            sight_blocked,
             rng,
             next_spawn,
             vehicle_spawner: Vec::new(),
             route_id,
             next_vehicle_id: 0,
             acc: 0.0,
+            crossing_on_green: None,
         };
         world.warm_up();
         world
@@ -106,7 +118,8 @@ impl World {
             return &self.outcome;
         }
         let lv = &self.level;
-        self.ped.step(DT, input, lv.size, &lv.blocked);
+        self.ped.step(DT, input, lv.size, &self.walk_blocked);
+        self.track_crossing();
         self.spawn();
         self.drive(true);
 
@@ -117,8 +130,15 @@ impl World {
             .iter()
             .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
         {
+            // 綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
+            let short_green =
+                self.crossing_on_green == Some(true) && self.ped_light() == PedLight::Red;
             self.outcome = Outcome::Dead {
-                kind: v.death,
+                kind: if short_green {
+                    DeathKind::ShortGreen
+                } else {
+                    v.death
+                },
                 time: self.time,
             };
         } else if lv.goal.contains(self.ped.pos) {
@@ -126,6 +146,22 @@ impl World {
         }
         self.time += DT;
         &self.outcome
+    }
+
+    /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是綠或閃爍就算綠燈開始；
+    /// 不在斑馬線上（人行道或一般車道）就重置：在斑馬線外被撞不算綠燈出發，
+    /// 之後再踏上斑馬線時依當時的燈號重新記錄。
+    fn track_crossing(&mut self) {
+        let pos = self.ped.pos;
+        if self.level.crosswalks.iter().any(|c| c.contains(pos)) {
+            if self.crossing_on_green.is_none() {
+                let light = self.ped_light();
+                self.crossing_on_green =
+                    Some(matches!(light, PedLight::Green | PedLight::Flashing));
+            }
+        } else {
+            self.crossing_on_green = None;
+        }
     }
 
     /// 累積實際經過的時間，以 DT 為單位推進，最多 MAX_SUBSTEPS 步；多的時間丟掉。
@@ -162,7 +198,7 @@ impl World {
             self.ped.pos,
             self.ped.yaw,
             &self.vehicles[i].obb(),
-            &self.level.occluders,
+            &self.sight_blocked,
         )
     }
 
@@ -239,7 +275,7 @@ mod tests {
     use super::*;
     use crate::death::DeathKind;
     use crate::geom::{Rect, V2};
-    use crate::level::{LevelDef, Spawner, VehicleKind};
+    use crate::level::{LevelDef, Prop, PropKind, Spawner, VehicleKind};
     use crate::pedestrian::{PedInput, Profile};
     use crate::signal::{CarPhase, SignalPlan};
 
@@ -276,6 +312,7 @@ mod tests {
             sidewalks: vec![],
             crosswalks: vec![rect(15.0, 8.0, 19.0, 12.0)],
             occluders: vec![],
+            props: vec![],
             signal: SignalPlan {
                 cycle: 60.0,
                 ped_green: (0.0, 60.0),
@@ -289,6 +326,8 @@ mod tests {
             spawners,
             seed: 42,
             warm_up: 0.0,
+            start_yaw: 0.0,
+            ped_signal_posts: vec![],
         }
     }
 
@@ -318,6 +357,142 @@ mod tests {
                 break;
             }
         }
+    }
+
+    /// 行人從 (14.5, 10) 出發，沿 plan 走：每段 (目標 x, 何時可以出發)，到了就停；
+    /// 車道 x = 17 上的車不禮讓，行人最後站在車道中央直到被撞。
+    fn walk_plan(ped_green: (f32, f32), sidewalks: Vec<Rect>, plan: &[(f32, f32)]) -> Outcome {
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.signal.ped_green = ped_green;
+        lv.sidewalks = sidewalks;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        let mut leg = 0;
+        for _ in 0..secs(30.0) {
+            let Some(&(x, after)) = plan.get(leg) else {
+                break;
+            };
+            let dx = x - w.ped.pos.x;
+            let input = if w.time < after {
+                PedInput::default()
+            } else if dx.abs() <= 1.4 * DT {
+                leg += 1;
+                PedInput::default()
+            } else {
+                PedInput {
+                    forward: dx.signum(),
+                    ..PedInput::default()
+                }
+            };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+        while w.outcome == Outcome::Running && w.time < 60.0 {
+            w.step(&PedInput::default());
+        }
+        w.outcome
+    }
+
+    #[test]
+    fn entered_on_green_hit_on_red_is_short_green() {
+        // 綠燈 0–2 秒：行人 0.4 秒時踏上斑馬線（x 15），站到車道中央；第一台車最快 3 秒後才到。
+        let outcome = walk_plan((0.0, 2.0), vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::ShortGreen,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn entered_on_red_keeps_spawner_death() {
+        let outcome = walk_plan((59.0, 59.5), vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn returning_to_sidewalk_resets_crossing() {
+        // 綠燈時踏上斑馬線（x 15.5），退回人行道（x 14），紅燈後才再走進車道：算紅燈才踏上。
+        let sidewalk = rect(5.0, 8.0, 15.0, 12.0);
+        let outcome = walk_plan(
+            (0.0, 2.0),
+            vec![sidewalk],
+            &[(15.5, 0.0), (14.0, 0.0), (17.0, 5.0)],
+        );
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn walking_off_crosswalk_into_road_resets_crossing() {
+        // 綠燈 0–2 秒時踏上斑馬線（x 15.5），往北走出斑馬線到 y 14（車道外緣，不在人行道上），
+        // 紅燈後才往東走進車道 x 17：已經離開斑馬線，不算綠燈出發。
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.signal.ped_green = (0.0, 2.0);
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        let step = 1.4 * DT;
+        for _ in 0..secs(60.0) {
+            let p = w.ped.pos;
+            let input = if p.x < 15.5 - step && p.y < 10.5 {
+                FWD
+            } else if p.y < 14.0 - step {
+                // 朝東時往左平移就是往北。
+                PedInput {
+                    strafe: -1.0,
+                    ..PedInput::default()
+                }
+            } else if w.time >= 5.0 && p.x < 17.0 {
+                FWD
+            } else {
+                PedInput::default()
+            };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+        assert!(
+            matches!(
+                w.outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {:?}",
+            w.outcome
+        );
+    }
+
+    #[test]
+    fn world_uses_start_yaw() {
+        let mut lv = level(vec![], far_goal());
+        lv.start_yaw = std::f32::consts::FRAC_PI_2;
+        let w = World::new(lv, Profile::ADULT);
+        assert_eq!(w.ped.yaw, std::f32::consts::FRAC_PI_2);
     }
 
     #[test]
@@ -380,6 +555,53 @@ mod tests {
     #[test]
     fn yielding_cars_stop_for_pedestrian_on_green() {
         assert_eq!(stand_in_lane((0.0, 60.0)), Outcome::Running);
+    }
+
+    #[test]
+    fn pedestrian_cannot_walk_through_prop() {
+        let mut lv = level(vec![], far_goal());
+        lv.props = vec![Prop {
+            kind: PropKind::ParkedScooter,
+            rect: rect(14.0, 9.0, 15.0, 11.0),
+        }];
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(5.0) {
+            w.step(&FWD);
+        }
+        assert!(
+            (w.ped.pos.x - 14.0).abs() <= w.ped.profile.radius + w.ped.profile.walk_speed * DT,
+            "x = {}，應停在道具邊緣",
+            w.ped.pos.x
+        );
+        assert!(w.ped.pos.x < 14.0, "不能進到道具裡");
+    }
+
+    /// 行人站 (10, 10) 面向東，車道在 x = 17；回傳車第一次開到行人正前方（y 差 1 公尺內）時看不看得到。
+    fn sees_car_ahead(kind: PropKind) -> bool {
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.props = vec![Prop {
+            kind,
+            rect: rect(12.0, 5.0, 13.0, 15.0),
+        }];
+        let mut w = World::new(lv, Profile::ADULT);
+        for _ in 0..secs(30.0) {
+            w.step(&PedInput::default());
+            if let Some(i) = w
+                .vehicles
+                .iter()
+                .position(|v| (v.obb().center.y - 10.0).abs() < 1.0)
+            {
+                return w.vehicle_visible(i);
+            }
+        }
+        panic!("30 秒內沒有車開到行人前方");
+    }
+
+    #[test]
+    fn stall_blocks_sight_scooter_does_not() {
+        assert!(!sees_car_ahead(PropKind::Stall));
+        assert!(sees_car_ahead(PropKind::ParkedScooter));
+        assert!(sees_car_ahead(PropKind::Clutter));
     }
 
     #[test]

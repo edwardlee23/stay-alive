@@ -12,11 +12,17 @@ pub const LEVEL1_RON: &str = include_str!("../../../assets/levels/01-right-turn.
 /// 第 2 關的 RON 原文。
 pub const LEVEL2_RON: &str = include_str!("../../../assets/levels/02-left-turn.ron");
 
+/// 第 3 關的 RON 原文。
+pub const LEVEL3_RON: &str = include_str!("../../../assets/levels/03-arcade.ron");
+
+/// 第 4 關的 RON 原文。
+pub const LEVEL4_RON: &str = include_str!("../../../assets/levels/04-short-green.ron");
+
 /// 第 5 關的 RON 原文。
 pub const LEVEL5_RON: &str = include_str!("../../../assets/levels/05-no-signal.ron");
 
 /// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
-pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL5_RON];
+pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON];
 
 /// 關卡總數。
 pub fn level_count() -> usize {
@@ -82,6 +88,22 @@ pub struct Spawner {
     pub death: DeathKind,
 }
 
+/// 道具種類：路上的違停機車、攤販與雜物。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PropKind {
+    ParkedScooter,
+    Stall,
+    Clutter,
+}
+
+/// 一個道具：行人走不過去；只有攤販擋視線（其他都矮於眼睛）。
+#[derive(Clone, Debug, Deserialize)]
+pub struct Prop {
+    pub kind: PropKind,
+    pub rect: Rect,
+}
+
 /// 一個關卡的完整定義；地圖範圍為 (0,0)..size。
 #[derive(Clone, Debug, Deserialize)]
 pub struct LevelDef {
@@ -95,6 +117,9 @@ pub struct LevelDef {
     pub sidewalks: Vec<Rect>,
     pub crosswalks: Vec<Rect>,
     pub occluders: Vec<Rect>,
+    /// 道具（違停機車、攤販、雜物）。
+    #[serde(default)]
+    pub props: Vec<Prop>,
     pub signal: SignalPlan,
     pub spawners: Vec<Spawner>,
     pub seed: u64,
@@ -102,6 +127,54 @@ pub struct LevelDef {
     /// 玩家一開局看到的就是已經建立的車流，而不是空路。
     #[serde(default)]
     pub warm_up: f32,
+    /// 開局時行人的朝向（弧度）：0 朝東、逆時針為正；沒寫時朝東。
+    #[serde(default)]
+    pub start_yaw: f32,
+    /// 行人號誌桿的位置；空的話在每條斑馬線兩端各放一支。燈面朝向最近那條斑馬線的另一端。
+    #[serde(default)]
+    pub ped_signal_posts: Vec<V2>,
+}
+
+/// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
+const EDGE_EPS: f32 = 1e-3;
+
+/// 人行道 s 與斑馬線 c 有一條邊貼在一起（差距在 EDGE_EPS 內，且沿那條邊有重疊）。
+fn touches(s: &Rect, c: &Rect) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() <= EDGE_EPS;
+    let x_overlap = s.min.x < c.max.x && c.min.x < s.max.x;
+    let y_overlap = s.min.y < c.max.y && c.min.y < s.max.y;
+    (y_overlap && (near(s.max.x, c.min.x) || near(s.min.x, c.max.x)))
+        || (x_overlap && (near(s.max.y, c.min.y) || near(s.min.y, c.max.y)))
+}
+
+impl LevelDef {
+    /// 人行道 s 是不是中央安全島：與兩條以上斑馬線都相鄰。
+    pub fn is_island(&self, s: &Rect) -> bool {
+        self.crosswalks.iter().filter(|c| touches(s, c)).count() >= 2
+    }
+
+    /// 行人走不過去的範圍：blocked 加上所有道具。
+    pub fn walk_blocked(&self) -> Vec<Rect> {
+        self.blocked
+            .iter()
+            .copied()
+            .chain(self.props.iter().map(|p| p.rect))
+            .collect()
+    }
+
+    /// 擋視線的範圍：occluders 加上攤販；機車與雜物矮於眼睛，不擋。
+    pub fn sight_blocked(&self) -> Vec<Rect> {
+        self.occluders
+            .iter()
+            .copied()
+            .chain(
+                self.props
+                    .iter()
+                    .filter(|p| p.kind == PropKind::Stall)
+                    .map(|p| p.rect),
+            )
+            .collect()
+    }
 }
 
 /// 載入關卡失敗的原因。
@@ -156,8 +229,30 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         return invalid("終點中心在不可通行區域內".into());
     }
 
+    for (i, p) in lv.props.iter().enumerate() {
+        let r = &p.rect;
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("道具 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("道具 {i} 不在地圖範圍內"));
+        }
+        if r.contains(lv.start) {
+            return invalid(format!("道具 {i} 蓋住起點"));
+        }
+        if r.contains(goal_center) {
+            return invalid(format!("道具 {i} 蓋住終點中心"));
+        }
+    }
+
     if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
         return invalid("暖機秒數必須是 >= 0 的有限數".into());
+    }
+    if !lv.start_yaw.is_finite() {
+        return invalid("開局朝向必須是有限數".into());
+    }
+    if let Some(i) = lv.ped_signal_posts.iter().position(|&p| !in_map(p)) {
+        return invalid(format!("行人號誌桿 {i} 不在地圖範圍內"));
     }
 
     let sig = &lv.signal;
@@ -258,6 +353,108 @@ mod tests {
         }
         let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    warm_up: 45.0,");
         assert_eq!(load_level(&t).expect("應該能載入").warm_up, 45.0);
+    }
+
+    #[test]
+    fn prop_covering_start_is_invalid() {
+        let with = |rect: &str| {
+            text(0.5, 0, ROUTE2).replace(
+                "seed: 1,",
+                &format!("seed: 1,\n    props: [(kind: stall, rect: {rect})],"),
+            )
+        };
+        let ok = with("(min: (x: 20.0, y: 20.0), max: (x: 22.0, y: 22.0))");
+        let lv = load_level(&ok).expect("應該能載入");
+        assert_eq!(lv.props.len(), 1);
+        assert_eq!(lv.walk_blocked().len(), 1);
+        assert_eq!(lv.sight_blocked().len(), 1);
+        for bad in [
+            "(min: (x: 4.0, y: 4.0), max: (x: 6.0, y: 6.0))",
+            "(min: (x: 31.0, y: 31.0), max: (x: 34.0, y: 34.0))",
+            "(min: (x: 38.0, y: 38.0), max: (x: 42.0, y: 42.0))",
+            "(min: (x: 20.0, y: 20.0), max: (x: 20.0, y: 22.0))",
+        ] {
+            assert!(
+                matches!(load_level(&with(bad)), Err(LevelError::Invalid(_))),
+                "rect = {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn touches_tolerates_float_error() {
+        let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect {
+            min: V2::new(x0, y0),
+            max: V2::new(x1, y1),
+        };
+        let s = r(0.0, 0.0, 10.0, 4.0);
+        assert!(touches(&s, &r(10.0, 1.0, 14.0, 3.0)));
+        assert!(touches(&s, &r(10.0004, 1.0, 14.0, 3.0)), "浮點誤差內算相鄰");
+        assert!(touches(&s, &r(2.0, 3.9996, 6.0, 8.0)), "浮點誤差內算相鄰");
+        assert!(
+            !touches(&s, &r(10.1, 1.0, 14.0, 3.0)),
+            "隔 0.1 公尺不算相鄰"
+        );
+        assert!(
+            !touches(&s, &r(10.0, 5.0, 14.0, 8.0)),
+            "沿邊沒有重疊不算相鄰"
+        );
+    }
+
+    #[test]
+    fn start_yaw_defaults_to_zero() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).expect("應該能載入");
+        assert_eq!(lv.start_yaw, 0.0, "沒寫 start_yaw 時預設 0（朝東）");
+        let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    start_yaw: 1.5707964,");
+        assert_eq!(
+            load_level(&t).expect("應該能載入").start_yaw,
+            std::f32::consts::FRAC_PI_2
+        );
+        for bad in ["NaN", "inf"] {
+            let t = text(0.5, 0, ROUTE2)
+                .replace("seed: 1,", &format!("seed: 1,\n    start_yaw: {bad},"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "start_yaw = {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_median_is_island() {
+        let lv = load_level(LEVEL4_RON).unwrap();
+        let islands: Vec<&Rect> = lv.sidewalks.iter().filter(|s| lv.is_island(s)).collect();
+        assert_eq!(islands.len(), 1);
+        assert_eq!((islands[0].min.x, islands[0].max.x), (28.0, 30.0));
+        for text in [LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON] {
+            let lv = load_level(text).unwrap();
+            assert!(!lv.sidewalks.iter().any(|s| lv.is_island(s)), "{}", lv.id);
+        }
+    }
+
+    #[test]
+    fn ped_signal_posts_default_empty() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).expect("應該能載入");
+        assert!(
+            lv.ped_signal_posts.is_empty(),
+            "沒寫 ped_signal_posts 時預設空的"
+        );
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    ped_signal_posts: [(x: 12.0, y: 3.0)],",
+        );
+        assert_eq!(
+            load_level(&t).expect("應該能載入").ped_signal_posts,
+            vec![V2::new(12.0, 3.0)]
+        );
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    ped_signal_posts: [(x: 50.0, y: 3.0)],",
+        );
+        assert!(
+            matches!(load_level(&t), Err(LevelError::Invalid(_))),
+            "號誌桿在地圖外應該不合法"
+        );
     }
 
     #[test]

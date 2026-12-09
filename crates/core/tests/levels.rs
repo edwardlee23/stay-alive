@@ -1,3 +1,4 @@
+use stay_alive_core::death::DeathKind;
 use stay_alive_core::facts::{FACTS_TOML, load_factbook};
 use stay_alive_core::level::{LevelError, level_count, load_level_at};
 
@@ -29,10 +30,12 @@ fn every_death_kind_has_copy() {
     let book = load_factbook(FACTS_TOML).expect("facts.toml 應該能載入");
     for i in 0..level_count() {
         let lv = load_level_at(i).unwrap();
-        for sp in &lv.spawners {
+        // 有行人號誌的關卡：綠燈踏上斑馬線、紅燈時被撞，死因是 ShortGreen，不看產生器。
+        let short_green = lv.signal.ped_signal.then_some(DeathKind::ShortGreen);
+        for kind in lv.spawners.iter().map(|sp| sp.death).chain(short_green) {
             let copy = book
-                .death(sp.death)
-                .unwrap_or_else(|| panic!("{}：{:?} 沒有死亡文案", lv.id, sp.death));
+                .death(kind)
+                .unwrap_or_else(|| panic!("{}：{kind:?} 沒有死亡文案", lv.id));
             for id in &copy.fact_ids {
                 assert!(book.fact(id).is_some(), "{}：找不到數據 {id}", lv.id);
             }

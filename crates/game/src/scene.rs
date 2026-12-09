@@ -6,7 +6,7 @@ use crate::sim_plugin::SimWorld;
 use bevy::light::light_consts::lux;
 use bevy::prelude::*;
 use stay_alive_core::geom::{Rect, V2};
-use stay_alive_core::level::LevelDef;
+use stay_alive_core::level::{LevelDef, PropKind};
 use stay_alive_core::signal::PedLight;
 
 /// 地圖邊緣的建築與人行道往外延伸多遠（公尺），讓路看起來繼續延伸。只是畫面，不進模擬。
@@ -138,6 +138,7 @@ fn spawn_world(
     let wall = mat(srgb_hex(0x8c8478));
     let ceiling = mat(srgb_hex(0xd8d2c4));
     let pillar = mat(srgb_hex(0xa89c8a));
+    let island = mat(srgb_hex(0x8f8f8f));
 
     // 晴天：一盞方向光（太陽）加環境光。
     commands.spawn((
@@ -168,14 +169,15 @@ fn spawn_world(
         .iter()
         .map(|s| extend_to_outside(s, lv.size))
         .collect();
-    for s in &sidewalks {
+    // 中央安全島和人行道一樣高（CURB），畫成灰色平台。
+    for (orig, s) in lv.sidewalks.iter().zip(&sidewalks) {
         let (shape, t) = rect_box(s, 0.0, CURB);
-        commands.spawn((
-            LevelScoped,
-            Mesh3d(meshes.add(shape)),
-            MeshMaterial3d(sidewalk.clone()),
-            t,
-        ));
+        let m = if lv.is_island(orig) {
+            island.clone()
+        } else {
+            sidewalk.clone()
+        };
+        commands.spawn((LevelScoped, Mesh3d(meshes.add(shape)), MeshMaterial3d(m), t));
     }
 
     // 斑馬線：沿行人行走方向（長邊）每 1 公尺一條 0.5 公尺寬的白條紋。
@@ -254,36 +256,97 @@ fn spawn_world(
         }
     }
 
+    // 道具：程式產生的方塊，不新增模型檔。
+    let mut prop_box = |commands: &mut Commands, r: &Rect, y0: f32, y1: f32, color: u32| {
+        let (shape, t) = rect_box(r, y0, y1);
+        commands.spawn((
+            LevelScoped,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(mat(srgb_hex(color))),
+            t,
+        ));
+    };
+    for p in &lv.props {
+        let r = &p.rect;
+        match p.kind {
+            PropKind::ParkedScooter => {
+                prop_box(&mut commands, r, 0.0, 1.1, 0x3c3f44);
+                // 座墊：車身上面偏中間的一塊色塊。
+                let c = r.center();
+                let half = (r.max - r.min) * 0.3;
+                let seat = Rect {
+                    min: c - half,
+                    max: c + half,
+                };
+                prop_box(&mut commands, &seat, 1.1, 1.25, 0x7a2e2e);
+            }
+            PropKind::Stall => {
+                // 0–2.2 m 整個範圍都實心，和判定的擋視線一致：
+                // 桌面（0–0.9 m）、堆滿貨品的貨架（0.9–2.0 m）、彩色棚子（2.0–2.2 m）。
+                prop_box(&mut commands, r, 0.0, 0.9, 0x8a6a3a);
+                prop_box(&mut commands, r, 0.9, 2.0, 0xc9a24a);
+                prop_box(&mut commands, r, 2.0, 2.2, 0xd8433a);
+            }
+            PropKind::Clutter => prop_box(&mut commands, r, 0.0, 0.6, 0xb08a54),
+        }
+    }
+
     // 騎樓：建築臨人行道的一側，柱子在路緣那一側，斑馬線前後不放柱子。
     let column = meshes.add(Cuboid::new(PILLAR, ARCADE_HEIGHT, PILLAR));
-    for b in &blocked {
-        for s in &sidewalks {
-            let Some((strip, out)) = arcade_strip(b, s) else {
-                continue;
-            };
-            let (shape, t) = rect_box(&strip, ARCADE_HEIGHT, ARCADE_HEIGHT + 0.3);
+    for (strip, pillars) in arcades(lv) {
+        let (shape, t) = rect_box(&strip, ARCADE_HEIGHT, ARCADE_HEIGHT + 0.3);
+        commands.spawn((
+            LevelScoped,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(ceiling.clone()),
+            t,
+        ));
+        for p in pillars {
             commands.spawn((
                 LevelScoped,
-                Mesh3d(meshes.add(shape)),
-                MeshMaterial3d(ceiling.clone()),
-                t,
+                Mesh3d(column.clone()),
+                MeshMaterial3d(pillar.clone()),
+                Transform::from_translation(ground_to_world(p, ARCADE_HEIGHT / 2.0)),
             ));
-            // 柱子排在騎樓外緣，沿騎樓長邊每 PILLAR_SPACING 一根。
-            let along_x = out.y != 0.0;
+        }
+    }
+}
+
+/// 關卡的每一段騎樓：(騎樓範圍, 柱子中心)。建築與人行道和畫面一樣先往地圖外延伸 EXTEND，
+/// 柱子排在騎樓外緣，沿騎樓長邊從延伸後的起點算起每 PILLAR_SPACING 一根，斑馬線前後不放。
+fn arcades(lv: &LevelDef) -> Vec<(Rect, Vec<V2>)> {
+    let blocked: Vec<Rect> = lv
+        .blocked
+        .iter()
+        .map(|b| extend_to_outside(b, lv.size))
+        .collect();
+    let sidewalks: Vec<Rect> = lv
+        .sidewalks
+        .iter()
+        .map(|s| extend_to_outside(s, lv.size))
+        .collect();
+    let mut out = Vec::new();
+    for b in &blocked {
+        for s in &sidewalks {
+            let Some((strip, dir)) = arcade_strip(b, s) else {
+                continue;
+            };
+            let along_x = dir.y != 0.0;
             let (lo, hi) = if along_x {
                 (strip.min.x, strip.max.x)
             } else {
                 (strip.min.y, strip.max.y)
             };
-            let edge = if out.x > 0.0 {
+            let edge = if dir.x > 0.0 {
                 strip.max.x - PILLAR
-            } else if out.x < 0.0 {
+            } else if dir.x < 0.0 {
                 strip.min.x + PILLAR
-            } else if out.y > 0.0 {
+            } else if dir.y > 0.0 {
                 strip.max.y - PILLAR
             } else {
                 strip.min.y + PILLAR
             };
+            let mut pillars = Vec::new();
             let mut a = lo + PILLAR_SPACING / 2.0;
             while a < hi {
                 let p = if along_x {
@@ -292,17 +355,14 @@ fn spawn_world(
                     V2::new(edge, a)
                 };
                 if !lv.crosswalks.iter().any(|cw| cw.expand(1.0).contains(p)) {
-                    commands.spawn((
-                        LevelScoped,
-                        Mesh3d(column.clone()),
-                        MeshMaterial3d(pillar.clone()),
-                        Transform::from_translation(ground_to_world(p, ARCADE_HEIGHT / 2.0)),
-                    ));
+                    pillars.push(p);
                 }
                 a += PILLAR_SPACING;
             }
+            out.push((strip, pillars));
         }
     }
+    out
 }
 
 /// 行人號誌桿的根實體；沒有行人號誌的關卡不會有。
@@ -344,7 +404,70 @@ fn glow(materials: &mut Assets<StandardMaterial>, c: LinearRgba) -> Handle<Stand
     })
 }
 
-/// 號誌桿放在每條斑馬線兩端的人行道上，燈面朝向對面那一端。
+/// 斑馬線 cw 上從 pos 那一端望向另一端的朝向（弧度）。
+fn facing_across(cw: &Rect, pos: V2) -> f32 {
+    let d = cw.max - cw.min;
+    let c = cw.center();
+    if d.x >= d.y {
+        if pos.x < c.x {
+            0.0
+        } else {
+            std::f32::consts::PI
+        }
+    } else if pos.y < c.y {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        -std::f32::consts::FRAC_PI_2
+    }
+}
+
+/// 點 p 到矩形 r 的距離（在裡面為 0）。
+fn dist_to_rect(p: V2, r: &Rect) -> f32 {
+    let nearest = V2::new(p.x.clamp(r.min.x, r.max.x), p.y.clamp(r.min.y, r.max.y));
+    (p - nearest).len()
+}
+
+/// 行人號誌桿的 (位置, 燈面朝向)：燈面朝向斑馬線另一端，給對面的行人看。
+/// 關卡有給 ped_signal_posts 就照它放，朝向最近那條斑馬線的另一端；
+/// 沒給就在每條斑馬線兩端的人行道上各放一支。沒有行人號誌的路口不放。
+fn signal_posts(lv: &LevelDef) -> Vec<(V2, f32)> {
+    if !lv.signal.ped_signal {
+        return Vec::new();
+    }
+    if !lv.ped_signal_posts.is_empty() {
+        return lv
+            .ped_signal_posts
+            .iter()
+            .filter_map(|&p| {
+                let cw = lv
+                    .crosswalks
+                    .iter()
+                    .min_by(|a, b| dist_to_rect(p, a).total_cmp(&dist_to_rect(p, b)))?;
+                Some((p, facing_across(cw, p)))
+            })
+            .collect();
+    }
+    lv.crosswalks
+        .iter()
+        .flat_map(|cw| {
+            let d = cw.max - cw.min;
+            let ends = if d.x >= d.y {
+                [
+                    V2::new(cw.min.x - 0.6, cw.min.y - 0.4),
+                    V2::new(cw.max.x + 0.6, cw.max.y + 0.4),
+                ]
+            } else {
+                [
+                    V2::new(cw.max.x + 0.4, cw.min.y - 0.6),
+                    V2::new(cw.min.x - 0.4, cw.max.y + 0.6),
+                ]
+            };
+            ends.map(|p| (p, facing_across(cw, p)))
+        })
+        .collect()
+}
+
+/// 依 signal_posts 放行人號誌桿。
 fn spawn_signals(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -365,104 +488,74 @@ fn spawn_signals(
     let seg_h = meshes.add(Cuboid::new(0.11, 0.03, 0.01));
     let seg_v = meshes.add(Cuboid::new(0.03, 0.11, 0.01));
 
-    // 沒有行人號誌的路口不放行人號誌桿。
-    let crosswalks: &[_] = if world.0.level.signal.ped_signal {
-        &world.0.level.crosswalks
-    } else {
-        &[]
-    };
-    for cw in crosswalks {
-        let d = cw.max - cw.min;
-        // (位置, 燈面朝向)：燈面朝向斑馬線另一端，給對面的行人看。
-        let ends = if d.x >= d.y {
-            [
-                (V2::new(cw.min.x - 0.6, cw.min.y - 0.4), 0.0),
-                (
-                    V2::new(cw.max.x + 0.6, cw.max.y + 0.4),
-                    std::f32::consts::PI,
-                ),
-            ]
-        } else {
-            [
-                (
-                    V2::new(cw.max.x + 0.4, cw.min.y - 0.6),
-                    std::f32::consts::FRAC_PI_2,
-                ),
-                (
-                    V2::new(cw.min.x - 0.4, cw.max.y + 0.6),
-                    -std::f32::consts::FRAC_PI_2,
-                ),
-            ]
-        };
-        for (pos, facing) in ends {
-            // 子物件的區域座標：-Z 是燈面朝向，面對燈面的人看到的右手邊是 -X。
-            commands
-                .spawn((
-                    LevelScoped,
-                    PedSignalPost,
-                    Transform::from_translation(ground_to_world(pos, CURB))
-                        .with_rotation(yaw_to_rotation(facing)),
-                    Visibility::default(),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Mesh3d(pole.clone()),
-                        MeshMaterial3d(metal.clone()),
-                        Transform::from_xyz(0.0, 1.6, 0.0),
-                    ));
-                    p.spawn((
-                        Mesh3d(housing.clone()),
-                        MeshMaterial3d(metal.clone()),
-                        Transform::from_xyz(0.0, 2.75, 0.0),
-                    ));
-                    p.spawn((
-                        Lamp { green: false },
-                        Mesh3d(lamp.clone()),
-                        MeshMaterial3d(mats.off.clone()),
-                        Transform::from_xyz(0.0, 3.0, -0.16),
-                    ));
-                    p.spawn((
-                        Lamp { green: true },
-                        Mesh3d(lamp.clone()),
-                        MeshMaterial3d(mats.off.clone()),
-                        Transform::from_xyz(0.0, 2.52, -0.16),
-                    ));
-                    p.spawn((
-                        Mesh3d(counter.clone()),
-                        MeshMaterial3d(metal.clone()),
-                        Transform::from_xyz(0.0, 2.0, 0.0),
-                    ));
-                    // 七段顯示器，座標以看的人為準（右為正），x 要取負。
-                    let segs: [(f32, f32, bool); 7] = [
-                        (0.0, 0.13, true),
-                        (0.065, 0.065, false),
-                        (0.065, -0.065, false),
-                        (0.0, -0.13, true),
-                        (-0.065, -0.065, false),
-                        (-0.065, 0.065, false),
-                        (0.0, 0.0, true),
-                    ];
-                    for digit in 0..2u8 {
-                        let cx = if digit == 0 { -0.1 } else { 0.1 };
-                        for (seg, &(x, y, horizontal)) in segs.iter().enumerate() {
-                            p.spawn((
-                                Segment {
-                                    digit,
-                                    seg: seg as u8,
-                                },
-                                Mesh3d(if horizontal {
-                                    seg_h.clone()
-                                } else {
-                                    seg_v.clone()
-                                }),
-                                MeshMaterial3d(digit_on.clone()),
-                                Transform::from_xyz(-(cx + x), 2.0 + y, -0.13),
-                                Visibility::Hidden,
-                            ));
-                        }
+    for (pos, facing) in signal_posts(&world.0.level) {
+        // 子物件的區域座標：-Z 是燈面朝向，面對燈面的人看到的右手邊是 -X。
+        commands
+            .spawn((
+                LevelScoped,
+                PedSignalPost,
+                Transform::from_translation(ground_to_world(pos, CURB))
+                    .with_rotation(yaw_to_rotation(facing)),
+                Visibility::default(),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Mesh3d(pole.clone()),
+                    MeshMaterial3d(metal.clone()),
+                    Transform::from_xyz(0.0, 1.6, 0.0),
+                ));
+                p.spawn((
+                    Mesh3d(housing.clone()),
+                    MeshMaterial3d(metal.clone()),
+                    Transform::from_xyz(0.0, 2.75, 0.0),
+                ));
+                p.spawn((
+                    Lamp { green: false },
+                    Mesh3d(lamp.clone()),
+                    MeshMaterial3d(mats.off.clone()),
+                    Transform::from_xyz(0.0, 3.0, -0.16),
+                ));
+                p.spawn((
+                    Lamp { green: true },
+                    Mesh3d(lamp.clone()),
+                    MeshMaterial3d(mats.off.clone()),
+                    Transform::from_xyz(0.0, 2.52, -0.16),
+                ));
+                p.spawn((
+                    Mesh3d(counter.clone()),
+                    MeshMaterial3d(metal.clone()),
+                    Transform::from_xyz(0.0, 2.0, 0.0),
+                ));
+                // 七段顯示器，座標以看的人為準（右為正），x 要取負。
+                let segs: [(f32, f32, bool); 7] = [
+                    (0.0, 0.13, true),
+                    (0.065, 0.065, false),
+                    (0.065, -0.065, false),
+                    (0.0, -0.13, true),
+                    (-0.065, -0.065, false),
+                    (-0.065, 0.065, false),
+                    (0.0, 0.0, true),
+                ];
+                for digit in 0..2u8 {
+                    let cx = if digit == 0 { -0.1 } else { 0.1 };
+                    for (seg, &(x, y, horizontal)) in segs.iter().enumerate() {
+                        p.spawn((
+                            Segment {
+                                digit,
+                                seg: seg as u8,
+                            },
+                            Mesh3d(if horizontal {
+                                seg_h.clone()
+                            } else {
+                                seg_v.clone()
+                            }),
+                            MeshMaterial3d(digit_on.clone()),
+                            Transform::from_xyz(-(cx + x), 2.0 + y, -0.13),
+                            Visibility::Hidden,
+                        ));
                     }
-                });
-        }
+                }
+            });
     }
     commands.insert_resource(mats);
 }
@@ -509,5 +602,69 @@ fn show_ped_signal(
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stay_alive_core::level::{
+        LEVEL1_RON, LEVEL4_RON, LEVEL5_RON, level_count, load_level, load_level_at,
+    };
+    use std::f32::consts::PI;
+
+    /// 柱子中心 p 的地面範圍（邊長 PILLAR 的正方形，和畫面上的柱子一樣大）。
+    fn pillar_rect(p: V2) -> Rect {
+        let h = V2::new(PILLAR / 2.0, PILLAR / 2.0);
+        Rect {
+            min: p - h,
+            max: p + h,
+        }
+    }
+
+    #[test]
+    fn props_do_not_overlap_arcade_pillars() {
+        for i in 0..level_count() {
+            let lv = load_level_at(i).unwrap();
+            let pillars: Vec<Rect> = arcades(&lv)
+                .into_iter()
+                .flat_map(|(_, ps)| ps)
+                .map(pillar_rect)
+                .collect();
+            for p in &lv.props {
+                let r = &p.rect;
+                for q in &pillars {
+                    let overlap = r.min.x < q.max.x
+                        && q.min.x < r.max.x
+                        && r.min.y < q.max.y
+                        && q.min.y < r.max.y;
+                    assert!(
+                        !overlap,
+                        "{}：道具 {:?} {:?} 和騎樓柱 {:?} 重疊",
+                        lv.id, p.kind, r, q
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn default_posts_at_both_ends_of_each_crosswalk() {
+        let lv = load_level(LEVEL1_RON).unwrap();
+        let posts = signal_posts(&lv);
+        assert_eq!(posts.len(), 2 * lv.crosswalks.len());
+        assert_eq!(posts[0].1, 0.0, "西端的燈面朝東");
+        assert_eq!(posts[1].1, PI, "東端的燈面朝西");
+        assert!(signal_posts(&load_level(LEVEL5_RON).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn level4_posts_face_across_nearest_crosswalk() {
+        let lv = load_level(LEVEL4_RON).unwrap();
+        let posts = signal_posts(&lv);
+        let facings: Vec<f32> = posts.iter().map(|p| p.1).collect();
+        assert_eq!(posts.len(), lv.ped_signal_posts.len());
+        // 西側人行道朝東；安全島西端朝西、東端朝東；東側人行道朝西。
+        assert_eq!(facings, vec![0.0, PI, 0.0, PI]);
     }
 }

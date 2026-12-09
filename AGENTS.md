@@ -68,6 +68,8 @@ crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、run_robot、tally（各測試以 #[path] 引入）
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/core/tests/level2.rs     第 2 關（左轉車）整合測試
+crates/core/tests/level3.rs     第 3 關（騎樓被佔）整合測試
+crates/core/tests/level4.rs     第 4 關（綠燈秒數過短）整合測試
 crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
 crates/game/Cargo.toml          stay-alive（bin）
@@ -89,6 +91,8 @@ crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 assets/levels/01-right-turn.ron
 assets/levels/02-left-turn.ron
+assets/levels/03-arcade.ron
+assets/levels/04-short-green.ron
 assets/levels/05-no-signal.ron
 assets/data/facts.toml
 assets/fonts/Cubic_11.ttf
@@ -104,5 +108,5 @@ web/index.html                  wasm 載入頁
 ## Phase status
 
 - 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」完成。
-- 第 2 階段：PR #3 進行中（選關、關於數據、第 2、5 關）。
+- 第 2 階段：PR #3 已合併（選關、關於數據、第 2、5 關）；PR #4 進行中（第 3、4 關）。
 - 第 3–5 階段：未開始。

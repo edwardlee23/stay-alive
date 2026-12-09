@@ -337,16 +337,16 @@ fn switching_level_rebuilds_scene() {
     assert_eq!(hud_titles(&mut app), vec![title5]);
 }
 
-/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal，沒有的編號沒反應。
+/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal，沒有的編號（9）沒反應。
 #[test]
 fn digit_matches_level_number() {
     let mut app = app();
     press(&mut app, KeyCode::Enter);
     assert!(
-        (0..level_count()).all(|i| number_of(i) != 3),
-        "這個測試假設第 3 關還不存在"
+        (0..level_count()).all(|i| number_of(i) != 9),
+        "這個測試假設第 9 關不存在"
     );
-    press(&mut app, KeyCode::Digit3);
+    press(&mut app, KeyCode::Digit9);
     assert_eq!(state(&app), AppState::LevelSelect);
     press(&mut app, KeyCode::Digit5);
     assert_eq!(state(&app), AppState::Playing);
