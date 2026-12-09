@@ -4,8 +4,12 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
-use stay_alive::{AppState, CursorLocked, PedInputRes, Round, SimPlugin, SimWorld};
+use stay_alive::{
+    AboutPage, AppState, CurrentLevel, CursorLocked, Facts, LevelScenePlugin, LevelScoped,
+    LoadedLevel, PedInputRes, PedSignalPost, Round, SimPlugin, SimWorld, about_pages,
+};
 use stay_alive_core::geom::angle_diff;
+use stay_alive_core::level::{level_count, load_level_at};
 use stay_alive_core::sim::{DT, Outcome};
 use std::time::Duration;
 
@@ -129,4 +133,237 @@ fn cursor_unlock_pauses() {
     app.update();
     app.update();
     assert_eq!(state(&app), AppState::Playing);
+}
+
+/// 按一下鍵：這一幀 just_pressed，下一幀套用狀態轉換。無頭 App 沒有 InputPlugin，自己放開並清掉。
+fn press(app: &mut App, key: KeyCode) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(key);
+    app.update();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(key);
+    keys.clear();
+    app.update();
+}
+
+fn current_level(app: &App) -> usize {
+    app.world().resource::<CurrentLevel>().0
+}
+
+/// 有第 2 關時選第 2 關，否則選第 1 關；回傳 (按鍵, 關卡索引)。
+fn other_level() -> (KeyCode, usize) {
+    if level_count() >= 2 {
+        (KeyCode::Digit2, 1)
+    } else {
+        (KeyCode::Digit1, 0)
+    }
+}
+
+/// 關卡 id 開頭的兩位數編號。
+fn number_of(index: usize) -> u32 {
+    load_level_at(index).unwrap().id[..2].parse().unwrap()
+}
+
+#[test]
+fn title_enter_opens_level_select() {
+    let mut app = app();
+    assert_eq!(state(&app), AppState::Title);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+}
+
+#[test]
+fn select_second_level_starts_it() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    let (key, index) = other_level();
+    press(&mut app, key);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), index);
+    let expected = load_level_at(index).unwrap().id;
+    assert_eq!(app.world().resource::<SimWorld>().0.level.id, expected);
+}
+
+#[test]
+fn clearing_advances_to_next_level() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    // 把行人放進終點，下一步模擬就過關。
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let goal = world.0.level.goal.center();
+        world.0.ped.pos = goal;
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Cleared);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    let expected = if level_count() >= 2 { 1 } else { 0 };
+    assert_eq!(current_level(&app), expected);
+    let id = load_level_at(expected).unwrap().id;
+    assert_eq!(app.world().resource::<SimWorld>().0.level.id, id);
+}
+
+#[test]
+fn death_enter_retries_same_level() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    die(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), 0);
+}
+
+#[test]
+fn about_opens_and_returns() {
+    let mut app = app();
+    press(&mut app, KeyCode::KeyI);
+    assert_eq!(state(&app), AppState::About);
+    assert_eq!(app.world().resource::<AboutPage>().0, 0);
+    // 往左不會小於 0。
+    press(&mut app, KeyCode::ArrowLeft);
+    assert_eq!(app.world().resource::<AboutPage>().0, 0);
+    // 一直往右翻，停在最後一頁。
+    let n = app.world().resource::<Facts>().0.facts.len();
+    let last = about_pages(n) - 1;
+    for _ in 0..last + 3 {
+        press(&mut app, KeyCode::ArrowRight);
+    }
+    assert_eq!(app.world().resource::<AboutPage>().0, last);
+    press(&mut app, KeyCode::KeyA);
+    assert_eq!(
+        app.world().resource::<AboutPage>().0,
+        last.saturating_sub(1)
+    );
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 再進來從第 1 頁開始。
+    press(&mut app, KeyCode::KeyI);
+    assert_eq!(app.world().resource::<AboutPage>().0, 0);
+}
+
+/// 可以建場景的無頭 App：沒有渲染，但有素材容器，場景與 HUD 的關卡實體會真的產生。
+fn scene_app() -> App {
+    scene_app_at(None)
+}
+
+/// 帶場景的無頭 App；給 Some(i) 時開機就直接建第 i 個關卡，不經過換關。
+fn scene_app_at(level: Option<usize>) -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Font>()
+        .init_asset::<WorldAsset>()
+        .add_plugins((SimPlugin, LevelScenePlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    if let Some(i) = level {
+        app.insert_resource(CurrentLevel(i))
+            .insert_resource(LoadedLevel(i))
+            .insert_resource(SimWorld(stay_alive::sim_plugin::new_world(i, 0)));
+    }
+    app.update();
+    app
+}
+
+fn scoped_count(app: &mut App) -> usize {
+    app.world_mut()
+        .query_filtered::<Entity, With<LevelScoped>>()
+        .iter(app.world())
+        .count()
+}
+
+fn post_count(app: &mut App) -> usize {
+    app.world_mut()
+        .query_filtered::<Entity, With<PedSignalPost>>()
+        .iter(app.world())
+        .count()
+}
+
+fn hud_titles(app: &mut App) -> Vec<String> {
+    // 標題文字是 LevelScoped 根實體的子物件。
+    let w = app.world_mut();
+    let roots: Vec<Entity> = w
+        .query_filtered::<Entity, With<LevelScoped>>()
+        .iter(w)
+        .collect();
+    let mut q = w.query::<(&Text, &ChildOf)>();
+    q.iter(w)
+        .filter(|(_, p)| roots.contains(&p.parent()))
+        .map(|(t, _)| t.0.clone())
+        .collect()
+}
+
+/// 第 1、2 關幾何相同，所以改成第 1 關換到第 5 關（無行人號誌）：實體數、號誌桿數與 HUD 關卡名都要跟著變。
+#[test]
+fn switching_level_rebuilds_scene() {
+    let idx5 = (0..level_count())
+        .find(|&i| number_of(i) == 5)
+        .expect("要有第 5 關");
+    let title5 = load_level_at(idx5).unwrap().title;
+    // 開機就直接建第 5 關的 App 當基準（不經過換關，換關時從不重建的話兩邊才會不同）。
+    let mut fresh = scene_app_at(Some(idx5));
+    let expected = scoped_count(&mut fresh);
+    assert!(expected > 0, "場景應該有關卡實體");
+    assert_eq!(post_count(&mut fresh), 0, "第 5 關沒有行人號誌，不放號誌桿");
+
+    // 先玩第 1 關，回標題再選第 5 關。
+    let mut app = scene_app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    let first = scoped_count(&mut app);
+    assert!(first > 0);
+    assert!(post_count(&mut app) > 0, "第 1 關有行人號誌桿");
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit5);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(scoped_count(&mut app), expected);
+    assert_ne!(expected, first, "第 5 關與第 1 關的實體數應該不同");
+    assert_eq!(post_count(&mut app), 0);
+    assert_eq!(hud_titles(&mut app), vec![title5]);
+}
+
+/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal，沒有的編號沒反應。
+#[test]
+fn digit_matches_level_number() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        (0..level_count()).all(|i| number_of(i) != 3),
+        "這個測試假設第 3 關還不存在"
+    );
+    press(&mut app, KeyCode::Digit3);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    press(&mut app, KeyCode::Digit5);
+    assert_eq!(state(&app), AppState::Playing);
+    let id = app.world().resource::<SimWorld>().0.level.id.clone();
+    assert_eq!(id, "05-no-signal");
+}
+
+/// 換關時舊關卡的實體要先移除：假裝場景建的是別關，再進第 1 關，數量不能變成兩份。
+#[test]
+fn rebuild_does_not_duplicate_level_entities() {
+    let mut app = scene_app();
+    let expected = scoped_count(&mut app);
+    assert!(expected > 0, "開機時就該建好目前關卡的場景");
+    app.world_mut().resource_mut::<LoadedLevel>().0 = usize::MAX;
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
+    assert_eq!(scoped_count(&mut app), expected);
 }

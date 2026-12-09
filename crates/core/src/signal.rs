@@ -8,6 +8,8 @@ pub enum PedLight {
     Green,
     Flashing,
     Red,
+    /// 沒有行人號誌：不顯示燈號，也沒有倒數。
+    Off,
 }
 
 /// 車輛燈號。
@@ -34,7 +36,14 @@ pub struct SignalPlan {
     pub ped_green: (f32, f32),
     /// 行人綠燈區間最後幾秒為閃綠。
     pub ped_flash_last: f32,
+    /// 路口有沒有行人號誌；沒有時行人燈恆為 `Off`，`ped_green` 不使用也不驗證。
+    #[serde(default = "default_true")]
+    pub ped_signal: bool,
     pub car_groups: Vec<CarPhase>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl SignalPlan {
@@ -43,6 +52,9 @@ impl SignalPlan {
     }
 
     pub fn ped(&self, t: f32) -> PedLight {
+        if !self.ped_signal {
+            return PedLight::Off;
+        }
         let t = self.wrap(t);
         let (start, end) = self.ped_green;
         if t < start || t >= end {
@@ -54,8 +66,11 @@ impl SignalPlan {
         }
     }
 
-    /// 行人綠燈（含閃綠）還剩幾秒；紅燈時為 None。
+    /// 行人綠燈（含閃綠）還剩幾秒；紅燈或沒有行人號誌時為 None。
     pub fn ped_remaining(&self, t: f32) -> Option<f32> {
+        if !self.ped_signal {
+            return None;
+        }
         let t = self.wrap(t);
         let (start, end) = self.ped_green;
         (t >= start && t < end).then_some(end - t)
@@ -84,11 +99,33 @@ mod tests {
             cycle: 60.0,
             ped_green: (0.0, 20.0),
             ped_flash_last: 8.0,
+            ped_signal: true,
             car_groups: vec![CarPhase {
                 green: (0.0, 20.0),
                 yellow: 3.0,
             }],
         }
+    }
+
+    #[test]
+    fn ped_light_off_has_no_countdown() {
+        let p = SignalPlan {
+            ped_signal: false,
+            ..plan()
+        };
+        for t in [0.0, 10.0, 59.0] {
+            assert_eq!(p.ped(t), PedLight::Off, "t = {t}");
+            assert_eq!(p.ped_remaining(t), None, "t = {t}");
+        }
+    }
+
+    #[test]
+    fn ped_signal_defaults_to_true() {
+        let p: SignalPlan = ron::from_str(
+            "(cycle: 60.0, ped_green: (0.0, 20.0), ped_flash_last: 8.0, car_groups: [])",
+        )
+        .unwrap();
+        assert!(p.ped_signal);
     }
 
     #[test]

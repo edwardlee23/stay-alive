@@ -1,6 +1,7 @@
 //! 3D 路口：道路、人行道、斑馬線、建築、騎樓、行人號誌桿與光線。都依 LevelDef 產生。
 
 use crate::camera::{ground_to_world, yaw_to_rotation};
+use crate::levels::{LevelScoped, LoadedLevel};
 use crate::sim_plugin::SimWorld;
 use bevy::light::light_consts::lux;
 use bevy::prelude::*;
@@ -38,8 +39,15 @@ pub(crate) fn plugin(app: &mut App) {
             brightness: 600.0,
             ..default()
         })
-        .add_systems(Startup, (spawn_world, spawn_signals))
         .add_systems(Update, show_ped_signal);
+}
+
+/// 關卡場景：開始時與換關時（LoadedLevel 改變）依目前關卡產生。舊的實體由開新一局時移除。
+pub(crate) fn level_plugin(app: &mut App) {
+    app.add_systems(
+        Update,
+        (spawn_world, spawn_signals).run_if(resource_changed::<LoadedLevel>),
+    );
 }
 
 fn srgb_hex(hex: u32) -> Color {
@@ -133,6 +141,7 @@ fn spawn_world(
 
     // 晴天：一盞方向光（太陽）加環境光。
     commands.spawn((
+        LevelScoped,
         DirectionalLight {
             illuminance: lux::AMBIENT_DAYLIGHT,
             shadow_maps_enabled: true,
@@ -148,6 +157,7 @@ fn spawn_world(
     };
     let size = ground.max - ground.min;
     commands.spawn((
+        LevelScoped,
         Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))),
         MeshMaterial3d(road),
         Transform::from_translation(ground_to_world(ground.center(), 0.0)),
@@ -161,6 +171,7 @@ fn spawn_world(
     for s in &sidewalks {
         let (shape, t) = rect_box(s, 0.0, CURB);
         commands.spawn((
+            LevelScoped,
             Mesh3d(meshes.add(shape)),
             MeshMaterial3d(sidewalk.clone()),
             t,
@@ -186,7 +197,12 @@ fn spawn_world(
                 }
             };
             let (shape, t) = rect_box(&r, 0.0, 0.02);
-            commands.spawn((Mesh3d(meshes.add(shape)), MeshMaterial3d(stripe.clone()), t));
+            commands.spawn((
+                LevelScoped,
+                Mesh3d(meshes.add(shape)),
+                MeshMaterial3d(stripe.clone()),
+                t,
+            ));
             a += 2.0 * STRIPE;
         }
     }
@@ -200,7 +216,12 @@ fn spawn_world(
     let mut k = 0;
     for b in &blocked {
         let (shape, t) = rect_box(&b.expand(-0.3), 0.0, 9.0);
-        commands.spawn((Mesh3d(meshes.add(shape)), MeshMaterial3d(wall.clone()), t));
+        commands.spawn((
+            LevelScoped,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(wall.clone()),
+            t,
+        ));
         let d = b.max - b.min;
         let (nx, ny) = (
             (d.x / BUILDING_CELL).ceil().max(1.0),
@@ -218,6 +239,7 @@ fn spawn_world(
                 let (sx, sz) = (cw / mx, ch / mz);
                 let sy = (sx + sz) / 2.0 * 1.2;
                 commands.spawn((
+                    LevelScoped,
                     WorldAssetRoot(
                         assets.load(
                             GltfAssetLabel::Scene(0).from_asset(format!(
@@ -241,6 +263,7 @@ fn spawn_world(
             };
             let (shape, t) = rect_box(&strip, ARCADE_HEIGHT, ARCADE_HEIGHT + 0.3);
             commands.spawn((
+                LevelScoped,
                 Mesh3d(meshes.add(shape)),
                 MeshMaterial3d(ceiling.clone()),
                 t,
@@ -270,6 +293,7 @@ fn spawn_world(
                 };
                 if !lv.crosswalks.iter().any(|cw| cw.expand(1.0).contains(p)) {
                     commands.spawn((
+                        LevelScoped,
                         Mesh3d(column.clone()),
                         MeshMaterial3d(pillar.clone()),
                         Transform::from_translation(ground_to_world(p, ARCADE_HEIGHT / 2.0)),
@@ -280,6 +304,10 @@ fn spawn_world(
         }
     }
 }
+
+/// 行人號誌桿的根實體；沒有行人號誌的關卡不會有。
+#[derive(Component)]
+pub struct PedSignalPost;
 
 /// 行人號誌的紅燈或綠燈燈箱。
 #[derive(Component)]
@@ -337,7 +365,13 @@ fn spawn_signals(
     let seg_h = meshes.add(Cuboid::new(0.11, 0.03, 0.01));
     let seg_v = meshes.add(Cuboid::new(0.03, 0.11, 0.01));
 
-    for cw in &world.0.level.crosswalks {
+    // 沒有行人號誌的路口不放行人號誌桿。
+    let crosswalks: &[_] = if world.0.level.signal.ped_signal {
+        &world.0.level.crosswalks
+    } else {
+        &[]
+    };
+    for cw in crosswalks {
         let d = cw.max - cw.min;
         // (位置, 燈面朝向)：燈面朝向斑馬線另一端，給對面的行人看。
         let ends = if d.x >= d.y {
@@ -364,6 +398,8 @@ fn spawn_signals(
             // 子物件的區域座標：-Z 是燈面朝向，面對燈面的人看到的右手邊是 -X。
             commands
                 .spawn((
+                    LevelScoped,
+                    PedSignalPost,
                     Transform::from_translation(ground_to_world(pos, CURB))
                         .with_rotation(yaw_to_rotation(facing)),
                     Visibility::default(),
@@ -449,6 +485,7 @@ fn show_ped_signal(
             PedLight::Green => lamp.green,
             PedLight::Flashing => lamp.green && blink_on,
             PedLight::Red => !lamp.green,
+            PedLight::Off => false,
         };
         let want = match (on, lamp.green) {
             (false, _) => &mats.off,

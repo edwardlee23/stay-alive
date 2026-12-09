@@ -9,6 +9,39 @@ use std::fmt;
 /// 第 1 關的 RON 原文，遊戲與測試共用。
 pub const LEVEL1_RON: &str = include_str!("../../../assets/levels/01-right-turn.ron");
 
+/// 第 2 關的 RON 原文。
+pub const LEVEL2_RON: &str = include_str!("../../../assets/levels/02-left-turn.ron");
+
+/// 第 5 關的 RON 原文。
+pub const LEVEL5_RON: &str = include_str!("../../../assets/levels/05-no-signal.ron");
+
+/// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
+pub const LEVELS: &[&str] = &[LEVEL1_RON, LEVEL2_RON, LEVEL5_RON];
+
+/// 關卡總數。
+pub fn level_count() -> usize {
+    LEVELS.len()
+}
+
+/// 第 `index` 關（0 起算）的編號：關卡 id 開頭的兩位數，例如 "05-no-signal" 是 5。
+pub fn level_number_at(index: usize) -> Option<u32> {
+    let id = load_level_at(index).ok()?.id;
+    id.get(..2)?.parse().ok()
+}
+
+/// 編號 `number` 的關卡索引（0 起算）；沒有這一關回 None。
+pub fn level_index_for_number(number: u32) -> Option<usize> {
+    (0..level_count()).find(|&i| level_number_at(i) == Some(number))
+}
+
+/// 載入第 `index` 關（0 起算）；超出範圍回 `LevelError::Invalid`。
+pub fn load_level_at(index: usize) -> Result<LevelDef, LevelError> {
+    match LEVELS.get(index) {
+        Some(text) => load_level(text),
+        None => invalid(format!("沒有第 {index} 號關卡（共 {} 關）", level_count())),
+    }
+}
+
 /// 車種。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,7 +165,7 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         return invalid("號誌週期必須大於 0".into());
     }
     let (pg0, pg1) = sig.ped_green;
-    if !(pg0 < pg1 && pg1 <= sig.cycle) {
+    if sig.ped_signal && !(pg0 < pg1 && pg1 <= sig.cycle) {
         return invalid("行人綠燈區間必須滿足 起點 < 終點 <= 週期".into());
     }
     for (i, g) in sig.car_groups.iter().enumerate() {
@@ -225,6 +258,26 @@ mod tests {
         }
         let t = text(0.5, 0, ROUTE2).replace("seed: 1,", "seed: 1,\n    warm_up: 45.0,");
         assert_eq!(load_level(&t).expect("應該能載入").warm_up, 45.0);
+    }
+
+    #[test]
+    fn always_green_group_is_valid() {
+        let t = text(0.5, 0, ROUTE2).replace(
+            "car_groups: [(green: (0.0, 20.0), yellow: 3.0)]",
+            "car_groups: [(green: (0.0, 60.0), yellow: 0.0)]",
+        );
+        assert!(load_level(&t).is_ok());
+    }
+
+    #[test]
+    fn ped_green_not_checked_without_ped_signal() {
+        let t = text(0.5, 0, ROUTE2).replace("ped_green: (0.0, 20.0),", "ped_green: (0.0, 0.0),");
+        assert!(matches!(load_level(&t), Err(LevelError::Invalid(_))));
+        let t = t.replace(
+            "ped_flash_last: 8.0,",
+            "ped_flash_last: 8.0,\n        ped_signal: false,",
+        );
+        assert!(load_level(&t).is_ok());
     }
 
     #[test]

@@ -35,13 +35,15 @@ fn main() {
 /// 只在 debug 建置：用環境變數讓遊戲直接進入特定情境，方便截圖與手動測試。
 ///
 /// - `STAY_ALIVE_DEBUG_START=1`：跳過標題直接開始。
+/// - `STAY_ALIVE_DEBUG_ABOUT=1`：直接開關於數據頁。
+/// - `STAY_ALIVE_DEBUG_LEVEL=n`：搭配 START，直接開始編號 n 的關卡（關卡 id 開頭的編號；沒有這關就忽略）。
 /// - `STAY_ALIVE_DEBUG_POS=x,y`：開局時把行人放在地面座標 (x, y)。
 /// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
 /// - `STAY_ALIVE_DEBUG_WARMUP=秒`：開局前先讓車流跑這麼久（行人不動）。
 #[cfg(debug_assertions)]
 mod debug {
     use bevy::prelude::*;
-    use stay_alive::{AppState, SimWorld};
+    use stay_alive::{AppState, CurrentLevel, SimWorld};
     use stay_alive_core::geom::V2;
     use stay_alive_core::pedestrian::PedInput;
 
@@ -54,9 +56,17 @@ mod debug {
             .add_systems(OnEnter(AppState::Playing), setup_round);
     }
 
-    fn auto_start(mut next: ResMut<NextState<AppState>>) {
+    fn auto_start(mut next: ResMut<NextState<AppState>>, mut current: ResMut<CurrentLevel>) {
+        if let Some(n) = var("STAY_ALIVE_DEBUG_LEVEL").and_then(|s| s.parse::<u32>().ok()) {
+            match stay_alive_core::level::level_index_for_number(n) {
+                Some(i) => current.0 = i,
+                None => warn!("STAY_ALIVE_DEBUG_LEVEL={n}：沒有這個編號的關卡，忽略"),
+            }
+        }
         if var("STAY_ALIVE_DEBUG_START").is_some() {
             next.set(AppState::Playing);
+        } else if var("STAY_ALIVE_DEBUG_ABOUT").is_some() {
+            next.set(AppState::About);
         }
     }
 

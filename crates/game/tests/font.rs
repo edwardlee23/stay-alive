@@ -1,7 +1,7 @@
 //! 字型覆蓋測試：遊戲會顯示的每個字，內嵌字型都要有字形。
 
 use stay_alive_core::facts::{FACTS_TOML, load_factbook};
-use stay_alive_core::level::{LEVEL1_RON, load_level};
+use stay_alive_core::level::{level_count, load_level_at};
 use std::collections::BTreeSet;
 
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
@@ -29,10 +29,15 @@ fn missing_glyphs_reports_absent_char() {
 #[test]
 fn font_covers_all_game_text() {
     let book = load_factbook(FACTS_TOML).expect("facts.toml 應該能載入");
-    let level = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
+    // 選關畫面列出每一關的標題與簡介。
+    let levels: Vec<_> = (0..level_count())
+        .map(|i| load_level_at(i).expect("每一關都應該能載入"))
+        .collect();
     let mut texts: Vec<&str> = book.all_strings();
-    texts.push(&level.title);
-    texts.push(&level.intro);
+    for level in &levels {
+        texts.push(&level.title);
+        texts.push(&level.intro);
+    }
     texts.extend(stay_alive::ui_strings());
 
     let missing = missing_glyphs(&face(), &texts);

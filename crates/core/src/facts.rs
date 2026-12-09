@@ -242,7 +242,12 @@ tip = "提示"
     #[test]
     fn real_factbook_is_valid() {
         let book = load_factbook(FACTS_TOML).expect("facts.toml 應該能載入");
-        for kind in [DeathKind::RightTurnNoYield, DeathKind::NoPedSignal] {
+        for kind in [
+            DeathKind::RightTurnNoYield,
+            DeathKind::LeftTurnNoYield,
+            DeathKind::NoPedSignal,
+            DeathKind::Jaywalk,
+        ] {
             assert!(book.death(kind).is_some(), "{kind:?} 缺少死亡文案");
         }
     }

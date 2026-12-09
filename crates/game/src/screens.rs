@@ -1,13 +1,15 @@
-//! 標題、暫停、死亡與過關畫面（UI 疊層）。
+//! 標題、選關、暫停、死亡與過關畫面（UI 疊層）。
 
 use crate::UiFont;
 use crate::hud::pick;
+use crate::levels::{CurrentLevel, has_next_level};
 use crate::sim_plugin::{Facts, SimWorld};
 use crate::state::AppState;
 use crate::text;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use stay_alive_core::death::DeathKind;
+use stay_alive_core::level::{LevelDef, level_count, load_level_at};
 use stay_alive_core::sim::Outcome;
 
 /// 死亡時鏡頭倒下並淡出成黑的秒數。
@@ -28,11 +30,18 @@ const DESIGN_HEIGHT: f32 = 720.0;
 
 const PAPER: Color = Color::srgb(0.95, 0.92, 0.84);
 const INK: Color = Color::srgb(0.1, 0.1, 0.1);
-const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
+pub(crate) const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<DeathTimer>()
         .add_systems(OnEnter(AppState::Title), spawn_title)
+        .add_systems(OnEnter(AppState::LevelSelect), spawn_level_select)
+        .add_systems(
+            Update,
+            highlight_level
+                .run_if(in_state(AppState::LevelSelect))
+                .run_if(resource_changed::<CurrentLevel>),
+        )
         .add_systems(OnEnter(AppState::Paused), spawn_paused)
         .add_systems(OnEnter(AppState::Dead), start_death)
         .add_systems(OnEnter(AppState::Cleared), spawn_cleared)
@@ -60,7 +69,7 @@ fn fit_ui_to_window(
 }
 
 /// 置中的直排疊層。
-fn overlay(alpha: f32) -> (Node, BackgroundColor) {
+pub(crate) fn overlay(alpha: f32) -> (Node, BackgroundColor) {
     (
         Node {
             position_type: PositionType::Absolute,
@@ -77,11 +86,11 @@ fn overlay(alpha: f32) -> (Node, BackgroundColor) {
     )
 }
 
-fn line(font: &UiFont, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+pub(crate) fn line(font: &UiFont, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     line_with(font, s, size, color, LineBreak::default())
 }
 
-fn line_with(
+pub(crate) fn line_with(
     font: &UiFont,
     s: impl Into<String>,
     size: f32,
@@ -100,14 +109,11 @@ fn line_with(
     )
 }
 
-fn spawn_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
-    let lv = &world.0.level;
+fn spawn_title(mut commands: Commands, font: Res<UiFont>) {
     commands
         .spawn((DespawnOnExit(AppState::Title), overlay(0.55)))
         .with_children(|p| {
             p.spawn(line(&font, text::GAME_TITLE, 56.0, Color::WHITE));
-            p.spawn(line(&font, lv.title.clone(), 32.0, Color::WHITE));
-            p.spawn(line(&font, lv.intro.clone(), 26.0, DIM));
             p.spawn(line(&font, text::CONTROLS, 20.0, DIM));
             p.spawn(line(
                 &font,
@@ -115,7 +121,65 @@ fn spawn_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) 
                 30.0,
                 Color::srgb(1.0, 0.85, 0.3),
             ));
+            p.spawn(line(&font, text::ABOUT_HINT, 20.0, DIM));
         });
+}
+
+/// 選關畫面的一列：第幾關（0 起算）。
+#[derive(Component)]
+struct LevelRow(usize);
+
+const SELECTED: Color = Color::srgba(1.0, 0.85, 0.3, 0.25);
+const UNSELECTED: Color = Color::NONE;
+
+/// 選關畫面：列出每關的標題與簡介，目前選的那一列加底色。
+fn spawn_level_select(mut commands: Commands, font: Res<UiFont>, current: Res<CurrentLevel>) {
+    let levels: Vec<LevelDef> = (0..level_count())
+        .map(|i| load_level_at(i).expect("內嵌的關卡應該能載入"))
+        .collect();
+    let (mut node, bg) = overlay(0.7);
+    node.row_gap = px(8);
+    commands
+        .spawn((DespawnOnExit(AppState::LevelSelect), node, bg))
+        .with_children(|p| {
+            p.spawn(line(&font, text::LEVEL_SELECT, 44.0, Color::WHITE));
+            for (i, lv) in levels.iter().enumerate() {
+                p.spawn((
+                    LevelRow(i),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(px(20), px(6)),
+                        width: px(820),
+                        max_width: percent(90),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                    BackgroundColor(if i == current.0 { SELECTED } else { UNSELECTED }),
+                ))
+                .with_children(|row| {
+                    // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
+                    row.spawn(line(&font, lv.title.clone(), 26.0, Color::WHITE));
+                    row.spawn(line(&font, lv.intro.clone(), 18.0, DIM));
+                });
+            }
+            p.spawn(line(
+                &font,
+                text::LEVEL_SELECT_KEYS,
+                20.0,
+                Color::srgb(1.0, 0.85, 0.3),
+            ));
+        });
+}
+
+fn highlight_level(current: Res<CurrentLevel>, mut rows: Query<(&LevelRow, &mut BackgroundColor)>) {
+    for (row, mut bg) in &mut rows {
+        bg.set_if_neq(BackgroundColor(if row.0 == current.0 {
+            SELECTED
+        } else {
+            UNSELECTED
+        }));
+    }
 }
 
 fn spawn_paused(mut commands: Commands, font: Res<UiFont>) {
@@ -226,7 +290,18 @@ fn death_sequence(
     }
 }
 
-fn spawn_cleared(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
+fn spawn_cleared(
+    mut commands: Commands,
+    font: Res<UiFont>,
+    world: Res<SimWorld>,
+    current: Res<CurrentLevel>,
+) {
+    // 還有下一關時 Enter 進下一關；最後一關 Enter 重玩，並換成全破的文案。
+    let (sub, keys) = if has_next_level(current.0) {
+        (text::CLEARED_SUB, text::CLEARED_KEYS_NEXT)
+    } else {
+        (text::ALL_CLEARED, text::CLEARED_KEYS)
+    };
     // 模擬時間從關卡暖機秒數起算；過關時間只算玩家實際玩的部分。
     let time = match world.0.outcome {
         Outcome::Cleared { time } => time,
@@ -242,13 +317,8 @@ fn spawn_cleared(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>
                 28.0,
                 Color::WHITE,
             ));
-            p.spawn(line(&font, text::CLEARED_SUB, 24.0, DIM));
-            p.spawn(line(
-                &font,
-                text::CLEARED_KEYS,
-                22.0,
-                Color::srgb(1.0, 0.85, 0.3),
-            ));
+            p.spawn(line(&font, sub, 24.0, DIM));
+            p.spawn(line(&font, keys, 22.0, Color::srgb(1.0, 0.85, 0.3)));
         });
 }
 

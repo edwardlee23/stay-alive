@@ -1,8 +1,10 @@
 //! Stay Alive 遊戲層的共用部分，供執行檔與整合測試使用。
 
+mod about;
 pub mod camera;
 mod hud;
 mod input;
+pub mod levels;
 mod scene;
 mod screens;
 pub mod sim_plugin;
@@ -11,7 +13,10 @@ mod vehicles;
 
 use bevy::prelude::*;
 
+pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
+pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
+pub use scene::PedSignalPost;
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
 
@@ -21,6 +26,13 @@ pub(crate) mod text {
     pub const GAME_TITLE: &str = "Stay Alive：台灣過馬路";
     pub const CONTROLS: &str = "W A S D 移動　滑鼠或 Q E 轉頭　Esc 暫停";
     pub const PRESS_START: &str = "按 Enter 開始";
+    pub const ABOUT_HINT: &str = "I 關於數據";
+    pub const ABOUT_TITLE: &str = "關於數據";
+    pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
+    pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
+    pub const LEVEL_SELECT: &str = "選擇關卡";
+    pub const LEVEL_SELECT_KEYS: &str =
+        "上下鍵或 W S 選擇　　Enter 開始　　數字鍵直接開始　　Esc 回標題";
     pub const PAUSED: &str = "暫停";
     pub const RESUME: &str = "點一下滑鼠或按 Enter 繼續";
     pub const DRIVER_QUOTE: &str = "「{}」";
@@ -33,9 +45,12 @@ pub(crate) mod text {
     pub const CLEAR_TIME: &str = "花了 {} 秒走到對面";
     pub const CLEARED_SUB: &str = "今天運氣不錯。明天呢？";
     pub const CLEARED_KEYS: &str = "Enter 再玩一次　　Esc 回標題";
+    pub const CLEARED_KEYS_NEXT: &str = "Enter 下一關　　R 再玩一次　　Esc 回標題";
+    pub const ALL_CLEARED: &str = "最後一關也活下來了。明天還要出門。";
     pub const PED_GREEN: &str = "行人綠燈";
     pub const PED_FLASHING: &str = "綠燈閃爍";
     pub const PED_RED: &str = "行人紅燈";
+    pub const PED_NONE: &str = "沒有行人號誌";
     pub const SECONDS: &str = "{} 秒";
     pub const DIGITS: &str = "0123456789.";
 
@@ -66,6 +81,12 @@ pub fn ui_strings() -> &'static [&'static str] {
         GAME_TITLE,
         CONTROLS,
         PRESS_START,
+        ABOUT_HINT,
+        ABOUT_TITLE,
+        ABOUT_NOTE,
+        ABOUT_PAGE,
+        LEVEL_SELECT,
+        LEVEL_SELECT_KEYS,
         PAUSED,
         RESUME,
         DRIVER_QUOTE,
@@ -78,9 +99,12 @@ pub fn ui_strings() -> &'static [&'static str] {
         CLEAR_TIME,
         CLEARED_SUB,
         CLEARED_KEYS,
+        CLEARED_KEYS_NEXT,
+        ALL_CLEARED,
         PED_GREEN,
         PED_FLASHING,
         PED_RED,
+        PED_NONE,
         SECONDS,
         DIGITS,
     ]
@@ -100,23 +124,43 @@ impl UiFont {
     }
 }
 
+/// 標題畫面在第一次狀態轉換（Startup 之前）就要用字型，所以在建 App 時直接載入。
+fn insert_font(app: &mut App) {
+    if app.world().contains_resource::<UiFont>() {
+        return;
+    }
+    let font = app
+        .world_mut()
+        .resource_mut::<Assets<Font>>()
+        .add(Font::from_bytes(FONT.to_vec()));
+    app.insert_resource(UiFont(font));
+}
+
+/// 依目前關卡產生場景（道路、建築、號誌桿）與 HUD 關卡名，換關時重建。
+/// 只需要素材容器（Mesh、StandardMaterial、Font、WorldAsset），不需要渲染，無頭測試也能用。
+pub struct LevelScenePlugin;
+
+impl Plugin for LevelScenePlugin {
+    fn build(&self, app: &mut App) {
+        insert_font(app);
+        app.add_plugins((scene::level_plugin, hud::level_plugin));
+    }
+}
+
 /// 畫面層：輸入、3D 場景、車輛、鏡頭、HUD 與各畫面。需要視窗與渲染，搭配 SimPlugin 使用。
 pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        // 標題畫面在第一次狀態轉換（Startup 之前）就要用字型，所以在這裡直接載入。
-        let font = app
-            .world_mut()
-            .resource_mut::<Assets<Font>>()
-            .add(Font::from_bytes(FONT.to_vec()));
-        app.insert_resource(UiFont(font)).add_plugins((
+        insert_font(app);
+        app.add_plugins(LevelScenePlugin).add_plugins((
             input::plugin,
             scene::plugin,
             vehicles::plugin,
             camera::plugin,
             hud::plugin,
             screens::plugin,
+            about::ui_plugin,
         ));
     }
 }
