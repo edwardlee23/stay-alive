@@ -1,7 +1,10 @@
 #[path = "support/robots.rs"]
 mod robots;
 
-use robots::{forward_only, run_robot, steps, tally, walk_on_green};
+use robots::{
+    ROBOT_SEEDS, assert_death_rate, assert_robot_clears, forward_only, run_robot, steps, tally,
+    walk_on_green,
+};
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::geom::{Rect, V2, angle_diff, obb_hits_rect};
 use stay_alive_core::level::{LEVEL6_RON, LevelDef, VehicleKind, load_level};
@@ -262,14 +265,9 @@ fn robot_plays(seed: u64) -> Run {
 
 #[test]
 fn level6_is_winnable_for_many_seeds() {
-    let runs: Vec<Run> = (1..=50).map(robot_plays).collect();
-    for (seed, run) in (1..=50).zip(&runs) {
-        assert!(
-            matches!(run.outcome, Outcome::Cleared { .. }),
-            "seed {seed}: {:?}",
-            run.outcome
-        );
-    }
+    let runs: Vec<Run> = ROBOT_SEEDS.map(robot_plays).collect();
+    let outcomes: Vec<(u64, Outcome)> = ROBOT_SEEDS.zip(runs.iter().map(|r| r.outcome)).collect();
+    assert_robot_clears("第 6 關全知機器人", &outcomes);
     assert!(
         runs.iter().any(|r| r.waited_for_bus),
         "沒有任何 seed 在綠燈時為大客車等過"
@@ -305,4 +303,5 @@ fn walking_on_green_meets_bus() {
         t.dead_other(&[DeathKind::BlindSpot, DeathKind::RightTurnNoYield])
     );
     assert!(blind > 0, "綠燈才走 200 局沒有任何一局被大車撞死");
+    assert_death_rate("第 6 關綠燈才走", &t, 0.3, 0.6);
 }

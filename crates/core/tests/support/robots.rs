@@ -13,6 +13,43 @@ use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::point_at;
 
+/// 難度標準（#9）：照該關安全提示玩的全知機器人，seed 1..=300 至少 99% 過關。
+pub const ROBOT_SEEDS: std::ops::RangeInclusive<u64> = 1..=300;
+/// ROBOT_SEEDS 裡至少要過關幾局（300 局的 99%）。
+pub const ROBOT_MIN_CLEARED: usize = 297;
+
+/// 全知機器人 ROBOT_SEEDS 每局的結果裡，沒過關的局數不能超過 1%。
+pub fn assert_robot_clears(name: &str, outcomes: &[(u64, Outcome)]) {
+    let failed: Vec<&(u64, Outcome)> = outcomes
+        .iter()
+        .filter(|(_, o)| !matches!(o, Outcome::Cleared { .. }))
+        .collect();
+    let cleared = outcomes.len() - failed.len();
+    eprintln!(
+        "{name}：{} 局過關 {cleared}，沒過關 {failed:?}",
+        outcomes.len()
+    );
+    assert!(
+        cleared >= ROBOT_MIN_CLEARED,
+        "{name}：{} 局只過關 {cleared}：{failed:?}",
+        outcomes.len()
+    );
+}
+
+/// 粗心玩法 200 局的死亡率要落在 [lo, hi]（#9 的合理難度：約三到六成）。
+pub fn assert_death_rate(name: &str, t: &Tally, lo: f32, hi: f32) {
+    let n = t.cleared + t.total_deaths();
+    let rate = t.total_deaths() as f32 / n as f32;
+    assert!(
+        (lo..=hi).contains(&rate),
+        "{name}：死亡率 {:.1}%（{} / {n}），應在 {:.0}%–{:.0}%",
+        rate * 100.0,
+        t.total_deaths(),
+        lo * 100.0,
+        hi * 100.0
+    );
+}
+
 /// 秒數換成步數。
 pub fn steps(secs: f32) -> usize {
     (secs / DT).round() as usize

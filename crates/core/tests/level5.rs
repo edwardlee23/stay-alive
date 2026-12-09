@@ -1,7 +1,9 @@
 #[path = "support/robots.rs"]
 mod robots;
 
-use robots::{forward_only, run_robot, steps, tally};
+use robots::{
+    ROBOT_SEEDS, assert_death_rate, assert_robot_clears, forward_only, run_robot, steps, tally,
+};
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{LEVEL5_RON, LevelDef, load_level};
@@ -103,16 +105,13 @@ impl Gapper {
 #[test]
 fn level5_is_winnable_for_many_seeds() {
     let lv = level5();
-    let mut failed = Vec::new();
-    for seed in 1..=20 {
-        let mut bot = Gapper::new(&lv);
-        let outcome = run_robot(&lv, seed, &mut |w| bot.input(w), LIMIT);
-        eprintln!("seed {seed}: {outcome:?}");
-        if !matches!(outcome, Outcome::Cleared { .. }) {
-            failed.push((seed, outcome));
-        }
-    }
-    assert!(failed.is_empty(), "全知機器人沒過關：{failed:?}");
+    let outcomes: Vec<(u64, Outcome)> = ROBOT_SEEDS
+        .map(|seed| {
+            let mut bot = Gapper::new(&lv);
+            (seed, run_robot(&lv, seed, &mut |w| bot.input(w), LIMIT))
+        })
+        .collect();
+    assert_robot_clears("第 5 關全知機器人", &outcomes);
 }
 
 /// 開局就直走、不看車：沒有號誌也沒人讓，應該常常被撞。
@@ -126,6 +125,7 @@ fn walking_without_looking_dies() {
         t.dead_other(&[DeathKind::NoPedSignal])
     );
     assert!(n >= 40, "開局直走 200 局只有 {n} 局被撞死");
+    assert_death_rate("第 5 關開局直走", &t, 0.3, 0.6);
 }
 
 #[test]

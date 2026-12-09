@@ -1,7 +1,10 @@
 #[path = "support/robots.rs"]
 mod robots;
 
-use robots::{Omniscient, forward_only, run_robot, tally, walk_on_green};
+use robots::{
+    Omniscient, ROBOT_SEEDS, assert_death_rate, assert_robot_clears, forward_only, run_robot,
+    tally, walk_on_green,
+};
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::geom::segment_hits_rect;
 use stay_alive_core::level::{LEVEL1_RON, load_level};
@@ -58,17 +61,9 @@ fn robot_plays(seed: u64) -> Run {
 
 #[test]
 fn level1_is_winnable_for_many_seeds() {
-    let runs: Vec<Run> = (1..=20).map(robot_plays).collect();
-    for (seed, run) in (1..=20).zip(&runs) {
-        eprintln!("seed {seed}: {:?}，等候 {:.2} 秒", run.outcome, run.waited);
-    }
-    for (seed, run) in (1..=20).zip(&runs) {
-        assert!(
-            matches!(run.outcome, Outcome::Cleared { .. }),
-            "seed {seed}: {:?}",
-            run.outcome
-        );
-    }
+    let runs: Vec<Run> = ROBOT_SEEDS.map(robot_plays).collect();
+    let outcomes: Vec<(u64, Outcome)> = ROBOT_SEEDS.zip(runs.iter().map(|r| r.outcome)).collect();
+    assert_robot_clears("第 1 關全知機器人", &outcomes);
     // 避免空轉：機器人真的要遇到車流。
     // 空跑剛結束時累加的時間可能略小於 60，行人燈會先紅一步，所以門檻取 1 秒而非 0。
     assert!(
@@ -129,4 +124,5 @@ fn walking_on_green_meets_right_turn_cars() {
         t.cleared
     );
     assert!(right_turn > 0, "綠燈才走 200 局沒有任何一局被右轉車撞死");
+    assert_death_rate("第 1 關綠燈才走", &t, 0.3, 0.6);
 }
