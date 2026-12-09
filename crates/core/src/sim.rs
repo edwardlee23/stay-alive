@@ -182,6 +182,7 @@ impl World {
     /// 每台車依自己的號誌群組與同路線上最近的前車推進，再移除開完路線的車。
     fn drive(&mut self) {
         let lv = &self.level;
+        let ped_light = self.ped_light();
         // 先記下這一步開始時每台車的路線與位置，前車一律用步進前的狀態。
         let snapshot: Vec<(usize, f32, f32)> = self
             .vehicles
@@ -200,6 +201,7 @@ impl World {
             let ctx = VehicleCtx {
                 light: lv.signal.car(v.signal_group, self.time),
                 ped_pos: self.ped.pos,
+                ped_has_right_of_way: ped_light != PedLight::Red,
                 crosswalks: &lv.crosswalks,
                 leader_back,
             };
@@ -310,6 +312,35 @@ mod tests {
             "outcome = {:?}",
             w.outcome
         );
+    }
+
+    /// 行人一開局就站在車道中央的斑馬線上，站 30 秒；車流全是會禮讓的車。
+    fn stand_in_lane(ped_green: (f32, f32)) -> Outcome {
+        let mut lv = level(vec![lane(1.0)], far_goal());
+        lv.signal.ped_green = ped_green;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(17.0, 10.0);
+        for _ in 0..secs(30.0) {
+            if *w.step(&PedInput::default()) != Outcome::Running {
+                break;
+            }
+        }
+        w.outcome
+    }
+
+    #[test]
+    fn yielding_cars_do_not_stop_for_jaywalker() {
+        // 行人燈在測試的 30 秒內都是紅燈：行人沒有路權，會禮讓的車也不停。
+        let outcome = stand_in_lane((59.0, 59.5));
+        assert!(
+            matches!(outcome, Outcome::Dead { .. }),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn yielding_cars_stop_for_pedestrian_on_green() {
+        assert_eq!(stand_in_lane((0.0, 60.0)), Outcome::Running);
     }
 
     #[test]
@@ -447,5 +478,9 @@ mod tests {
         w.advance(5.0, &PedInput::default());
         assert!(w.time <= 10.0 * DT + 1e-6, "time = {}", w.time);
         assert!(w.time > 0.0);
+        // 丟掉的時間不會留到下一次補跑。
+        let t = w.time;
+        w.advance(0.0, &PedInput::default());
+        assert_eq!(w.time, t, "advance(0.0) 補跑了丟掉的時間");
     }
 }

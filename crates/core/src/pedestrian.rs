@@ -145,18 +145,29 @@ mod tests {
             max: V2::new(25.0, 25.0),
         }];
         let mut rng = Rng::new(3);
-        let mut p = ped_at(5.0, 5.0);
+        // 從障礙旁出發，轉頭偏向障礙中心，隨機走動才會一直撞上障礙的邊與角。
+        let mut p = ped_at(14.0, 20.0);
         let r = p.profile.radius;
+        let center = V2::new(20.0, 20.0);
         let mut input = PedInput::default();
+        // 因碰到障礙而被取消移動的步數：同一步不帶障礙會走到別處，就是被障礙擋下。
+        let mut blocked_steps = 0;
         for i in 0..10_000 {
             if i % 30 == 0 {
                 input = PedInput {
-                    forward: rng.range(-1.0, 1.0),
+                    forward: rng.range(-0.2, 1.0),
                     strafe: rng.range(-1.0, 1.0),
-                    turn: rng.range(-1.0, 1.0),
+                    turn: 0.0,
                 };
             }
+            input.turn =
+                crate::geom::angle_diff((center - p.pos).angle(), p.yaw) + rng.range(-0.5, 0.5);
+            let mut free = p.clone();
+            free.step(DT, &input, size, &[]);
             p.step(DT, &input, size, &blocked);
+            if free.pos != p.pos {
+                blocked_steps += 1;
+            }
             for b in &blocked {
                 let n = V2::new(
                     p.pos.x.clamp(b.min.x, b.max.x),
@@ -179,5 +190,39 @@ mod tests {
                 p.pos.y
             );
         }
+        assert!(blocked_steps > 0, "隨機走動從未碰到障礙，測試等於空轉");
+    }
+
+    #[test]
+    fn diagonal_into_wall_slides_along_it() {
+        let size = V2::new(40.0, 40.0);
+        let blocked = [Rect {
+            min: V2::new(15.0, 15.0),
+            max: V2::new(25.0, 25.0),
+        }];
+        // 身體右緣離牆 0.01 公尺，朝東北斜走：x 軸被牆擋住，y 軸照常滑動。
+        let start = V2::new(15.0 - 0.3 - 0.01, 20.0);
+        let diag = PedInput {
+            forward: 1.0,
+            ..Default::default()
+        };
+        let mut p = Pedestrian::new(start, std::f32::consts::FRAC_PI_4, Profile::ADULT);
+        let mut free = p.clone();
+        for _ in 0..60 {
+            p.step(DT, &diag, size, &blocked);
+            free.step(DT, &diag, size, &[]);
+        }
+        let slide = 1.4 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            free.pos.x - start.x > 0.9,
+            "對照組應該往東走：{:?}",
+            free.pos
+        );
+        assert!(p.pos.x <= 15.0 - 0.3 + 1e-4, "x 應被牆擋住：{:?}", p.pos);
+        assert!(
+            (p.pos.y - start.y - slide).abs() < 0.01,
+            "y 應照常滑動：{:?}",
+            p.pos
+        );
     }
 }

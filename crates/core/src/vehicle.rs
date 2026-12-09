@@ -55,6 +55,8 @@ pub fn point_at(route: &[V2], s: f32) -> (V2, f32) {
 pub struct VehicleCtx<'a> {
     pub light: CarLight,
     pub ped_pos: V2,
+    /// 行人有沒有路權（行人燈不是紅燈）。行人紅燈時，沒有車會為他停。
+    pub ped_has_right_of_way: bool,
     pub crosswalks: &'a [Rect],
     /// 前車車尾沿同一路線的距離。
     pub leader_back: Option<f32>,
@@ -136,7 +138,8 @@ impl Vehicle {
     }
 
     fn yield_stop(&self, ctx: &VehicleCtx) -> Option<f32> {
-        if !self.yields {
+        // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停。
+        if !self.yields || !ctx.ped_has_right_of_way {
             return None;
         }
         let mut best: Option<f32> = None;
@@ -257,6 +260,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Green,
             ped_pos: V2::new(32.0, 0.0),
+            ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
         };
@@ -269,11 +273,30 @@ mod tests {
     }
 
     #[test]
+    fn yielding_car_ignores_jaywalker_on_red() {
+        let cws = [crosswalk()];
+        let ctx = VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: V2::new(32.0, 0.0),
+            ped_has_right_of_way: false,
+            crosswalks: &cws,
+            leader_back: None,
+        };
+        let mut v = car(true, 100.0);
+        let cruise = v.cruise;
+        run(&mut v, 10.0, &ctx, |v| {
+            assert!(v.speed >= cruise - 0.01, "行人紅燈時不該為他減速");
+        });
+        assert!(v.s > 60.0, "s = {}", v.s);
+    }
+
+    #[test]
     fn non_yielding_car_drives_through() {
         let cws = [crosswalk()];
         let ctx = VehicleCtx {
             light: CarLight::Green,
             ped_pos: V2::new(32.0, 0.0),
+            ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
         };
@@ -290,6 +313,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Red,
             ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
         };
@@ -303,6 +327,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Green,
             ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: Some(20.0),
         };
@@ -316,6 +341,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Green,
             ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
         };
@@ -329,6 +355,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Red,
             ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
         };
@@ -348,6 +375,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Green,
             ped_pos: V2::new(32.0, 0.0),
+            ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
         };
@@ -366,6 +394,7 @@ mod tests {
         let ctx = VehicleCtx {
             light: CarLight::Yellow,
             ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
         };

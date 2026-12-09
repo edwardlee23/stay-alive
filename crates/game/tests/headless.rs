@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
-use stay_alive::{AppState, CursorLocked, PedInputRes, SimPlugin, SimWorld};
+use stay_alive::{AppState, CursorLocked, PedInputRes, Round, SimPlugin, SimWorld};
 use stay_alive_core::geom::angle_diff;
-use stay_alive_core::sim::DT;
+use stay_alive_core::sim::{DT, Outcome};
 use std::time::Duration;
 
 fn app() -> App {
@@ -45,24 +45,48 @@ fn enters_playing_and_runs() {
     assert!(sim_time(&app) > 0.9, "time = {}", sim_time(&app));
 }
 
-#[test]
-fn walking_into_traffic_goes_to_dead() {
-    let mut app = app();
-    enter_playing(&mut app);
+/// 從遊玩中走到右轉車道上等著被撞，直到進入死亡狀態。
+fn die(app: &mut App) {
     // 先轉向東（面對斑馬線），再往前走到右轉車道中央（x = 16.5）站著不動。
     // 一路直走會在第 773 次 update 走到對面過關，所以停在車道上等不禮讓的車。
     let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
     app.world_mut().resource_mut::<PedInputRes>().0.turn = angle_diff(0.0, yaw);
     app.update();
     for _ in 0..600 {
-        if state(&app) != AppState::Playing {
+        if state(app) != AppState::Playing {
             break;
         }
         let x = app.world().resource::<SimWorld>().0.ped.pos.x;
         app.world_mut().resource_mut::<PedInputRes>().0.forward = if x < 16.5 { 1.0 } else { 0.0 };
         app.update();
     }
-    assert_eq!(state(&app), AppState::Dead);
+    assert_eq!(state(app), AppState::Dead);
+}
+
+#[test]
+fn walking_into_traffic_goes_to_dead() {
+    let mut app = app();
+    enter_playing(&mut app);
+    die(&mut app);
+}
+
+#[test]
+fn retry_after_death_starts_a_new_world() {
+    let mut app = app();
+    enter_playing(&mut app);
+    die(&mut app);
+    let died_at = sim_time(&app);
+    assert!(died_at > 1.0, "time = {died_at}");
+    let round = app.world().resource::<Round>().0;
+    enter_playing(&mut app);
+    let w = &app.world().resource::<SimWorld>().0;
+    assert_eq!(w.outcome, Outcome::Running);
+    assert!(
+        w.time <= 2.0 * DT,
+        "新的一局應該從 0 開始，time = {}",
+        w.time
+    );
+    assert_eq!(app.world().resource::<Round>().0, round + 1);
 }
 
 #[test]

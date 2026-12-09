@@ -6,6 +6,7 @@ use crate::sim_plugin::{Facts, SimWorld};
 use crate::state::AppState;
 use crate::text;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::sim::Outcome;
 
@@ -22,6 +23,9 @@ struct DeathFade {
     shown: bool,
 }
 
+/// 介面以這個視窗高度（邏輯像素）設計；視窗更矮時整個 UI 等比縮小。
+const DESIGN_HEIGHT: f32 = 720.0;
+
 const PAPER: Color = Color::srgb(0.95, 0.92, 0.84);
 const INK: Color = Color::srgb(0.1, 0.1, 0.1);
 const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
@@ -32,7 +36,27 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(OnEnter(AppState::Paused), spawn_paused)
         .add_systems(OnEnter(AppState::Dead), start_death)
         .add_systems(OnEnter(AppState::Cleared), spawn_cleared)
+        .add_systems(Update, fit_ui_to_window)
         .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)));
+}
+
+/// 視窗高度對應的 UI 縮放：不比設計高度矮就是 1，更矮就等比縮小。
+fn ui_scale_for(height: f32) -> f32 {
+    (height / DESIGN_HEIGHT).min(1.0)
+}
+
+/// 視窗大小改變時更新 UiScale，矮視窗（例如 150% 縮放的 1080p 筆電）也放得下死亡畫面。
+fn fit_ui_to_window(
+    windows: Query<&Window, (With<PrimaryWindow>, Changed<Window>)>,
+    mut scale: ResMut<UiScale>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let s = ui_scale_for(window.height());
+    if s > 0.0 && scale.0 != s {
+        scale.0 = s;
+    }
 }
 
 /// 置中的直排疊層。
@@ -54,11 +78,21 @@ fn overlay(alpha: f32) -> (Node, BackgroundColor) {
 }
 
 fn line(font: &UiFont, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    line_with(font, s, size, color, LineBreak::default())
+}
+
+fn line_with(
+    font: &UiFont,
+    s: impl Into<String>,
+    size: f32,
+    color: Color,
+    linebreak: LineBreak,
+) -> impl Bundle {
     (
         Text::new(s),
         font.at(size),
         TextColor(color),
-        TextLayout::justify(Justify::Center),
+        TextLayout::new(Justify::Center, linebreak),
         Node {
             max_width: percent(85),
             ..default()
@@ -95,10 +129,15 @@ fn spawn_paused(mut commands: Commands, font: Res<UiFont>) {
 
 fn start_death(mut commands: Commands, mut timer: ResMut<DeathTimer>) {
     timer.0 = 0.0;
+    // 死亡畫面內容最多，行距與上下留白比其他畫面緊。
+    let (mut node, bg) = overlay(0.0);
+    node.row_gap = px(10);
+    node.padding = UiRect::axes(px(32), px(12));
     commands.spawn((
         DespawnOnExit(AppState::Dead),
         DeathFade { shown: false },
-        overlay(0.0),
+        node,
+        bg,
     ));
 }
 
@@ -133,7 +172,7 @@ fn death_sequence(
                     p.spawn(line(
                         &font,
                         text::fill(text::DRIVER_QUOTE, &[l]),
-                        60.0,
+                        44.0,
                         Color::srgb(1.0, 0.3, 0.25),
                     ));
                 }
@@ -161,7 +200,14 @@ fn death_sequence(
                         16.0,
                         DIM,
                     ));
-                    p.spawn(line(&font, f.source_url.clone(), 14.0, DIM));
+                    // 網址不折行：在斜線處斷開會看不出是同一個網址。
+                    p.spawn(line_with(
+                        &font,
+                        f.source_url.clone(),
+                        14.0,
+                        DIM,
+                        LineBreak::NoWrap,
+                    ));
                 }
                 p.spawn(line(
                     &font,
@@ -203,4 +249,17 @@ fn spawn_cleared(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>
                 Color::srgb(1.0, 0.85, 0.3),
             ));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_scales_down_only_for_short_windows() {
+        assert_eq!(ui_scale_for(720.0), 1.0);
+        assert_eq!(ui_scale_for(1080.0), 1.0);
+        assert!((ui_scale_for(640.0) - 640.0 / 720.0).abs() < 1e-6);
+        assert!((ui_scale_for(360.0) - 0.5).abs() < 1e-6);
+    }
 }

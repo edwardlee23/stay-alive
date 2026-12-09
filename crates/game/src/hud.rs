@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use stay_alive_core::geom::circle_hits_obb;
 use stay_alive_core::rng::Rng;
 use stay_alive_core::signal::PedLight;
+use stay_alive_core::sim::World;
 
 /// 不禮讓的車離行人多近算擦身而過（公尺，行人中心到車身）。
 const NEAR_MISS: f32 = 2.5;
@@ -56,7 +57,7 @@ pub(crate) fn plugin(app: &mut App) {
                 near_miss_swearing
                     .after(SimStep)
                     .run_if(in_state(AppState::Playing)),
-                move_bubbles,
+                move_bubbles.run_if(in_state(AppState::Playing)),
             )
                 .chain(),
         );
@@ -214,6 +215,9 @@ fn near_miss_swearing(
     // 上一幀還在身邊、這一幀開走了的車，就是擦身而過；行人自己走開、車停著的不算。
     let passed: Vec<u64> = near.close.difference(&close_now).copied().collect();
     near.close = close_now;
+    if !swear_allowed(w) {
+        return;
+    }
     for id in passed {
         let Some(v) = w.vehicles.iter().find(|v| v.id == id) else {
             continue;
@@ -228,29 +232,38 @@ fn near_miss_swearing(
         let Some(line) = pick(&copy.driver_lines, seed) else {
             continue;
         };
-        commands
-            .spawn((
-                SwearBubble {
-                    vehicle: v.id,
-                    left: BUBBLE_SECS,
-                },
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: percent(40),
-                    top: percent(30),
-                    max_width: px(420),
-                    padding: UiRect::axes(px(14), px(10)),
-                    border_radius: BorderRadius::all(px(12)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
-            ))
-            .with_child((
-                Text::new(line.to_string()),
-                font.at(26.0),
-                TextColor(Color::srgb(0.75, 0.05, 0.05)),
-            ));
+        commands.spawn(bubble(v.id)).with_child((
+            Text::new(line.to_string()),
+            font.at(26.0),
+            TextColor(Color::srgb(0.75, 0.05, 0.05)),
+        ));
     }
+}
+
+/// 罵聲對話框本體（不含文字）。離開遊玩（暫停、死亡、過關）就移除，不會帶到下一局。
+fn bubble(vehicle: u64) -> impl Bundle {
+    (
+        DespawnOnExit(AppState::Playing),
+        SwearBubble {
+            vehicle,
+            left: BUBBLE_SECS,
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: percent(40),
+            top: percent(30),
+            max_width: px(420),
+            padding: UiRect::axes(px(14), px(10)),
+            border_radius: BorderRadius::all(px(12)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
+    )
+}
+
+/// 行人在不在會被罵的地方：只罵站在斑馬線或車道上的人，人行道上的不罵。
+fn swear_allowed(w: &World) -> bool {
+    !w.level.sidewalks.iter().any(|r| r.contains(w.ped.pos))
 }
 
 /// 隨機挑一句。
@@ -262,10 +275,10 @@ pub(crate) fn pick(items: &[String], seed: u64) -> Option<&str> {
     Some(&items[i])
 }
 
-/// 對話框跟著那台車（車頂上方），時間到就移除。
+/// 對話框跟著那台車（車頂上方），時間到就移除。倒數用虛擬時間，只在遊玩中進行。
 fn move_bubbles(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    time: Res<Time>,
     world: Res<SimWorld>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     mut bubbles: Query<(Entity, &mut SwearBubble, &mut Node)>,
@@ -288,5 +301,52 @@ fn move_bubbles(
             node.left = px(p.x - 120.0);
             node.top = px((p.y - 70.0).max(8.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use stay_alive_core::geom::V2;
+    use stay_alive_core::level::{LEVEL1_RON, load_level};
+    use stay_alive_core::pedestrian::Profile;
+
+    fn level1() -> World {
+        World::new(load_level(LEVEL1_RON).unwrap(), Profile::ADULT)
+    }
+
+    #[test]
+    fn no_swearing_at_pedestrian_on_sidewalk() {
+        let mut w = level1();
+        // 起點在西側人行道上。
+        assert!(!swear_allowed(&w), "人行道上 {:?} 不該被罵", w.ped.pos);
+        // 斑馬線上、右轉車道上。
+        w.ped.pos = V2::new(16.5, 18.0);
+        assert!(swear_allowed(&w));
+        w.ped.pos = V2::new(16.5, 26.0);
+        assert!(swear_allowed(&w));
+    }
+
+    #[test]
+    fn bubble_is_removed_when_leaving_playing() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .init_state::<AppState>();
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Playing);
+        app.update();
+        app.world_mut().spawn(bubble(7));
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Dead);
+        app.update();
+        let left = app
+            .world_mut()
+            .query::<&SwearBubble>()
+            .iter(app.world())
+            .count();
+        assert_eq!(left, 0, "離開遊玩後罵聲對話框應該消失");
     }
 }
