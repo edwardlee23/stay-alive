@@ -84,13 +84,23 @@ struct Lifetime(f32);
 
 /// 引擎音源目前分給哪台車（core 的車輛編號）。
 #[derive(Component)]
-struct EngineSlot(Option<u64>);
+pub struct EngineSlot(pub Option<u64>);
 
 /// 不禮讓的車擦身而過、駕駛罵人的那一刻；HUD 寫入，音效按喇叭。
 #[derive(Message, Clone, Copy, Debug)]
 pub struct DriverShout {
     /// 罵人的車（core 的車輛編號）。
     pub vehicle: u64,
+}
+
+/// 選單真的處理了一個按鍵：各畫面處理按鍵時寫入，音效播對應的介面音。
+/// Esc（暫停、回上一個畫面）一律是 Move，確認與開始是 Confirm。
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiSound {
+    /// 移動游標、翻頁、調整數值、Esc 暫停或回上一個畫面。
+    Move,
+    /// 確認、開始、繼續、重來。
+    Confirm,
 }
 
 /// 合成好的一段單聲道聲音。
@@ -433,6 +443,7 @@ pub fn plugin(app: &mut App) {
     let bank = SfxBank::new(&mut app.world_mut().resource_mut::<Assets<Synth>>());
     app.insert_resource(bank)
         .add_message::<DriverShout>()
+        .add_message::<UiSound>()
         .add_systems(OnEnter(AppState::Dead), crash_on_death)
         .add_systems(
             Update,
@@ -669,50 +680,20 @@ fn crash_on_death(mut commands: Commands, bank: Res<SfxBank>, settings: Res<Sett
     play(&mut commands, &bank, &settings, SoundKind::Crash);
 }
 
-/// 選單音：遊玩以外的畫面按 Enter、數字鍵（以及標題的 O、I、T、E）是確認，方向鍵、W、S、Esc 是移動。
-/// 只發聲，不處理按鍵本身。排在設定選單之後：調音量時用調整後的音量。
+/// 介面音：各畫面真的處理了按鍵時寫入 UiSound，這裡依種類發聲。
+/// 排在設定選單之後：調音量時用調整後的音量。
 fn ui_sounds(
     mut commands: Commands,
     bank: Res<SfxBank>,
     settings: Res<SettingsRes>,
-    state: Res<State<AppState>>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut sounds: MessageReader<UiSound>,
 ) {
-    let Some(keys) = keys else {
-        return;
-    };
-    let state = *state.get();
-    if state == AppState::Playing {
-        return;
-    }
-    let digits = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-    ];
-    let title_keys = [KeyCode::KeyO, KeyCode::KeyI, KeyCode::KeyT, KeyCode::KeyE];
-    let confirm = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
-        || keys.any_just_pressed(digits)
-        || (state == AppState::Title && keys.any_just_pressed(title_keys));
-    let moved = keys.any_just_pressed([
-        KeyCode::ArrowUp,
-        KeyCode::ArrowDown,
-        KeyCode::ArrowLeft,
-        KeyCode::ArrowRight,
-        KeyCode::KeyW,
-        KeyCode::KeyS,
-        KeyCode::Escape,
-    ]);
-    if confirm {
-        play(&mut commands, &bank, &settings, SoundKind::UiConfirm);
-    } else if moved {
-        play(&mut commands, &bank, &settings, SoundKind::UiMove);
+    for s in sounds.read() {
+        let kind = match s {
+            UiSound::Move => SoundKind::UiMove,
+            UiSound::Confirm => SoundKind::UiConfirm,
+        };
+        play(&mut commands, &bank, &settings, kind);
     }
 }
 

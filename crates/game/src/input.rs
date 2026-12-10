@@ -1,6 +1,7 @@
 //! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角（滑鼠靈敏度看設定）；暫停畫面的按鍵；游標鎖定。
 //! 標題、選關、選章、死亡與過關畫面的按鍵在 levels.rs、endless.rs 與 story.rs（無頭測試也會跑）。
 
+use crate::audio::UiSound;
 use crate::camera::CameraPitch;
 use crate::save::SettingsRes;
 use crate::sim_plugin::{PedInputRes, SimStep, SimWorld};
@@ -17,6 +18,7 @@ const PITCH_LIMIT: f32 = 60.0 * std::f32::consts::PI / 180.0;
 /// 輸入外掛；鏡頭仰角與滑鼠移動量的 resource 自己初始化，無頭測試也能單獨加。
 pub fn plugin(app: &mut App) {
     app.init_resource::<CameraPitch>()
+        .add_message::<UiSound>()
         .init_resource::<AccumulatedMouseMotion>()
         .init_resource::<ButtonInput<MouseButton>>()
         .add_systems(
@@ -83,6 +85,7 @@ fn walk_and_look(
     settings: Res<SettingsRes>,
     mut input: ResMut<PedInputRes>,
     mut pitch: ResMut<CameraPitch>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let per_px = mouse_rad_per_px(settings.0.mouse);
@@ -102,6 +105,7 @@ fn walk_and_look(
         input.0.put_phone_away = true;
     }
     if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Paused);
     }
 }
@@ -109,9 +113,11 @@ fn walk_and_look(
 pub(crate) fn paused_keys(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if enter_pressed(&keys) || buttons.just_pressed(MouseButton::Left) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     }
 }

@@ -1889,7 +1889,7 @@ fn level_select_runs_title_traffic() {
 
 // ---- 音效 ----
 
-use stay_alive::{DriverShout, ENGINE_VOICES, Sfx, SoundKind, audio_plugin};
+use stay_alive::{DriverShout, ENGINE_VOICES, EngineSlot, Sfx, SoundKind, audio_plugin};
 
 /// 有音效外掛、但沒有 Bevy AudioPlugin（不開音效裝置）的無頭 App，停在標題。
 fn audio_app() -> App {
@@ -1994,6 +1994,67 @@ fn no_audio_in_headless_without_plugin() {
     assert_eq!(sfx_count(&mut app, SoundKind::Ambience), 1);
 }
 
+fn engine_assignment(app: &mut App) -> Vec<Option<u64>> {
+    let w = app.world_mut();
+    w.query::<&EngineSlot>().iter(w).map(|s| s.0).collect()
+}
+
+/// 離行人（沒有鏡頭時的聽者）最近的 n 台車，編號排序。
+fn nearest_vehicles(app: &App, n: usize) -> Vec<u64> {
+    let w = &app.world().resource::<SimWorld>().0;
+    let mut d: Vec<(f32, u64)> = w
+        .vehicles
+        .iter()
+        .map(|v| ((v.obb().center - w.ped.pos).len(), v.id))
+        .collect();
+    d.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut ids: Vec<u64> = d.iter().take(n).map(|(_, id)| *id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn engine_voices_follow_nearest_vehicles() {
+    let mut app = audio_app();
+    enter_playing(&mut app);
+    for check in 0..6 {
+        for _ in 0..40 {
+            app.update();
+        }
+        let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+        assert!(cars > ENGINE_VOICES, "需要比音源多的車，現在 {cars} 台");
+        let mut got: Vec<u64> = engine_assignment(&mut app).into_iter().flatten().collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            nearest_vehicles(&app, ENGINE_VOICES),
+            "第 {check} 次檢查"
+        );
+    }
+}
+
+#[test]
+fn paused_engines_have_no_vehicle() {
+    let mut app = audio_app();
+    enter_playing(&mut app);
+    for _ in 0..60 {
+        app.update();
+    }
+    assert!(engine_assignment(&mut app).iter().any(Option::is_some));
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    let slots = engine_assignment(&mut app);
+    assert_eq!(slots.len(), ENGINE_VOICES);
+    assert!(
+        slots.iter().all(Option::is_none),
+        "暫停時引擎要靜音：{slots:?}"
+    );
+}
+
 #[test]
 fn engine_voices_are_capped() {
     let mut app = audio_app();
@@ -2009,14 +2070,91 @@ fn engine_voices_are_capped() {
     assert_eq!(sfx_count(&mut app, SoundKind::Engine), ENGINE_VOICES);
 }
 
-#[test]
-fn menu_keys_click() {
+/// 有按鍵處理的音效 App，停在標題。
+fn ui_app() -> App {
     let mut app = audio_app();
     app.add_plugins(input_plugin);
     app.update();
+    app
+}
+
+fn ui_clicks(app: &mut App) -> usize {
+    sfx_count(app, SoundKind::UiMove) + sfx_count(app, SoundKind::UiConfirm)
+}
+
+/// 等到播完的介面音都移除（介面音都不到 0.4 秒）。
+fn wait_clicks_gone(app: &mut App) {
+    for _ in 0..40 {
+        app.update();
+    }
+    assert_eq!(ui_clicks(app), 0);
+}
+
+#[test]
+fn menu_keys_click() {
+    let mut app = ui_app();
     press(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::LevelSelect);
     assert_eq!(sfx_count(&mut app, SoundKind::UiConfirm), 1);
     press(&mut app, KeyCode::ArrowDown);
     assert_eq!(sfx_count(&mut app, SoundKind::UiMove), 1);
+}
+
+#[test]
+fn title_ignores_unhandled_keys_silently() {
+    // 標題不處理數字鍵與方向鍵：不響。
+    let mut app = ui_app();
+    for key in [
+        KeyCode::Digit1,
+        KeyCode::Digit3,
+        KeyCode::ArrowDown,
+        KeyCode::KeyS,
+    ] {
+        press(&mut app, key);
+        assert_eq!(state(&app), AppState::Title);
+        assert_eq!(ui_clicks(&mut app), 0, "{key:?} 在標題不該響");
+    }
+}
+
+#[test]
+fn level_select_digit_clicks() {
+    let mut app = ui_app();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    wait_clicks_gone(&mut app);
+    press(&mut app, KeyCode::Digit2);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiConfirm), 1);
+}
+
+#[test]
+fn cleared_r_clicks() {
+    let mut app = ui_app();
+    enter_playing(&mut app);
+    clear_current(&mut app);
+    wait_clicks_gone(&mut app);
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiConfirm), 1);
+}
+
+#[test]
+fn esc_pause_and_esc_back_both_click() {
+    let mut app = ui_app();
+    enter_playing(&mut app);
+    app.update();
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Paused);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiMove), 1, "Esc 暫停要響");
+    wait_clicks_gone(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiConfirm), 1, "繼續要響");
+    // 選關按 Esc 回標題，和 Esc 暫停一樣響。
+    let mut app = ui_app();
+    press(&mut app, KeyCode::Enter);
+    wait_clicks_gone(&mut app);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiMove), 1, "Esc 回去要響");
 }

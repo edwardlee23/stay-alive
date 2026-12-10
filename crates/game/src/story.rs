@@ -5,6 +5,7 @@
 //! 一章的第一段之前有開場畫面（StoryIntro）；之後每段的串場文字顯示在上一段的過關畫面上，
 //! 最後一段過完的過關畫面就是章末反思。
 
+use crate::audio::UiSound;
 use crate::endless::{GameMode, back_to_levels};
 use crate::levels::enter_pressed;
 use crate::save::{ProgressRes, SaveStore, save};
@@ -88,12 +89,14 @@ fn forget_title_t(mut pressed: ResMut<TitleTPressed>) {
 pub(crate) fn title_story_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut pressed: ResMut<TitleTPressed>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if keys.just_pressed(KeyCode::KeyT) {
         pressed.0 = true;
     }
     if keys.just_released(KeyCode::KeyT) && std::mem::take(&mut pressed.0) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::StorySelect);
     }
 }
@@ -102,6 +105,7 @@ pub(crate) fn title_story_key(
 fn select_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<GameMode>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let count = story().chapters.len();
@@ -111,26 +115,40 @@ fn select_keys(
         .position(|k| keys.just_pressed(*k));
     if let Some(c) = picked {
         *mode = GameMode::Story { chapter: c, leg: 0 };
+        ui.write(UiSound::Confirm);
         next.set(AppState::StoryIntro);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }
 
 /// 開場畫面：Enter 開始走第 1 段、Esc 回標題。
-fn intro_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+fn intro_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }
 
 /// 死亡畫面：Enter 重走同一段（同一個角色、同一段的車流）、Esc 回標題。
-fn dead_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+fn dead_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }
@@ -140,18 +158,21 @@ fn dead_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppStat
 fn cleared_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Res<GameMode>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let GameMode::Story { chapter, leg } = *mode else {
         return;
     };
     if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(if finished(chapter, leg) {
             AppState::StorySelect
         } else {
             AppState::Playing
         });
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }

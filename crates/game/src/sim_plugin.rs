@@ -1,6 +1,7 @@
 //! 模擬層：持有 core 的 World，依 Bevy 的時間推進，切換死亡、過關與暫停。只放邏輯，不碰渲染。
 //! 標題畫面（以及從標題進的設定畫面）背景跑第 1 關的車流，行人放在地圖外。
 
+use crate::audio::UiSound;
 use crate::endless::GameMode;
 use crate::levels::{self, CurrentLevel, LevelScoped, LoadedLevel};
 use crate::save::SettingsRes;
@@ -54,6 +55,7 @@ impl Plugin for SimPlugin {
         let book = load_factbook(FACTS_TOML).expect("內嵌的 facts.toml 應該能載入");
         app.init_state::<AppState>()
             .add_message::<WindowFocused>()
+            .add_message::<UiSound>()
             .init_resource::<PedInputRes>()
             .init_resource::<CursorLocked>()
             .init_resource::<Round>()
@@ -245,8 +247,14 @@ fn assume_cursor_locked(mut locked: ResMut<CursorLocked>) {
     locked.0 = true;
 }
 
-fn pause_on_cursor_unlock(locked: Res<CursorLocked>, mut next: ResMut<NextState<AppState>>) {
+/// 網頁版玩家按 Esc 時，瀏覽器自己解除鎖定、按鍵不一定送到頁面：比照 Esc 暫停發出介面音。
+fn pause_on_cursor_unlock(
+    locked: Res<CursorLocked>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if !locked.0 {
+        ui.write(UiSound::Move);
         next.set(AppState::Paused);
     }
 }

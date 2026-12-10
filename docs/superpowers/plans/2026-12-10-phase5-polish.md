@@ -104,10 +104,10 @@
 
 - **做法**：自訂音源 `Synth`（實作 `Decodable`，單聲道 22050 Hz、啟動時合成一次），不開 Bevy 的 `wav` feature，不加新依賴。全部集中在 `crates/game/src/audio.rs`，`vehicles.rs`、`scene.rs`、`sim_plugin.rs` 不動：死亡的撞擊聲掛 `OnEnter(AppState::Dead)`，號誌聲看 `SimWorld` 的 `ped_light()`，HUD 只多寫一個 `DriverShout` 訊息。
 - **引擎聲不是每台車一個音源**：固定 4 個循環音源（`ENGINE_VOICES`）分給離聽者（第一人稱鏡頭）最近的 4 台車，原本分到的車還在最近 4 台內就不換，位置跟車、播放速度（音高）跟車速；機車、汽車、公車用同一段循環音、不同播放速度（機車 1.9 倍、公車 0.7 倍）。距離衰減用 Bevy 空間音效（縮放 0.2：5 公尺內全音量、20 公尺約 6%）。車流停著（暫停、死亡、過關、從暫停進的設定）時引擎靜音；標題與其他選單的背景車流照樣有引擎聲。
-- **喇叭、號誌聲、撞擊、介面音不做空間音效**（直接播）；號誌聲只在遊玩中響。介面音由 `audio.rs` 統一聽按鍵（遊玩以外的畫面：Enter、數字鍵、標題的 O／I／T／E 是確認；方向鍵、W、S、Esc 是移動），不改各選單的程式。
+- **喇叭、號誌聲、撞擊、介面音不做空間音效**（直接播）；號誌聲只在遊玩中響。介面音由各畫面的按鍵處理在真的處理到按鍵時寫一個 `UiSound` 訊息（`Move`：移動、翻頁、調整、Esc 暫停或回上一個畫面；`Confirm`：確認、開始、繼續、重來），`audio.rs` 收到才發聲；沒處理的鍵（例如標題的數字鍵）不響。網頁版瀏覽器自己解除滑鼠鎖定而暫停時，比照 Esc 暫停也響。
 - **單次音效自己計時移除**：用 `PlaybackSettings::ONCE` 加上自己的倒數，播完（長度加 0.25 秒）移除；沒有 Bevy AudioPlugin 的無頭測試也一樣產生、移除。音量調到 0 時正在播的全部移除，調回來時循環音重新產生。
-- **網頁版**：`web/index.html` 記下 AudioContext，在按鍵或點擊時 `resume()`；之前音效照常排隊、沒有聲音，不 panic。
-- **測試**：`signal_beep_rate_follows_light` 是 `audio.rs` 的純函式測試（10 秒內綠燈 10 下、閃綠 40 下），`tone_has_expected_length_and_peak` 等也在 `audio.rs`；`volume_zero_spawns_nothing`、`horn_on_driver_shout`、`crash_sound_on_death_once`、`no_audio_in_headless_without_plugin` 在 `headless.rs`。多加的測試：`loops_are_seamless`、`one_shots_are_short_and_in_range`、`engine_voices_keep_their_vehicle`、`decoder_plays_every_sample_once`、`volume_to_zero_stops_playing_sounds`、`engine_voices_are_capped`、`menu_keys_click`。
+- **網頁版**：`web/index.html` 在 `<head>` 的一般 script（比模組 script 先執行，wasm 的 JS 膠水程式載入前）換掉 `AudioContext`，記下 Bevy（cpal）建立的 context，在按鍵或點擊時 `resume()`；之前音效照常排隊、沒有聲音，不 panic。驗證：`scripts/build-web.sh` 建置後用 Playwright 開頁，攔截記到 Bevy 的 1 個 context；Playwright 的 Chromium 預設允許自動播放、一開始就是 running，所以手動 `suspend()` 後按方向鍵，`resume()` 被呼叫、變回 running。
+- **測試**：`signal_beep_rate_follows_light` 是 `audio.rs` 的純函式測試（10 秒內綠燈 10 下、閃綠 40 下），`tone_has_expected_length_and_peak` 等也在 `audio.rs`；`volume_zero_spawns_nothing`、`horn_on_driver_shout`、`crash_sound_on_death_once`、`no_audio_in_headless_without_plugin` 在 `headless.rs`。多加的測試：`loops_are_seamless`、`one_shots_are_short_and_in_range`、`engine_voices_keep_their_vehicle`、`decoder_plays_every_sample_once`、`volume_to_zero_stops_playing_sounds`、`engine_voices_are_capped`、`engine_voices_follow_nearest_vehicles`（分到的車就是離聽者最近的 4 台；拿掉距離排序會失敗）、`paused_engines_have_no_vehicle`（暫停時所有音源都沒分到車；暫停時照樣分配會失敗）、`menu_keys_click`、`title_ignores_unhandled_keys_silently`、`level_select_digit_clicks`、`cleared_r_clicks`、`esc_pause_and_esc_back_both_click`。
 
 ## PR C：街景與車輛模型（Task 7–8）
 

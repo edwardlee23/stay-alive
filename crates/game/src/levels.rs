@@ -1,5 +1,6 @@
 //! 關卡切換：目前選的關卡、選關畫面與結束畫面的按鍵，以及換關時要重建的關卡實體。只放邏輯，不碰渲染。
 
+use crate::audio::UiSound;
 use crate::endless::is_levels;
 use crate::state::AppState;
 use bevy::prelude::*;
@@ -57,8 +58,13 @@ pub(crate) fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
 }
 
-pub(crate) fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+pub(crate) fn title_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::LevelSelect);
     }
 }
@@ -67,6 +73,7 @@ pub(crate) fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextS
 fn select_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut current: ResMut<CurrentLevel>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let count = level_count();
@@ -76,23 +83,34 @@ fn select_keys(
         .and_then(|d| level_index_for_number(d as u32 + 1));
     if let Some(i) = digit_level {
         current.set_if_neq(CurrentLevel(i));
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     } else if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
+        ui.write(UiSound::Move);
         current.set_if_neq(CurrentLevel(current.0.saturating_sub(1)));
     } else if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
+        ui.write(UiSound::Move);
         current.set_if_neq(CurrentLevel((current.0 + 1).min(count.saturating_sub(1))));
     }
 }
 
 /// 死亡畫面：Enter 重玩同一關、Esc 回標題。
-fn dead_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+fn dead_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }
@@ -101,16 +119,20 @@ fn dead_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppStat
 fn cleared_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut current: ResMut<CurrentLevel>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if enter_pressed(&keys) {
         if has_next_level(current.0) {
             current.0 += 1;
         }
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::KeyR) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }

@@ -19,7 +19,9 @@ mod vehicles;
 use bevy::prelude::*;
 
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
-pub use audio::{DriverShout, ENGINE_VOICES, Sfx, SoundKind, plugin as audio_plugin};
+pub use audio::{
+    DriverShout, ENGINE_VOICES, EngineSlot, Sfx, SoundKind, UiSound, plugin as audio_plugin,
+};
 pub use camera::{
     TITLE_ORBIT_CENTER, ground_to_world, plugin as camera_plugin, vertical_fov, yaw_to_rotation,
 };
