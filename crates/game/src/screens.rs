@@ -1,6 +1,7 @@
 //! 標題、選關、暫停、死亡與過關畫面（UI 疊層）。
 
 use crate::UiFont;
+use crate::endless::{GameMode, cleared_line, finish_leg};
 use crate::hud::pick;
 use crate::levels::{CurrentLevel, has_next_level};
 use crate::save::ProgressRes;
@@ -45,7 +46,7 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(OnEnter(AppState::Paused), spawn_paused)
         .add_systems(OnEnter(AppState::Dead), start_death)
-        .add_systems(OnEnter(AppState::Cleared), spawn_cleared)
+        .add_systems(OnEnter(AppState::Cleared), spawn_cleared.after(finish_leg))
         .add_systems(Update, fit_ui_to_window)
         .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)));
 }
@@ -225,6 +226,8 @@ fn start_death(mut commands: Commands, mut timer: ResMut<DeathTimer>) {
 }
 
 /// 倒下並淡出 FALL_SECS 秒後，顯示駕駛罵聲、新聞標題、真實數據與安全提示。不畫血。
+/// 無盡生存多兩行：活了幾天與最佳紀錄，按鍵換成從第 1 天重來。
+#[allow(clippy::too_many_arguments)]
 fn death_sequence(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -232,6 +235,8 @@ fn death_sequence(
     font: Res<UiFont>,
     world: Res<SimWorld>,
     facts: Res<Facts>,
+    mode: Res<GameMode>,
+    progress: Res<ProgressRes>,
     mut fades: Query<(Entity, &mut DeathFade, &mut BackgroundColor)>,
 ) {
     timer.0 += time.delta_secs();
@@ -299,12 +304,25 @@ fn death_sequence(
                     Color::srgb(0.6, 1.0, 0.6),
                 ));
             }
-            p.spawn(line(
-                &font,
-                text::DEAD_KEYS,
-                22.0,
-                Color::srgb(1.0, 0.85, 0.3),
-            ));
+            let keys = match *mode {
+                GameMode::Levels => text::DEAD_KEYS,
+                GameMode::Endless(run) => {
+                    p.spawn(line(
+                        &font,
+                        text::fill(text::ENDLESS_SURVIVED, &[&run.days_survived().to_string()]),
+                        32.0,
+                        Color::WHITE,
+                    ));
+                    p.spawn(line(
+                        &font,
+                        text::fill(text::ENDLESS_BEST, &[&progress.0.best_days.to_string()]),
+                        22.0,
+                        DIM,
+                    ));
+                    text::ENDLESS_DEAD_KEYS
+                }
+            };
+            p.spawn(line(&font, keys, 22.0, Color::srgb(1.0, 0.85, 0.3)));
         });
     }
 }
@@ -314,12 +332,16 @@ fn spawn_cleared(
     font: Res<UiFont>,
     world: Res<SimWorld>,
     current: Res<CurrentLevel>,
+    mode: Res<GameMode>,
 ) {
-    // 還有下一關時 Enter 進下一關；最後一關 Enter 重玩，並換成全破的文案。
-    let (sub, keys) = if has_next_level(current.0) {
-        (text::CLEARED_SUB, text::CLEARED_KEYS_NEXT)
-    } else {
-        (text::ALL_CLEARED, text::CLEARED_KEYS)
+    // 無盡生存：到便利商店或平安到家，Enter 走下一段。
+    // 關卡模式：還有下一關時 Enter 進下一關；最後一關 Enter 重玩，並換成全破的文案。
+    let (sub, keys) = match *mode {
+        GameMode::Endless(run) => (cleared_line(&run), text::ENDLESS_NEXT_KEYS),
+        GameMode::Levels if has_next_level(current.0) => {
+            (text::CLEARED_SUB.to_string(), text::CLEARED_KEYS_NEXT)
+        }
+        GameMode::Levels => (text::ALL_CLEARED.to_string(), text::CLEARED_KEYS),
     };
     // 模擬時間從關卡暖機秒數起算；過關時間只算玩家實際玩的部分。
     let time = match world.0.outcome {

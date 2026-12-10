@@ -169,10 +169,13 @@ pub(crate) fn plugin(app: &mut App) {
     let (store, progress) = open(store);
     app.insert_resource(store)
         .insert_resource(ProgressRes(progress))
-        .add_systems(OnEnter(AppState::Cleared), record_clear);
+        .add_systems(
+            OnEnter(AppState::Cleared),
+            record_clear.run_if(crate::endless::is_levels),
+        );
 }
 
-/// 過關時記下這一關；第一次過才寫檔。
+/// 關卡模式過關時記下這一關；第一次過才寫檔。無盡生存的過關不算。
 fn record_clear(world: Res<SimWorld>, mut progress: ResMut<ProgressRes>, store: Res<SaveStore>) {
     if progress.0.mark_cleared(&world.0.level().id) {
         save(&store, &progress.0);

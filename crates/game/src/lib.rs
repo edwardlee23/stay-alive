@@ -2,6 +2,7 @@
 
 mod about;
 pub mod camera;
+pub mod endless;
 mod hud;
 mod input;
 pub mod levels;
@@ -16,6 +17,7 @@ use bevy::prelude::*;
 
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
+pub use endless::GameMode;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use save::{ProgressRes, SaveStore};
 pub use scene::PedSignalPost;
@@ -33,6 +35,15 @@ pub(crate) mod text {
     pub const ABOUT_HINT: &str = "I 關於數據";
     pub const ENDLESS_HINT: &str = "E 無盡生存";
     pub const ENDLESS_LOCKED: &str = "無盡生存：破完全部關卡後解鎖";
+    pub const ENDLESS_AT_STORE: &str = "到便利商店了。買完了，該回家了。";
+    pub const ENDLESS_HOME: &str = "第 {} 天，平安到家。";
+    pub const ENDLESS_NEXT_KEYS: &str = "Enter 繼續走　　Esc 回標題";
+    pub const ENDLESS_SURVIVED: &str = "你活了 {} 天。";
+    pub const ENDLESS_BEST: &str = "最佳紀錄：{} 天";
+    pub const ENDLESS_DEAD_KEYS: &str = "Enter 從第 1 天重來　　Esc 回標題";
+    pub const ENDLESS_HUD: &str = "無盡生存　第 {} 天　{}";
+    pub const ENDLESS_OUTBOUND: &str = "去程";
+    pub const ENDLESS_RETURN: &str = "回程";
     pub const ABOUT_TITLE: &str = "關於數據";
     pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
     pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
@@ -89,6 +100,15 @@ pub fn ui_strings() -> &'static [&'static str] {
         ABOUT_HINT,
         ENDLESS_HINT,
         ENDLESS_LOCKED,
+        ENDLESS_AT_STORE,
+        ENDLESS_HOME,
+        ENDLESS_NEXT_KEYS,
+        ENDLESS_SURVIVED,
+        ENDLESS_BEST,
+        ENDLESS_DEAD_KEYS,
+        ENDLESS_HUD,
+        ENDLESS_OUTBOUND,
+        ENDLESS_RETURN,
         ABOUT_TITLE,
         ABOUT_NOTE,
         ABOUT_PAGE,

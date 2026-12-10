@@ -6,13 +6,16 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::save::load;
 use stay_alive::{
-    AboutPage, AppState, CurrentLevel, CursorLocked, Facts, LevelScenePlugin, LevelScoped,
-    LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin, SimWorld,
-    VehicleTag, about_pages, screens_plugin, vehicles_plugin, yaw_to_rotation,
+    AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
+    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
+    SimWorld, VehicleTag, about_pages, screens_plugin, vehicles_plugin, yaw_to_rotation,
 };
+use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, level_number_at, load_level_at};
+use stay_alive_core::progress::Progress;
 use stay_alive_core::sim::{DT, Outcome};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 fn app() -> App {
@@ -354,8 +357,13 @@ fn scene_app() -> App {
 
 /// 帶場景的無頭 App；給 Some(i) 時開機就直接建第 i 個關卡，不經過換關。
 fn scene_app_at(level: Option<usize>) -> App {
+    scene_app_with(level, SaveStore::Memory(Default::default()))
+}
+
+/// 帶場景的無頭 App，存檔用指定的 store。
+fn scene_app_with(level: Option<usize>, store: SaveStore) -> App {
     let mut app = App::new();
-    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.insert_resource(store);
     app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
@@ -569,4 +577,232 @@ fn bus_mesh_follows_obb() {
         }
     }
     assert!(checked > 10, "轉彎途中只檢查到 {checked} 幀");
+}
+
+/// 全部關卡都過過的記憶體存檔（無盡生存已解鎖）。
+fn unlocked_store() -> SaveStore {
+    let mut p = Progress::default();
+    for i in 0..level_count() {
+        p.mark_cleared(&load_level_at(i).unwrap().id);
+    }
+    SaveStore::Memory(Arc::new(Mutex::new(Some(p.to_ron()))))
+}
+
+/// 無盡生存已解鎖、有場景與畫面文字的無頭 App，停在標題。
+fn endless_app() -> App {
+    let mut app = scene_app_with(None, unlocked_store());
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    // 外掛加在第一次狀態轉換之後：重進一次標題，讓標題畫面重建。
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    assert!(app.world().resource::<ProgressRes>().0.endless_unlocked());
+    app
+}
+
+fn mode(app: &App) -> GameMode {
+    *app.world().resource::<GameMode>()
+}
+
+fn run_of(app: &App) -> Run {
+    match mode(app) {
+        GameMode::Endless(run) => run,
+        m => panic!("應該在無盡生存，實際是 {m:?}"),
+    }
+}
+
+fn level_id(app: &App) -> String {
+    app.world().resource::<SimWorld>().0.level().id.clone()
+}
+
+/// 世界與場景是不是這一段該走的那一關。
+fn assert_on_run_level(app: &App) {
+    let run = run_of(app);
+    assert_eq!(level_id(app), load_level_at(run.level_index()).unwrap().id);
+    assert_eq!(app.world().resource::<LoadedLevel>().0, run.level_index());
+}
+
+fn has_text(app: &mut App, s: &str) -> bool {
+    all_texts(app).iter().any(|t| t.contains(s))
+}
+
+/// 等死亡畫面的文字出現（倒下淡出之後）。
+fn wait_death_screen(app: &mut App) {
+    for _ in 0..120 {
+        app.update();
+    }
+}
+
+/// 把行人放到一台車上，幾步內進入死亡狀態。
+fn die_under_car(app: &mut App) {
+    for _ in 0..600 {
+        if !app.world().resource::<SimWorld>().0.vehicles.is_empty() {
+            break;
+        }
+        app.update();
+    }
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let car = world.0.vehicles.first().expect("要有車").obb().center;
+        world.0.ped.pos = car;
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(app), AppState::Dead);
+}
+
+#[test]
+fn endless_locked_ignores_e() {
+    let mut app = app();
+    assert!(!app.world().resource::<ProgressRes>().0.endless_unlocked());
+    press(&mut app, KeyCode::KeyE);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+#[test]
+fn endless_starts_day_one_outbound() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    assert_eq!(state(&app), AppState::Playing);
+    let run = run_of(&app);
+    assert_eq!((run.day, run.leg), (1, Leg::Outbound));
+    assert_on_run_level(&app);
+    let title = load_level_at(run.level_index()).unwrap().title;
+    assert_eq!(
+        hud_titles(&mut app),
+        vec![format!("無盡生存　第 1 天　去程　{title}")]
+    );
+}
+
+#[test]
+fn clearing_both_legs_counts_a_day() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    clear_current(&mut app);
+    assert!(has_text(&mut app, "到便利商店了。買完了，該回家了。"));
+    assert!(has_text(&mut app, "Enter 繼續走　　Esc 回標題"));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    let run = run_of(&app);
+    assert_eq!((run.day, run.leg), (1, Leg::Return));
+    assert_on_run_level(&app);
+    let title = load_level_at(run.level_index()).unwrap().title;
+    assert_eq!(
+        hud_titles(&mut app),
+        vec![format!("無盡生存　第 1 天　回程　{title}")]
+    );
+
+    clear_current(&mut app);
+    assert!(has_text(&mut app, "第 1 天，平安到家。"));
+    assert_eq!(app.world().resource::<ProgressRes>().0.best_days, 1);
+    let saved = load(app.world().resource::<SaveStore>());
+    assert_eq!(saved.best_days, 1, "破紀錄要寫進存檔");
+
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    let run = run_of(&app);
+    assert_eq!((run.day, run.leg), (2, Leg::Outbound));
+    assert_on_run_level(&app);
+}
+
+#[test]
+fn death_on_return_counts_completed_days() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    let seed = run_of(&app).seed;
+    // 第 1 天去回、第 2 天去程都過，走到第 2 天回程。
+    for _ in 0..3 {
+        clear_current(&mut app);
+        press(&mut app, KeyCode::Enter);
+    }
+    let run = run_of(&app);
+    assert_eq!((run.day, run.leg), (2, Leg::Return));
+    die_under_car(&mut app);
+    wait_death_screen(&mut app);
+    assert!(
+        has_text(&mut app, "你活了 1 天。"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "最佳紀錄：1 天"));
+    assert!(has_text(&mut app, "Enter 從第 1 天重來　　Esc 回標題"));
+    assert!(!has_text(&mut app, "Enter 再試一次"));
+    assert_eq!(app.world().resource::<ProgressRes>().0.best_days, 1);
+
+    // Enter：新的一輪，從第 1 天去程重來，種子不同。
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    let run = run_of(&app);
+    assert_eq!((run.day, run.leg), (1, Leg::Outbound));
+    assert_ne!(run.seed, seed, "重來要換新種子");
+    assert_on_run_level(&app);
+}
+
+#[test]
+fn endless_death_on_day_one_survives_zero_days() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    die_under_car(&mut app);
+    wait_death_screen(&mut app);
+    assert!(
+        has_text(&mut app, "你活了 0 天。"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "最佳紀錄：0 天"));
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+#[test]
+fn endless_does_not_mark_levels() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    // 清掉過關紀錄（無盡生存已經在進行中），看無盡模式過關會不會記進去。
+    app.world_mut()
+        .resource_mut::<ProgressRes>()
+        .0
+        .cleared
+        .clear();
+    clear_current(&mut app);
+    assert!(
+        app.world().resource::<ProgressRes>().0.cleared.is_empty(),
+        "無盡模式過關不能算關卡模式過關"
+    );
+    // 回程中途回標題。
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    assert_eq!(mode(&app), GameMode::Levels);
+    assert_eq!(app.world().resource::<ProgressRes>().0.best_days, 0);
+
+    // 關卡模式玩第 1 關：過關畫面是關卡模式的文字，不動最佳天數。
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(level_id(&app), "01-right-turn");
+    let title = load_level_at(0).unwrap().title;
+    assert_eq!(hud_titles(&mut app), vec![title]);
+    clear_current(&mut app);
+    let progress = &app.world().resource::<ProgressRes>().0;
+    assert!(progress.cleared.contains("01-right-turn"));
+    assert_eq!(progress.best_days, 0);
+    assert!(has_text(&mut app, "過關！"));
+    assert!(!has_text(&mut app, "便利商店"));
+    assert!(!has_text(&mut app, "平安到家"));
+    assert!(!has_text(&mut app, "Enter 繼續走"));
+    // Enter 進下一關（關卡模式的按鍵）。
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), 1);
 }
