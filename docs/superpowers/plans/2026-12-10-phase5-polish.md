@@ -60,7 +60,7 @@
 ### Task 1：core `settings` 與 World 視野角
 **Files:** Create `crates/core/src/settings.rs`；Modify `lib.rs`、`sim.rs`、`vision.rs`。
 **Produces:** `#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Settings { pub fov_deg: u32, pub head_bob: bool, pub volume: u32, pub mouse: u32 }`；`Default`（85、false、70、100）；`from_ron(&str) -> Settings`（壞檔回預設、超出範圍夾回）、`to_ron`、`fov_rad()`；常數 `FOV_RANGE = 70..=100`、`VOLUME_RANGE = 0..=100`、`MOUSE_RANGE = 50..=200`。`World::set_fov(&mut self, rad: f32)`，`can_see` 改吃 fov 參數。
-- [x] 測試：`settings_roundtrip`、`settings_clamp`（300→100、-5 不合法→預設或 0）、`settings_garbage_default`、`narrow_fov_hides_side_driver`（駕駛在 40° 處：85° 看得到、70° 看不到）。先失敗再實作。
+- [x] 測試：`settings_roundtrip`、`settings_clamp`（300→100、-5 不合法→預設或 0）、`settings_garbage_default`、`narrow_fov_hides_side_driver`（行人視線偏離車身最近一點 38°：85° 看得到也對得上眼、70° 都不行（40° 的情境由 vision.rs 的 narrow_fov_hides_side_target 驗））。先失敗再實作。
 
 ### Task 2：設定存讀與套用
 **Files:** Modify `crates/game/src/save.rs`（`SettingsRes`、`settings.ron`／`stay-alive.settings`）、`camera.rs`（FOV、晃動）、`input.rs`（滑鼠靈敏度）、`sim_plugin.rs`（建 World 時 `set_fov`）。
