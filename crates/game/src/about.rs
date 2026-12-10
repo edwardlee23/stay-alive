@@ -1,6 +1,7 @@
 //! 關於數據頁：列出遊戲用到的每一筆真實數據與來源，三筆一頁。
 
 use crate::UiFont;
+use crate::audio::UiSound;
 use crate::screens::{DIM, line, line_with, overlay};
 use crate::sim_plugin::Facts;
 use crate::state::AppState;
@@ -31,6 +32,7 @@ pub(crate) fn page_facts(facts: &[Fact], page: usize) -> &[Fact] {
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<AboutPage>()
         .init_resource::<ButtonInput<KeyCode>>()
+        .add_message::<UiSound>()
         .add_systems(
             Update,
             (
@@ -57,8 +59,13 @@ fn reset_page(mut page: ResMut<AboutPage>) {
     page.0 = 0;
 }
 
-fn title_about_key(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+fn title_about_key(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if keys.just_pressed(KeyCode::KeyI) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::About);
     }
 }
@@ -68,14 +75,18 @@ fn about_keys(
     keys: Res<ButtonInput<KeyCode>>,
     facts: Res<Facts>,
     mut page: ResMut<AboutPage>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let last = about_pages(facts.0.facts.len()) - 1;
     if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     } else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
+        ui.write(UiSound::Move);
         page.set_if_neq(AboutPage(page.0.saturating_sub(1)));
     } else if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
+        ui.write(UiSound::Move);
         page.set_if_neq(AboutPage((page.0 + 1).min(last)));
     }
 }

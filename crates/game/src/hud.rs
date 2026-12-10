@@ -1,6 +1,7 @@
 //! HUD：左上行人號誌與倒數、右上關卡標題、中央準心；不禮讓的車擦身而過時浮出駕駛的罵聲。
 
 use crate::UiFont;
+use crate::audio::DriverShout;
 use crate::camera::{PlayerCamera, ground_to_world};
 use crate::endless::{GameMode, hud_title};
 use crate::levels::{LevelScoped, LoadedLevel};
@@ -68,6 +69,7 @@ struct NearMiss {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<NearMiss>()
+        .add_message::<DriverShout>()
         .add_systems(Startup, (spawn_hud, spawn_phone))
         .add_systems(
             Update,
@@ -339,6 +341,7 @@ fn near_miss_swearing(
     font: Res<UiFont>,
     time: Res<Time<Real>>,
     mut near: ResMut<NearMiss>,
+    mut shouts: MessageWriter<DriverShout>,
 ) {
     let w = &world.0;
     if w.outcome != stay_alive_core::sim::Outcome::Running {
@@ -370,6 +373,8 @@ fn near_miss_swearing(
         let Some(line) = pick(&copy.driver_lines, seed) else {
             continue;
         };
+        // 罵人的同時按喇叭（音效外掛聽這個訊息）。
+        shouts.write(DriverShout { vehicle: v.id });
         commands.spawn(bubble(v.id)).with_child((
             Text::new(line.to_string()),
             font.at(26.0),

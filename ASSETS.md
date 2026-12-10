@@ -16,6 +16,8 @@
 | `assets/models/kenney/city-kit-commercial/building-h.glb` | Kenney（City Kit (Commercial)） | CC0 1.0，見 `assets/models/kenney/city-kit-commercial/License.txt` | https://kenney.nl/assets/city-kit-commercial |
 | `assets/models/kenney/city-kit-commercial/Textures/colormap.png` | Kenney（City Kit (Commercial)） | CC0 1.0，見 `assets/models/kenney/city-kit-commercial/License.txt` | https://kenney.nl/assets/city-kit-commercial |
 
+音效全部由程式在執行時合成（`crates/game/src/audio.rs`，自製），不放任何音檔，也不用第三方錄音或取樣。
+
 上游 README 的「授權」一節宣告「Cubic」與「俐方體」是保留名稱（OFL.txt 本身沒有寫）。之後為網頁版做字型子集化時，子集化後的字型屬於修改版本，必須改用其他名稱，並同樣以 OFL 1.1 發布。
 
 Kenney 模型只複製遊戲用到的 .glb、它們共用的貼圖 `Textures/colormap.png`（.glb 以相對路徑引用）與原始的 `License.txt`；兩個套件的貼圖同名不同內容，所以各放一個資料夾。

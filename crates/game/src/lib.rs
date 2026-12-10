@@ -1,6 +1,7 @@
 //! Stay Alive 遊戲層的共用部分，供執行檔與整合測試使用。
 
 mod about;
+pub mod audio;
 pub mod camera;
 pub mod endless;
 mod hud;
@@ -18,6 +19,9 @@ mod vehicles;
 use bevy::prelude::*;
 
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
+pub use audio::{
+    DriverShout, ENGINE_VOICES, EngineSlot, Sfx, SoundKind, UiSound, plugin as audio_plugin,
+};
 pub use camera::{
     TITLE_ORBIT_CENTER, ground_to_world, plugin as camera_plugin, vertical_fov, yaw_to_rotation,
 };
@@ -236,6 +240,7 @@ impl Plugin for GamePlugin {
             hud::plugin,
             screens::plugin,
             about::ui_plugin,
+            audio::plugin,
         ));
     }
 }

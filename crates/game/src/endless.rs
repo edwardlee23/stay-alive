@@ -3,6 +3,7 @@
 //! 沿用關卡模式的 Playing／Dead／Cleared 狀態與死亡畫面，不另開模擬：
 //! 開新一局時依 GameMode 建世界（sim_plugin），畫面文字依 GameMode 換（screens、hud）。
 
+use crate::audio::UiSound;
 use crate::levels::enter_pressed;
 use crate::save::{ProgressRes, SaveStore, save};
 use crate::sim_plugin::Round;
@@ -91,6 +92,7 @@ fn forget_title_e(mut pressed: ResMut<TitleEPressed>) {
 /// 標題畫面放開 E：解鎖了才開新的一輪，從第 1 天去程開始；沒解鎖沒反應。
 /// E 在遊戲中是右轉頭，按下就開始的話，還按著的 E 會讓開局就轉向，所以等放開才開始。
 /// 只認在標題畫面按下的 E：在死亡或過關畫面就按著、回標題後才放開的不算。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn title_endless_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut pressed: ResMut<TitleEPressed>,
@@ -98,6 +100,7 @@ pub(crate) fn title_endless_key(
     round: Res<Round>,
     time: Res<Time<Real>>,
     mut mode: ResMut<GameMode>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if keys.just_pressed(KeyCode::KeyE) {
@@ -107,6 +110,7 @@ pub(crate) fn title_endless_key(
         && std::mem::take(&mut pressed.0)
         && progress.0.endless_unlocked()
     {
+        ui.write(UiSound::Confirm);
         *mode = GameMode::Endless(Run::new(run_seed(&round, &time)));
         next.set(AppState::Playing);
     }
@@ -147,21 +151,30 @@ fn dead_keys(
     round: Res<Round>,
     time: Res<Time<Real>>,
     mut mode: ResMut<GameMode>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if enter_pressed(&keys) {
         *mode = GameMode::Endless(Run::new(run_seed(&round, &time)));
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }
 
 /// 過關畫面：Enter 走下一段（Run 在進過關畫面時已經推進）、Esc 回標題。
-fn cleared_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+fn cleared_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ui: MessageWriter<UiSound>,
+    mut next: ResMut<NextState<AppState>>,
+) {
     if enter_pressed(&keys) {
+        ui.write(UiSound::Confirm);
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(AppState::Title);
     }
 }

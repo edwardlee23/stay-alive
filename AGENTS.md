@@ -100,6 +100,7 @@ crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕
 crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
 crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面
 crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
+crates/game/src/audio.rs        音效：執行時合成（引擎、喇叭、號誌、撞擊、介面、環境音），音量依設定
 crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡

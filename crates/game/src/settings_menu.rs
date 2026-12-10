@@ -3,6 +3,7 @@
 //! 按鍵邏輯（plugin）由 SimPlugin 加入，無頭測試也會跑；畫面（ui_plugin）由畫面外掛加入。
 
 use crate::UiFont;
+use crate::audio::UiSound;
 use crate::endless::GameMode;
 use crate::save::{SettingsRes, SettingsStore, save_settings};
 use crate::screens::{line, overlay};
@@ -85,9 +86,11 @@ fn title_settings_key(
     mut pressed: ResMut<OPressed>,
     mut from: ResMut<SettingsFrom>,
     mut mode: ResMut<GameMode>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if o_released(&keys, &mut pressed) {
+        ui.write(UiSound::Confirm);
         from.0 = AppState::Title;
         mode.set_if_neq(GameMode::Levels);
         next.set(AppState::Settings);
@@ -99,9 +102,11 @@ fn pause_settings_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut pressed: ResMut<OPressed>,
     mut from: ResMut<SettingsFrom>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if o_released(&keys, &mut pressed) {
+        ui.write(UiSound::Confirm);
         from.0 = AppState::Paused;
         next.set(AppState::Settings);
     }
@@ -123,21 +128,25 @@ pub(crate) fn adjust(s: &mut Settings, row: usize, dir: i64) {
 }
 
 /// 設定畫面：↑↓ 選項、←→ 調值，值變了就存檔；Esc 回原來的畫面。
-fn settings_keys(
+pub(crate) fn settings_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut cursor: ResMut<SettingsCursor>,
     mut settings: ResMut<SettingsRes>,
     store: Res<SettingsStore>,
     from: Res<SettingsFrom>,
+    mut ui: MessageWriter<UiSound>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
+        ui.write(UiSound::Move);
         next.set(from.0);
         return;
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
+        ui.write(UiSound::Move);
         cursor.set_if_neq(SettingsCursor(cursor.0.saturating_sub(1)));
     } else if keys.just_pressed(KeyCode::ArrowDown) {
+        ui.write(UiSound::Move);
         cursor.set_if_neq(SettingsCursor((cursor.0 + 1).min(ROWS - 1)));
     }
     let dir = i64::from(keys.just_pressed(KeyCode::ArrowRight))
@@ -145,6 +154,8 @@ fn settings_keys(
     if dir == 0 {
         return;
     }
+    // 調整後的音量由音效外掛排在這之後讀，發聲用新的音量。
+    ui.write(UiSound::Move);
     let mut s = settings.0;
     adjust(&mut s, cursor.0, dir);
     if s != settings.0 {
