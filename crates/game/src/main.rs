@@ -67,13 +67,16 @@ mod debug {
             .add_systems(OnEnter(AppState::Paused), open_settings_from_pause);
     }
 
-    /// 搭配 START 與 SETTINGS：第一次進暫停畫面時開設定。
+    /// 搭配 START 與 SETTINGS：第一次進暫停畫面時開設定；沒有 START 時不管（玩家自己暫停的不算）。
     fn open_settings_from_pause(
         mut next: ResMut<NextState<AppState>>,
         mut from: ResMut<SettingsFrom>,
         mut done: Local<bool>,
     ) {
-        if *done || var("STAY_ALIVE_DEBUG_SETTINGS").is_none() {
+        if *done
+            || var("STAY_ALIVE_DEBUG_START").is_none()
+            || var("STAY_ALIVE_DEBUG_SETTINGS").is_none()
+        {
             return;
         }
         *done = true;
@@ -141,7 +144,11 @@ mod debug {
             return;
         }
         *done = true;
-        if var("STAY_ALIVE_DEBUG_PAUSE").is_some() || var("STAY_ALIVE_DEBUG_SETTINGS").is_some() {
+        // 只有 START 直接開的第一局才跳暫停或設定；從標題進設定再開始玩的不算。
+        if var("STAY_ALIVE_DEBUG_START").is_some()
+            && (var("STAY_ALIVE_DEBUG_PAUSE").is_some()
+                || var("STAY_ALIVE_DEBUG_SETTINGS").is_some())
+        {
             next.set(AppState::Paused);
         }
         let w = &mut world.0;

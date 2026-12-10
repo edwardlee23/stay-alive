@@ -80,7 +80,7 @@ impl Plugin for SimPlugin {
                     advance_world
                         .in_set(SimStep)
                         .run_if(in_state(AppState::Playing)),
-                    advance_title.in_set(SimStep).run_if(title_background),
+                    advance_title.in_set(SimStep).run_if(parked_background),
                     apply_fov
                         .before(SimStep)
                         .run_if(resource_changed::<SettingsRes>),
@@ -123,9 +123,10 @@ pub fn is_title_background(state: &AppState, from: &SettingsFrom) -> bool {
     }
 }
 
-/// 執行條件版的 is_title_background。
-fn title_background(state: Res<State<AppState>>, from: Res<SettingsFrom>) -> bool {
-    is_title_background(state.get(), &from)
+/// 背景車流要不要跑：行人放在地圖外（標題、選關、選章、開場、關於、從標題進的設定），
+/// 而且不在遊玩或暫停中。
+fn parked_background(state: Res<State<AppState>>, world: Res<SimWorld>) -> bool {
+    world.0.ped.pos == PARKED && !matches!(state.get(), AppState::Playing | AppState::Paused)
 }
 
 /// 第 level 關（0 起算）的新世界；第幾局加在關卡種子上。
@@ -207,7 +208,7 @@ fn park_pedestrian(mut world: ResMut<SimWorld>) {
     world.0.ped.pos = PARKED;
 }
 
-/// 標題畫面的背景車流：沒有行人輸入，不論結果都不切換狀態。
+/// 標題與其他選單畫面的背景車流：沒有行人輸入，不論結果都不切換狀態。
 fn advance_title(time: Res<Time>, mut world: ResMut<SimWorld>) {
     world.0.advance(time.delta_secs(), &PedInput::default());
 }

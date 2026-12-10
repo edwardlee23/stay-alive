@@ -1874,3 +1874,15 @@ fn settings_overlay_at_least_as_dark_as_pause() {
     // 設定的文字壓在明亮街景上，疊層要夠暗才讀得清楚。
     assert!(from_pause >= 0.85, "暫停進入的設定疊層 {from_pause} 太淡");
 }
+
+/// 選關畫面（行人放在地圖外）背景的車流也要動。
+#[test]
+fn level_select_runs_title_traffic() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    let t = sim_time(&app);
+    assert!(traffic_moves(&mut app, 180), "選關畫面背景的車要動");
+    assert!(sim_time(&app) - t > 2.9);
+    assert_eq!(state(&app), AppState::LevelSelect);
+}
