@@ -75,7 +75,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked -p stay-alive
       # 第三方 crate 授權聲明：cargo-about 依 Cargo.lock 與 about.toml 的允許清單，
-      # 只取這個平台執行檔編進的依賴（不含 dev-dependencies）。授權不在允許清單就失敗，不打包也不發佈。
+      # 取這個平台依賴圖中的 crate（含建置期依賴與 proc-macro，不含 dev-dependencies）。授權不在允許清單就失敗，不打包也不發佈。
       - name: 安裝 cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - name: 產生 THIRD_PARTY_LICENSES.txt
