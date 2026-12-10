@@ -48,6 +48,8 @@ pub struct PedInput {
     pub strafe: f32,
     /// 這一步想轉的角度（弧度），正值往左（逆時針）；來自滑鼠或 Q/E。
     pub turn: f32,
+    /// 收起手機（F）；手機沒拿起來時沒有作用。
+    pub put_phone_away: bool,
 }
 
 /// 行人。
@@ -77,13 +79,25 @@ impl Pedestrian {
 
     /// 前進一步：先轉向，再依輸入移動（x、y 軸分開試，被擋的軸取消）。
     pub fn step(&mut self, dt: f32, input: &PedInput, size: V2, blocked: &[Rect]) {
+        self.step_scaled(dt, input, size, blocked, 1.0);
+    }
+
+    /// 同 `step`，但步速乘上 speed_scale（看手機時走得慢）；轉頭速度不變。
+    pub fn step_scaled(
+        &mut self,
+        dt: f32,
+        input: &PedInput,
+        size: V2,
+        blocked: &[Rect],
+        speed_scale: f32,
+    ) {
         let max_turn = self.profile.turn_speed * dt;
         self.yaw += input.turn.clamp(-max_turn, max_turn);
 
         let dir = V2::from_angle(self.yaw) * input.forward
             + V2::from_angle(self.yaw - std::f32::consts::FRAC_PI_2) * input.strafe;
         let dir = if dir.len() > 1.0 { dir.norm() } else { dir };
-        let delta = dir * (self.profile.walk_speed * dt);
+        let delta = dir * (self.profile.walk_speed * speed_scale * dt);
 
         let r = self.profile.radius;
         let tx = V2::new(self.pos.x + delta.x, self.pos.y);
@@ -125,7 +139,7 @@ mod tests {
         let diag = PedInput {
             forward: 1.0,
             strafe: 1.0,
-            turn: 0.0,
+            ..Default::default()
         };
         for _ in 0..60 {
             q.step(DT, &diag, size, &[]);
@@ -174,7 +188,7 @@ mod tests {
                 input = PedInput {
                     forward: rng.range(-0.2, 1.0),
                     strafe: rng.range(-1.0, 1.0),
-                    turn: 0.0,
+                    ..Default::default()
                 };
             }
             input.turn =
