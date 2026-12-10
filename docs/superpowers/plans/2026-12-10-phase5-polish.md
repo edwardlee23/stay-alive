@@ -86,7 +86,8 @@
 - **走路晃動看輸入**：有前後或左右移動輸入（`PedInputRes` 的 forward／strafe 非 0）就算在移動，不看位置變化（高更新率時有些幀模擬沒走，用位置判斷會一直歸零）。
 - **設定疊層 0.85**：比暫停畫面（0.6）暗，從暫停進來時文字壓在明亮街景上也讀得清楚。
 - **按鍵提示兩欄**：`CONTROLS` 改成三行（「W A S D 移動」「滑鼠或 Q E 轉頭」「Esc 暫停」）放左欄，右欄是 T、E（或解鎖說明）、I、O。暫停畫面加一行「O 設定」。
-- **debug 環境變數**：加 `STAY_ALIVE_DEBUG_PAUSE`、`STAY_ALIVE_DEBUG_SETTINGS` 方便截圖。
+- **debug 環境變數**：加 `STAY_ALIVE_DEBUG_PAUSE`、`STAY_ALIVE_DEBUG_SETTINGS` 方便截圖（只對 START 直接開的第一局生效）。
+- **README 提前補**：操作表的 O 與設定存檔位置在 PR A 就寫進 README；PR C 的 README 任務其他部分照舊。AGENTS.md 的鏡頭規則改成「水平 FOV 預設 85°（設定可調 70–100°）」。
 
 ## PR B：音效（Task 5–6）
 

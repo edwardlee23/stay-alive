@@ -32,7 +32,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 介面文字、文件、註解、commit 一律繁體中文（台灣）；程式識別字用英文。commit 用 Conventional Commits，主旨可中文。
 - `stay-alive-core` 是純邏輯，不依賴 Bevy，全部單元測試；`stay-alive` 只負責輸入、3D 畫面與狀態切換。
 - 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺。
-- 鏡頭水平 FOV 85°；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
+- 鏡頭水平 FOV 預設 85°（設定可調 70–100°）；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
 - 模擬固定步長 `DT = 1.0 / 60.0`。
 - 素材只能自製、CC0 或 OFL，每個都列在 `ASSETS.md`（檔名、作者、授權、來源 URL）。
 - 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。

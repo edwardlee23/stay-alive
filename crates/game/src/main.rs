@@ -61,25 +61,31 @@ mod debug {
         std::env::var(name).ok()
     }
 
+    /// auto_start 真的直接開始了第一局（START 生效）；setup_round 用掉。
+    #[derive(Resource, Default)]
+    struct AutoStarted(bool);
+
+    /// 第一局開局後要從暫停畫面開設定；open_settings_from_pause 用掉。
+    #[derive(Resource, Default)]
+    struct OpenSettingsOnPause(bool);
+
     pub fn plugin(app: &mut App) {
-        app.add_systems(Startup, auto_start)
+        app.init_resource::<AutoStarted>()
+            .init_resource::<OpenSettingsOnPause>()
+            .add_systems(Startup, auto_start)
             .add_systems(OnEnter(AppState::Playing), setup_round)
             .add_systems(OnEnter(AppState::Paused), open_settings_from_pause);
     }
 
-    /// 搭配 START 與 SETTINGS：第一次進暫停畫面時開設定；沒有 START 時不管（玩家自己暫停的不算）。
+    /// START 直接開的第一局搭配 SETTINGS：那一局跳到暫停後開設定；玩家自己暫停的不算。
     fn open_settings_from_pause(
         mut next: ResMut<NextState<AppState>>,
         mut from: ResMut<SettingsFrom>,
-        mut done: Local<bool>,
+        mut open: ResMut<OpenSettingsOnPause>,
     ) {
-        if *done
-            || var("STAY_ALIVE_DEBUG_START").is_none()
-            || var("STAY_ALIVE_DEBUG_SETTINGS").is_none()
-        {
+        if !std::mem::take(&mut open.0) {
             return;
         }
-        *done = true;
         from.0 = AppState::Paused;
         next.set(AppState::Settings);
     }
@@ -89,6 +95,7 @@ mod debug {
         mut current: ResMut<CurrentLevel>,
         mut mode: ResMut<GameMode>,
         mut from: ResMut<SettingsFrom>,
+        mut started: ResMut<AutoStarted>,
     ) {
         if let Some(day) = var("STAY_ALIVE_DEBUG_ENDLESS").and_then(|s| s.parse::<u32>().ok()) {
             *mode = GameMode::Endless(Run {
@@ -116,6 +123,7 @@ mod debug {
         }
         if var("STAY_ALIVE_DEBUG_START").is_some() {
             next.set(AppState::Playing);
+            started.0 = true;
         } else if var("STAY_ALIVE_DEBUG_ABOUT").is_some() {
             next.set(AppState::About);
         } else if var("STAY_ALIVE_DEBUG_SETTINGS").is_some() {
@@ -138,18 +146,21 @@ mod debug {
     fn setup_round(
         mut world: ResMut<SimWorld>,
         mut next: ResMut<NextState<AppState>>,
+        mut started: ResMut<AutoStarted>,
+        mut open_settings: ResMut<OpenSettingsOnPause>,
         mut done: Local<bool>,
     ) {
         if *done {
             return;
         }
         *done = true;
-        // 只有 START 直接開的第一局才跳暫停或設定；從標題進設定再開始玩的不算。
-        if var("STAY_ALIVE_DEBUG_START").is_some()
-            && (var("STAY_ALIVE_DEBUG_PAUSE").is_some()
-                || var("STAY_ALIVE_DEBUG_SETTINGS").is_some())
-        {
-            next.set(AppState::Paused);
+        // 只有 auto_start 直接開的第一局才跳暫停或設定；從標題自己開始玩的不算。
+        if std::mem::take(&mut started.0) {
+            let settings = var("STAY_ALIVE_DEBUG_SETTINGS").is_some();
+            if settings || var("STAY_ALIVE_DEBUG_PAUSE").is_some() {
+                next.set(AppState::Paused);
+                open_settings.0 = settings;
+            }
         }
         let w = &mut world.0;
         if let Some(secs) = var("STAY_ALIVE_DEBUG_WARMUP").and_then(|s| s.parse::<f32>().ok()) {
