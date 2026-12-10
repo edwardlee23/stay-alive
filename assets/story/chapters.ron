@@ -1,0 +1,68 @@
+// 劇情模式章節檔（第 4 階段）。每章一個角色、兩段現有關卡的路。
+// level：關卡 id；before：走這一段之前的串場文字；traffic：這一段的車流倍率（可省略，見 endless::Difficulty）。
+// fact_ids：章末顯示的數據，對應 assets/data/facts.toml 的 id。
+(
+    chapters: [
+        (
+            id: "elder-market",
+            title: "阿嬤去市場",
+            role: Elder,
+            intro: "七十八歲，每天早上走路去市場。醫生說，多走路對身體好。",
+            legs: [
+                (
+                    level: "01-right-turn",
+                    before: "綠燈亮了。小綠人的秒數，是照每秒走 1 公尺算的。",
+                ),
+                (
+                    level: "04-short-green",
+                    before: "回家要過大馬路。阿嬤一秒走不到 1 公尺。",
+                ),
+            ],
+            ending: "買到青菜了。明天還要再走一次。",
+            fact_ids: ["elderly-ped-share-2024", "ped-walk-speed-rule", "kaohsiung-elderly-walk-speed"],
+        ),
+        (
+            id: "parent-stroller",
+            title: "推嬰兒車去打預防針",
+            role: Parent,
+            intro: "寶寶兩個月大，今天要打預防針。診所在三條街外。",
+            legs: [
+                (
+                    level: "03-arcade",
+                    before: "騎樓有台階、機車和攤販。嬰兒車只能推上車道。",
+                ),
+                (
+                    level: "06-big-vehicle",
+                    before: "公車要轉彎了。駕駛座那麼高，看得到嬰兒車嗎？",
+                ),
+            ],
+            ending: "寶寶打完針，哭了一路。你也想哭。",
+            fact_ids: ["sidewalk-coverage-2023", "arcade-unevenness-taichung", "mobility-aid-sidewalk-exemption"],
+        ),
+        (
+            id: "student-home",
+            title: "放學",
+            role: Student,
+            intro: "國中二年級，走路回家。手機一直在震。",
+            legs: [
+                (
+                    level: "05-no-signal",
+                    before: "沒有號誌的斑馬線。車會停嗎？",
+                ),
+                (
+                    level: "02-left-turn",
+                    before: "綠燈了。對向要左轉的車，也在看綠燈。",
+                ),
+            ],
+            ending: "到家了。新聞說，要行人別滑手機。",
+            fact_ids: ["child-ped-casualties-2024", "walking-phone-survey-2019"],
+        ),
+    ],
+    phone_messages: [
+        "媽：到哪了？",
+        "班群：明天數學小考考哪裡？",
+        "媽：順便買醬油",
+        "同學：你看這個影片哈哈哈",
+        "導師：放學直接回家",
+    ],
+)

@@ -20,6 +20,23 @@ impl Profile {
         turn_speed: 6.0,
         radius: 0.3,
     };
+
+    /// 長輩（劇情第一章）：號誌秒數依法以每秒 1 公尺算，長輩走不到；高雄對長者路口改用 0.8。
+    pub const ELDER: Profile = Profile {
+        walk_speed: 0.8,
+        turn_speed: 1.5,
+        radius: 0.3,
+    };
+
+    /// 推嬰兒車的家長（劇情第二章）：連嬰兒車算進身體，騎樓裡 0.7 公尺的縫擠不過去。
+    pub const PARENT: Profile = Profile {
+        walk_speed: 1.1,
+        turn_speed: 4.0,
+        radius: 0.45,
+    };
+
+    /// 學生（劇情第三章）：身體和成年人一樣，另有手機分心（見 `World::with_phone`）。
+    pub const STUDENT: Profile = Profile::ADULT;
 }
 
 /// 一步的操作輸入。
