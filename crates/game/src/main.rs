@@ -40,13 +40,16 @@ fn main() {
 /// - `STAY_ALIVE_DEBUG_START=1`：跳過標題直接開始。
 /// - `STAY_ALIVE_DEBUG_ABOUT=1`：直接開關於數據頁。
 /// - `STAY_ALIVE_DEBUG_LEVEL=n`：搭配 START，直接開始編號 n 的關卡（關卡 id 開頭的編號；沒有這關就忽略）。
-/// - `STAY_ALIVE_DEBUG_POS=x,y`：開局時把行人放在地面座標 (x, y)。
+/// - `STAY_ALIVE_DEBUG_ENDLESS=天數`：搭配 START，直接開始無盡生存的第 n 天去程（種子 1，不看解鎖）。
+/// - `STAY_ALIVE_DEBUG_POS=x,y`：開局時把行人放在地面座標 (x, y)；`goal` 放在終點（馬上過關），
+///   `car` 放在第一台車上（馬上被撞）。
 /// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
 /// - `STAY_ALIVE_DEBUG_WARMUP=秒`：開局前先讓車流跑這麼久（行人不動）。
 #[cfg(debug_assertions)]
 mod debug {
     use bevy::prelude::*;
-    use stay_alive::{AppState, CurrentLevel, SimWorld};
+    use stay_alive::{AppState, CurrentLevel, GameMode, SimWorld};
+    use stay_alive_core::endless::{Leg, Run};
     use stay_alive_core::geom::V2;
     use stay_alive_core::pedestrian::PedInput;
 
@@ -59,7 +62,18 @@ mod debug {
             .add_systems(OnEnter(AppState::Playing), setup_round);
     }
 
-    fn auto_start(mut next: ResMut<NextState<AppState>>, mut current: ResMut<CurrentLevel>) {
+    fn auto_start(
+        mut next: ResMut<NextState<AppState>>,
+        mut current: ResMut<CurrentLevel>,
+        mut mode: ResMut<GameMode>,
+    ) {
+        if let Some(day) = var("STAY_ALIVE_DEBUG_ENDLESS").and_then(|s| s.parse::<u32>().ok()) {
+            *mode = GameMode::Endless(Run {
+                seed: 1,
+                day: day.max(1),
+                leg: Leg::Outbound,
+            });
+        }
         if let Some(n) = var("STAY_ALIVE_DEBUG_LEVEL").and_then(|s| s.parse::<u32>().ok()) {
             match stay_alive_core::level::level_index_for_number(n) {
                 Some(i) => current.0 = i,
@@ -88,11 +102,22 @@ mod debug {
             }
             w.ped.pos = start;
         }
-        if let Some((x, y)) = var("STAY_ALIVE_DEBUG_POS").and_then(|s| {
-            let (x, y) = s.split_once(',')?;
-            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-        }) {
-            w.ped.pos = V2::new(x, y);
+        match var("STAY_ALIVE_DEBUG_POS").as_deref() {
+            Some("goal") => w.ped.pos = w.level().goal.center(),
+            Some("car") => {
+                if let Some(v) = w.vehicles.first() {
+                    w.ped.pos = v.obb().center;
+                }
+            }
+            Some(s) => {
+                if let Some((x, y)) = s
+                    .split_once(',')
+                    .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
+                {
+                    w.ped.pos = V2::new(x, y);
+                }
+            }
+            None => {}
         }
         if let Some(deg) = var("STAY_ALIVE_DEBUG_YAW").and_then(|s| s.parse::<f32>().ok()) {
             w.ped.yaw = deg.to_radians();
