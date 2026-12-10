@@ -2,7 +2,9 @@
 
 use crate::death::DeathKind;
 use crate::geom::{Rect, V2};
+use crate::pedestrian::Profile;
 use crate::signal::SignalPlan;
+use crate::vehicle::route_len;
 use serde::Deserialize;
 use std::fmt;
 
@@ -34,10 +36,15 @@ pub fn level_count() -> usize {
     LEVELS.len()
 }
 
-/// 第 `index` 關（0 起算）的編號：關卡 id 開頭的兩位數，例如 "05-no-signal" 是 5。
+/// 第 `index` 關（0 起算）的編號：關卡 id 開頭連續的數字（不限位數），例如 "05-no-signal" 是 5、"10-x" 是 10。
 pub fn level_number_at(index: usize) -> Option<u32> {
-    let id = load_level_at(index).ok()?.id;
-    id.get(..2)?.parse().ok()
+    id_number(&load_level_at(index).ok()?.id)
+}
+
+/// id 開頭連續的數字（不限位數）；沒有數字開頭回 None。
+fn id_number(id: &str) -> Option<u32> {
+    let end = id.find(|c: char| !c.is_ascii_digit()).unwrap_or(id.len());
+    id.get(..end)?.parse().ok()
 }
 
 /// 編號 `number` 的關卡索引（0 起算）；沒有這一關回 None。
@@ -461,8 +468,8 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         if !(in_map(r.min) && in_map(r.max)) {
             return invalid(format!("道具 {i} 不在地圖範圍內"));
         }
-        if r.contains(lv.start) {
-            return invalid(format!("道具 {i} 蓋住起點"));
+        if r.expand(Profile::ADULT.radius).contains(lv.start) {
+            return invalid(format!("道具 {i} 蓋住起點（含行人半徑）"));
         }
         if r.contains(goal_center) {
             return invalid(format!("道具 {i} 蓋住終點中心"));
@@ -499,6 +506,12 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
     for (i, sp) in lv.spawners.iter().enumerate() {
         if sp.route.len() < 2 {
             return invalid(format!("產生器 {i} 的路線至少要 2 個點"));
+        }
+        if !(sp.speed.is_finite() && sp.speed > 0.0) {
+            return invalid(format!("產生器 {i} 的車速必須是大於 0 的有限數"));
+        }
+        if !(sp.stop_line.is_finite() && (0.0..=route_len(&sp.route)).contains(&sp.stop_line)) {
+            return invalid(format!("產生器 {i} 的停止線必須在路線範圍內"));
         }
         if !(0.0..=1.0).contains(&sp.yield_chance) {
             return invalid(format!("產生器 {i} 的禮讓機率必須在 0 到 1 之間"));
@@ -602,6 +615,60 @@ mod tests {
                 matches!(load_level(&with(bad)), Err(LevelError::Invalid(_))),
                 "rect = {bad}"
             );
+        }
+    }
+
+    #[test]
+    fn prop_touching_start_within_radius_is_invalid() {
+        let with = |rect: &str| {
+            text(0.5, 0, ROUTE2).replace(
+                "seed: 1,",
+                &format!("seed: 1,\n    props: [(kind: stall, rect: {rect})],"),
+            )
+        };
+        // 起點 (5,5)，半徑 0.3：道具邊緣離起點 0.2 公尺，行人一開局就卡住。
+        assert!(matches!(
+            load_level(&with("(min: (x: 5.2, y: 4.0), max: (x: 7.0, y: 6.0))")),
+            Err(LevelError::Invalid(_))
+        ));
+        assert!(
+            load_level(&with("(min: (x: 5.4, y: 4.0), max: (x: 7.0, y: 6.0))")).is_ok(),
+            "離起點超過半徑就合法"
+        );
+    }
+
+    #[test]
+    fn id_number_reads_all_leading_digits() {
+        assert_eq!(id_number("05-no-signal"), Some(5));
+        assert_eq!(id_number("10-x"), Some(10));
+        assert_eq!(id_number("123-x"), Some(123));
+        assert_eq!(id_number("x-1"), None);
+        assert_eq!(id_number(""), None);
+    }
+
+    #[test]
+    fn bad_speed_is_invalid() {
+        for bad in ["0.0", "-3.0", "NaN", "inf"] {
+            let t = text(0.5, 0, ROUTE2).replace("speed: 9.0", &format!("speed: {bad}"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "speed = {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn stop_line_must_be_on_route() {
+        for bad in ["-1.0", "10.5", "NaN"] {
+            let t = text(0.5, 0, ROUTE2).replace("stop_line: 5.0", &format!("stop_line: {bad}"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "stop_line = {bad}"
+            );
+        }
+        for ok in ["0.0", "10.0"] {
+            let t = text(0.5, 0, ROUTE2).replace("stop_line: 5.0", &format!("stop_line: {ok}"));
+            assert!(load_level(&t).is_ok(), "stop_line = {ok}");
         }
     }
 

@@ -118,7 +118,8 @@ pub enum Outcome {
 /// 一局進行中的完整狀態。
 #[derive(Clone, Debug)]
 pub struct World {
-    pub level: LevelDef,
+    /// 關卡定義。唯讀：行人與視線的阻擋範圍在開局快取，開局後改關卡會與快取不符。
+    level: LevelDef,
     /// 模擬時間（秒），也是號誌的循環時間；開局時等於 level.warm_up。
     pub time: f32,
     pub ped: Pedestrian,
@@ -145,6 +146,10 @@ pub struct World {
 }
 
 impl World {
+    pub fn level(&self) -> &LevelDef {
+        &self.level
+    }
+
     pub fn new(level: LevelDef, profile: Profile) -> World {
         let mut rng = Rng::new(level.seed);
         let next_spawn = level
@@ -218,11 +223,16 @@ impl World {
             .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
         {
             // 綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
-            let short_green =
-                self.crossing_on_green == Some(true) && self.ped_light() == PedLight::Red;
+            // 紅燈時踏上斑馬線、被撞時仍是紅燈：是闖紅燈，不論哪台車、哪種車型撞到。
+            // 有行人號誌才適用（沒有號誌的斑馬線 ped_light 是 Off）。
+            let red_now = self.ped_light() == PedLight::Red;
+            let short_green = self.crossing_on_green == Some(true) && red_now;
+            let jaywalk = self.crossing_on_green == Some(false) && red_now;
             self.outcome = Outcome::Dead {
                 kind: if short_green {
                     DeathKind::ShortGreen
+                } else if jaywalk {
+                    DeathKind::Jaywalk
                 } else {
                     v.death
                 },
@@ -562,8 +572,41 @@ mod tests {
     }
 
     #[test]
-    fn entered_on_red_keeps_spawner_death() {
+    fn entered_on_red_hit_on_red_is_jaywalk_whatever_the_car() {
+        // 紅燈踏上斑馬線、紅燈被撞：就算撞人的是右轉車（death = RightTurnNoYield）也判闖紅燈。
         let outcome = walk_plan((59.0, 59.5), vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::Jaywalk,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn entered_on_green_hit_on_green_keeps_spawner_death() {
+        // 整局綠燈：被右轉車撞是車的錯，維持產生器的死因。
+        let outcome = walk_plan((0.0, 60.0), vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::RightTurnNoYield,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn entered_on_red_hit_on_green_keeps_spawner_death() {
+        // 紅燈踏上斑馬線，但被撞時已經轉綠：不算闖紅燈撞死。
+        let outcome = walk_plan((2.0, 60.0), vec![], &[(17.0, 0.0)]);
         assert!(
             matches!(
                 outcome,
@@ -578,7 +621,7 @@ mod tests {
 
     #[test]
     fn returning_to_sidewalk_resets_crossing() {
-        // 綠燈時踏上斑馬線（x 15.5），退回人行道（x 14），紅燈後才再走進車道：算紅燈才踏上。
+        // 綠燈時踏上斑馬線（x 15.5），退回人行道（x 14），紅燈後才再走進車道：算紅燈才踏上，判闖紅燈（而非綠燈秒數過短）。
         let sidewalk = rect(5.0, 8.0, 15.0, 12.0);
         let outcome = walk_plan(
             (0.0, 2.0),
@@ -589,7 +632,7 @@ mod tests {
             matches!(
                 outcome,
                 Outcome::Dead {
-                    kind: DeathKind::RightTurnNoYield,
+                    kind: DeathKind::Jaywalk,
                     ..
                 }
             ),
@@ -729,19 +772,26 @@ mod tests {
     fn bus_does_not_yield_to_ped_in_blind_spot() {
         // 大客車車頭在 y = 7.9，斑馬線 y 8–12 就在前面；行人站在車頭右前 (19.5, 7.5)，
         // 在斑馬線旁 1 m 內、行人綠燈，但在右側死角裡：駕駛看不到，不減速。
+        // 車身長 12 m，行人在車頭後 0.4 m：車頭前進 11 m 內（車尾還沒過行人）都在死角裡。
         let mut w = one_bus_world(
             vec![V2::new(17.0, 7.9), V2::new(17.0, 50.0)],
             0.0,
             (0.0, 60.0),
         );
         w.ped.pos = V2::new(19.5, 7.5);
-        for _ in 0..secs(2.0) {
+        let mut max_s: f32 = 0.0;
+        for _ in 0..secs(10.0) {
             assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
             let v = &w.vehicles[0];
-            assert!(!v.driver_sees(w.ped.pos) || v.s > 4.0, "行人應在死角內");
+            if v.s >= 11.0 {
+                break;
+            }
+            max_s = max_s.max(v.s);
+            assert!(!v.driver_sees(w.ped.pos), "s = {}：行人應在死角內", v.s);
             assert!(!v.braking, "s = {}：駕駛看不到行人，不該煞車", v.s);
             assert!(v.speed >= v.cruise - 0.01, "speed = {}", v.speed);
         }
+        assert!(max_s > 10.0, "只檢查到車頭前進 {max_s} m");
     }
 
     #[test]

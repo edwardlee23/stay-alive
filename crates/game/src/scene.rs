@@ -106,7 +106,7 @@ fn spawn_world(
     assets: Res<AssetServer>,
     world: Res<SimWorld>,
 ) {
-    let lv: &LevelDef = &world.0.level;
+    let lv: &LevelDef = world.0.level();
     let mut mat = |c: Color| {
         materials.add(StandardMaterial {
             base_color: c,
@@ -368,7 +368,7 @@ fn spawn_signals(
     let seg_h = meshes.add(Cuboid::new(0.11, 0.03, 0.01));
     let seg_v = meshes.add(Cuboid::new(0.03, 0.11, 0.01));
 
-    for (pos, facing) in world.0.level.signal_posts() {
+    for (pos, facing) in world.0.level().signal_posts() {
         // 子物件的區域座標：-Z 是燈面朝向，面對燈面的人看到的右手邊是 -X。
         commands
             .spawn((

@@ -96,7 +96,7 @@ fn goal_heading(lv: &LevelDef) -> f32 {
 pub fn forward_only() -> Policy {
     Box::new(|w: &World| PedInput {
         forward: 1.0,
-        turn: angle_diff(goal_heading(&w.level), w.ped.yaw),
+        turn: angle_diff(goal_heading(w.level()), w.ped.yaw),
         ..PedInput::default()
     })
 }

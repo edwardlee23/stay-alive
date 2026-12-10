@@ -111,9 +111,10 @@ fn forward_only_does_not_always_clear() {
     );
     assert_eq!(other, 0, "主幹道撞死應該是 Jaywalk，不該有其他死因");
     assert!(
-        right_turn + jaywalk > 0,
-        "只按前進 200 局全部過關，開局沒有車流威脅"
+        jaywalk > 0,
+        "只按前進 200 局沒有任何一局闖紅燈被撞死（右轉車撞死 {right_turn}）"
     );
+    assert!(t.cleared < 200, "只按前進 200 局全部過關，開局沒有車流威脅");
 }
 
 /// 回歸：第 1 關的核心情境是「等到綠燈就走」。機器人在行人燈轉綠前不動，轉綠後立刻只按前進；

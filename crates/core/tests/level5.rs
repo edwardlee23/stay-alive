@@ -7,7 +7,7 @@ use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{LEVEL5_RON, LevelDef, load_level};
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::signal::PedLight;
-use stay_alive_core::sim::{Outcome, World};
+use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::point_at;
 
 /// 過關時限（秒）。
@@ -39,6 +39,8 @@ struct Gapper {
     phase: u8,
     mid: V2,
     goal: V2,
+    /// 在人行道或中線為行駛中的車等了幾秒（只算還沒走的等待階段）。
+    waited: f32,
 }
 
 impl Gapper {
@@ -48,12 +50,13 @@ impl Gapper {
             phase: 0,
             mid: V2::new(cw.center().x, lv.start.y),
             goal: lv.goal.center(),
+            waited: 0.0,
         }
     }
 
     /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
     fn clear(w: &World, dir: f32) -> bool {
-        let cw = w.level.crosswalks[0];
+        let cw = w.level().crosswalks[0];
         !w.vehicles.iter().any(|v| {
             let heading = (v.route[v.route.len() - 1] - v.route[0]).y.signum();
             if heading != dir || v.speed < 0.5 {
@@ -85,12 +88,16 @@ impl Gapper {
     fn input(&mut self, w: &World) -> PedInput {
         if self.phase == 0 && Self::clear(w, -1.0) {
             self.phase = 1;
+        } else if self.phase == 0 {
+            self.waited += DT;
         }
         if self.phase == 1 && (self.mid - w.ped.pos).len() < 0.1 {
             self.phase = 2;
         }
         if self.phase == 2 && Self::clear(w, 1.0) {
             self.phase = 3;
+        } else if self.phase == 2 {
+            self.waited += DT;
         }
         match self.phase {
             1 => Self::walk_to(w, self.mid),
@@ -104,15 +111,22 @@ impl Gapper {
 fn level5_is_winnable_for_many_seeds() {
     let lv = level5();
     let mut failed = Vec::new();
+    let mut waited_total = 0.0;
     for seed in 1..=20 {
         let mut bot = Gapper::new(&lv);
         let outcome = run_robot(&lv, seed, &mut |w| bot.input(w), LIMIT);
-        eprintln!("seed {seed}: {outcome:?}");
+        eprintln!("seed {seed}: {outcome:?}，等候 {:.2} 秒", bot.waited);
+        waited_total += bot.waited;
         if !matches!(outcome, Outcome::Cleared { .. }) {
             failed.push((seed, outcome));
         }
     }
     assert!(failed.is_empty(), "全知機器人沒過關：{failed:?}");
+    // 避免空轉：機器人真的要等過車（沒有號誌，等空檔就是這關的玩法）。
+    assert!(
+        waited_total > 1.0,
+        "20 局加起來只等了 {waited_total} 秒，沒遇到車流"
+    );
 }
 
 /// 開局就直走、不看車：沒有號誌也沒人讓，應該常常被撞。

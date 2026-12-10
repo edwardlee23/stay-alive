@@ -1,7 +1,7 @@
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::facts::{FACTS_TOML, load_factbook};
 use stay_alive_core::geom::obb_hits_obb;
-use stay_alive_core::level::{LevelError, level_count, load_level_at};
+use stay_alive_core::level::{LevelError, level_count, level_number_at, load_level_at};
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::sim::{DT, Outcome, World};
 
@@ -15,13 +15,14 @@ fn every_level_loads() {
 
 #[test]
 fn level_ids_unique_and_ordered() {
-    let ids: Vec<String> = (0..level_count())
-        .map(|i| load_level_at(i).unwrap().id)
+    // 用開頭的數字比大小，字串比較在第 10 關以後會排錯（"10-x" < "9-x"）。
+    let nums: Vec<u32> = (0..level_count())
+        .map(|i| level_number_at(i).unwrap_or_else(|| panic!("第 {i} 關的 id 沒有數字開頭")))
         .collect();
-    for w in ids.windows(2) {
+    for w in nums.windows(2) {
         assert!(
             w[0] < w[1],
-            "關卡 id 應依序嚴格遞增：{} 之後是 {}",
+            "關卡編號應依序嚴格遞增：{} 之後是 {}",
             w[0],
             w[1]
         );
