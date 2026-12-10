@@ -8,7 +8,8 @@ use stay_alive::save::load;
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
     LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
-    SimWorld, VehicleTag, about_pages, screens_plugin, vehicles_plugin, yaw_to_rotation,
+    SimWorld, VehicleTag, about_pages, input_plugin, screens_plugin, vehicles_plugin,
+    yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -142,15 +143,22 @@ fn cursor_unlock_pauses() {
     assert_eq!(state(&app), AppState::Playing);
 }
 
-/// 按一下鍵：這一幀 just_pressed，下一幀套用狀態轉換。無頭 App 沒有 InputPlugin，自己放開並清掉。
+/// 按一下鍵再放開：第一幀 just_pressed，第二幀 just_released，第三幀套用狀態轉換。
+/// 無頭 App 沒有 InputPlugin，每幀結束時自己清掉 just_pressed／just_released。
 fn press(app: &mut App, key: KeyCode) {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(key);
     app.update();
-    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-    keys.release(key);
-    keys.clear();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(key);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
     app.update();
 }
 
@@ -777,13 +785,9 @@ fn endless_does_not_mark_levels() {
         app.world().resource::<ProgressRes>().0.cleared.is_empty(),
         "無盡模式過關不能算關卡模式過關"
     );
-    // 回程中途回標題。
-    press(&mut app, KeyCode::Enter);
-    assert_eq!(state(&app), AppState::Playing);
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::Title);
-    app.update();
+    // 走完去程，在過關畫面按 Esc 回標題：這一輪結束，回到關卡模式。
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
     assert_eq!(mode(&app), GameMode::Levels);
     assert_eq!(app.world().resource::<ProgressRes>().0.best_days, 0);
 
@@ -805,4 +809,59 @@ fn endless_does_not_mark_levels() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(current_level(&app), 1);
+}
+
+/// 標題按住 E 跨過狀態切換：E 在遊戲中是右轉頭，按住的 E 不能讓開局就轉向。
+#[test]
+fn holding_e_into_endless_does_not_turn() {
+    let mut app = endless_app();
+    app.add_plugins(input_plugin);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyE);
+    for _ in 0..6 {
+        app.update();
+        // 模擬 InputPlugin：just_pressed 只維持一幀，按住的鍵仍是 pressed。
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+    }
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::KeyE);
+    }
+    for _ in 0..3 {
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+    }
+    assert_eq!(state(&app), AppState::Playing);
+    let start_yaw = run_of(&app).world().ped.yaw;
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    assert!(
+        angle_diff(yaw, start_yaw).abs() < 1e-4,
+        "開局朝向 {start_yaw}，實際 {yaw}"
+    );
+}
+
+/// 新一輪的種子不只看局數：開機後經過的時間不同，第一輪就不同。
+#[test]
+fn first_run_seed_depends_on_time() {
+    let mut a = endless_app();
+    let mut b = endless_app();
+    for _ in 0..10 {
+        b.update();
+    }
+    assert_eq!(
+        a.world().resource::<Round>().0,
+        b.world().resource::<Round>().0
+    );
+    press(&mut a, KeyCode::KeyE);
+    press(&mut b, KeyCode::KeyE);
+    assert_ne!(
+        run_of(&a).seed,
+        run_of(&b).seed,
+        "開機後第一輪不該永遠同一套"
+    );
 }

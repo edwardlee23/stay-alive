@@ -1,5 +1,5 @@
 //! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角；暫停畫面的按鍵；游標鎖定。
-//! 標題、選關、死亡與過關畫面的按鍵在 levels.rs（無頭測試也會跑）。
+//! 標題、選關、死亡與過關畫面的按鍵在 levels.rs 與 endless.rs（無頭測試也會跑）。
 
 use crate::camera::CameraPitch;
 use crate::sim_plugin::{PedInputRes, SimStep, SimWorld};
@@ -13,18 +13,21 @@ const MOUSE_SENSITIVITY: f32 = 0.003;
 /// 鏡頭仰角上限（弧度），上下各 60 度。
 const PITCH_LIMIT: f32 = 60.0 * std::f32::consts::PI / 180.0;
 
-pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(
-        Update,
-        (
-            walk_and_look
-                .before(SimStep)
-                .run_if(in_state(AppState::Playing)),
-            paused_keys.run_if(in_state(AppState::Paused)),
-        ),
-    )
-    .add_systems(OnEnter(AppState::Playing), lock_cursor)
-    .add_systems(OnExit(AppState::Playing), release_cursor);
+/// 輸入外掛；鏡頭仰角與滑鼠移動量的 resource 自己初始化，無頭測試也能單獨加。
+pub fn plugin(app: &mut App) {
+    app.init_resource::<CameraPitch>()
+        .init_resource::<AccumulatedMouseMotion>()
+        .add_systems(
+            Update,
+            (
+                walk_and_look
+                    .before(SimStep)
+                    .run_if(in_state(AppState::Playing)),
+                paused_keys.run_if(in_state(AppState::Paused)),
+            ),
+        )
+        .add_systems(OnEnter(AppState::Playing), lock_cursor)
+        .add_systems(OnExit(AppState::Playing), release_cursor);
     #[cfg(target_arch = "wasm32")]
     app.add_systems(
         Update,

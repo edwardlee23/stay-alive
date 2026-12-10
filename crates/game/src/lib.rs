@@ -18,6 +18,7 @@ use bevy::prelude::*;
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
 pub use endless::GameMode;
+pub use input::plugin as input_plugin;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use save::{ProgressRes, SaveStore};
 pub use scene::PedSignalPost;

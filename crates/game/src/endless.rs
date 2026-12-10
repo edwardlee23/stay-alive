@@ -49,7 +49,13 @@ pub(crate) fn is_levels(mode: Res<GameMode>) -> bool {
     *mode == GameMode::Levels
 }
 
-/// 新一輪的種子：由已開過幾局（Round）混出來，同樣的局數得到同樣的種子，測試可預期。
+/// 新一輪的種子：混入已開過幾局（Round）與開機後經過的真實時間，開機後的第一輪也不會永遠同一套。
+/// 無頭測試的時間是手動推進的，同樣的步數得到同樣的種子，測試仍可預期。
+fn run_seed(round: &Round, time: &Time<Real>) -> u64 {
+    new_seed(round.0 ^ (time.elapsed().as_nanos() as u64).rotate_left(32))
+}
+
+/// splitmix64 的收尾，讓相近的輸入得到差很多的種子。
 fn new_seed(round: u64) -> u64 {
     // splitmix64 的收尾，讓相鄰的局數得到差很多的種子。
     let mut z = round.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -63,16 +69,18 @@ fn back_to_levels(mut mode: ResMut<GameMode>) {
     mode.set_if_neq(GameMode::Levels);
 }
 
-/// 標題畫面按 E：解鎖了才開新的一輪，從第 1 天去程開始；沒解鎖沒反應。
+/// 標題畫面放開 E：解鎖了才開新的一輪，從第 1 天去程開始；沒解鎖沒反應。
+/// E 在遊戲中是右轉頭，按下就開始的話，還按著的 E 會讓開局就轉向，所以等放開才開始。
 fn title_endless_key(
     keys: Res<ButtonInput<KeyCode>>,
     progress: Res<ProgressRes>,
     round: Res<Round>,
+    time: Res<Time<Real>>,
     mut mode: ResMut<GameMode>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if keys.just_pressed(KeyCode::KeyE) && progress.0.endless_unlocked() {
-        *mode = GameMode::Endless(Run::new(new_seed(round.0)));
+    if keys.just_released(KeyCode::KeyE) && progress.0.endless_unlocked() {
+        *mode = GameMode::Endless(Run::new(run_seed(&round, &time)));
         next.set(AppState::Playing);
     }
 }
@@ -110,11 +118,12 @@ pub(crate) fn finish_leg(
 fn dead_keys(
     keys: Res<ButtonInput<KeyCode>>,
     round: Res<Round>,
+    time: Res<Time<Real>>,
     mut mode: ResMut<GameMode>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if enter_pressed(&keys) {
-        *mode = GameMode::Endless(Run::new(new_seed(round.0)));
+        *mode = GameMode::Endless(Run::new(run_seed(&round, &time)));
         next.set(AppState::Playing);
     } else if keys.just_pressed(KeyCode::Escape) {
         next.set(AppState::Title);
