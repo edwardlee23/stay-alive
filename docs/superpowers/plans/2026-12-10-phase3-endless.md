@@ -76,17 +76,21 @@
 
 **Interfaces — Produces:**
 - `#[derive(Resource)] pub struct ProgressRes(pub Progress);`
-- `#[derive(Resource, Clone, Debug)] pub enum SaveStore { File(PathBuf), LocalStorage, Memory }`；`SaveStore::default_for_platform() -> SaveStore`（規則見設計決定 8；wasm 回 `LocalStorage`）。
+- `#[derive(Resource, Clone, Debug)] pub enum SaveStore { File(PathBuf), LocalStorage, Memory(Arc<Mutex<Option<String>>>) }`；`Memory` 真的保存 `Progress::to_ron()` 的文字（`None` 是還沒寫過），clone 共用同一個 `Arc`。`SaveStore::default_for_platform() -> SaveStore`（規則見設計決定 8；wasm 回 `LocalStorage`；找不到位置回 `Memory(Default::default())`）。
 - `pub fn load(store: &SaveStore) -> Progress`、`pub fn save(store: &SaveStore, p: &Progress)`（失敗只 `warn!`，不 panic）。
-- 外掛：啟動時若沒有 `SaveStore` resource 才插入 `default_for_platform()`（測試可先插 `Memory`），再載入 `ProgressRes`。
+- 外掛：啟動時若沒有 `SaveStore` resource 才插入 `default_for_platform()`（測試可先插 `Memory(Default::default())`），再載入 `ProgressRes`。讀檔只有 `ErrorKind::NotFound` 當作沒有存檔；其他讀取錯誤 `warn!`，並把 store 換成 `Memory`，這次遊戲不寫回檔案，以免覆蓋舊進度。
 - `OnEnter(AppState::Cleared)` 且目前是關卡模式時：`mark_cleared(當前關卡 id)`，回 true 就 `save`。（Task 5 之前只有關卡模式，先直接記。）
 - 新字串（`lib.rs` 的 `text`）：`ENDLESS_HINT = "E 無盡生存"`、`ENDLESS_LOCKED = "無盡生存：破完全部關卡後解鎖"`。標題依 `endless_unlocked()` 顯示其一。
 
 - [ ] **Step 1：寫失敗的測試**（headless，用 `SaveStore::Memory`）：
-  - `clearing_level_records_progress`：在第 1 關把行人放到終點觸發過關 → `ProgressRes` 含 `"01-right-turn"`。
+  - `clearing_level_records_progress`：在第 1 關把行人放到終點觸發過關 → `ProgressRes` 含 `"01-right-turn"`，`load(&store).cleared` 也含。
+  - `clearing_same_level_again_does_not_save`：過關寫入後把 Memory 內容清成 `None`，再過同一關 → 仍是 `None`。
   - `title_shows_lock_state`：預設進度 → 標題文字含 `ENDLESS_LOCKED`；把全部關卡 id 放進進度後重進標題 → 含 `ENDLESS_HINT`。
   - save.rs 單元測試 `file_store_roundtrip_and_atomic`：在 `std::env::temp_dir()` 下的唯一子資料夾寫入再讀回相等；寫完後 `.tmp` 不存在；目錄不存在時會建立。
   - `unreadable_file_is_default`：檔案內容是亂碼 → `load` 回 default。
+  - `memory_store_keeps_progress_across_clones`：存進 clone 出來的 Memory，從原本的讀得回來。
+  - `native_dir_rules`：假的環境變數閉包，依 `cfg!(windows)` 驗 `APPDATA`、`XDG_DATA_HOME`、`HOME/.local/share`、空字串當沒設、全無回 `None`。
+  - `read_error_falls_back_to_memory`：存檔路徑是資料夾（讀取錯誤但不是 NotFound）→ 進度是 default、store 換成 `Memory`；檔案不存在則照樣用檔案。
 - [ ] **Step 2**：跑上述測試 → 失敗。
 - [ ] **Step 3**：實作。原生路徑由 `std::env::var_os` 組；wasm 用 `web_sys::window()?.local_storage().ok()??`，任何一步失敗就當 Memory。
 - [ ] **Step 4**：測試全過；跑完整本機檢查四步。

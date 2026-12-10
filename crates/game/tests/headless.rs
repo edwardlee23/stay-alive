@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
+use stay_alive::save::load;
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, LevelScenePlugin, LevelScoped,
     LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin, SimWorld,
@@ -17,7 +18,7 @@ use std::time::Duration;
 fn app() -> App {
     let mut app = App::new();
     // 測試不碰玩家真正的存檔。
-    app.insert_resource(SaveStore::Memory);
+    app.insert_resource(SaveStore::Memory(Default::default()));
     app.add_plugins((MinimalPlugins, StatesPlugin, SimPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
             DT,
@@ -240,6 +241,30 @@ fn clearing_level_records_progress() {
         "{:?}",
         progress.cleared
     );
+    let saved = load(app.world().resource::<SaveStore>());
+    assert!(saved.cleared.contains("01-right-turn"), "{saved:?}");
+}
+
+/// 同一關過第二次不再寫入存檔。
+#[test]
+fn clearing_same_level_again_does_not_save() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    let SaveStore::Memory(slot) = app.world().resource::<SaveStore>().clone() else {
+        panic!("測試應該用記憶體存檔");
+    };
+    assert!(slot.lock().unwrap().is_some(), "第一次過關要寫入");
+    *slot.lock().unwrap() = None;
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    assert!(slot.lock().unwrap().is_none(), "已經過過的關不該再寫入");
 }
 
 /// 標題畫面的無盡生存提示要跟著解鎖狀態變。
@@ -330,7 +355,7 @@ fn scene_app() -> App {
 /// 帶場景的無頭 App；給 Some(i) 時開機就直接建第 i 個關卡，不經過換關。
 fn scene_app_at(level: Option<usize>) -> App {
     let mut app = App::new();
-    app.insert_resource(SaveStore::Memory);
+    app.insert_resource(SaveStore::Memory(Default::default()));
     app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
