@@ -6,7 +6,9 @@ use crate::sim_plugin::SimWorld;
 use bevy::light::light_consts::lux;
 use bevy::prelude::*;
 use stay_alive_core::geom::{Rect, V2};
-use stay_alive_core::level::{LevelDef, PILLAR, PropKind, SCENE_EXTEND, extend_to_outside};
+use stay_alive_core::level::{
+    LevelDef, PILLAR, PropKind, SCENE_EXTEND, SIGNAL_POLE, extend_to_outside,
+};
 use stay_alive_core::signal::PedLight;
 
 /// 地圖邊緣的建築與人行道往外延伸多遠（公尺），讓路看起來繼續延伸。延伸的部分只是畫面；
@@ -361,7 +363,7 @@ fn spawn_signals(
     };
     let digit_on = glow(&mut materials, LinearRgba::rgb(1.0, 0.55, 0.05));
     let metal = materials.add(Color::srgb(0.25, 0.27, 0.28));
-    let pole = meshes.add(Cylinder::new(0.06, 3.2));
+    let pole = meshes.add(Cylinder::new(SIGNAL_POLE / 2.0, 3.2));
     let housing = meshes.add(Cuboid::new(0.45, 1.0, 0.3));
     let counter = meshes.add(Cuboid::new(0.5, 0.4, 0.25));
     let lamp = meshes.add(Cuboid::new(0.32, 0.32, 0.02));

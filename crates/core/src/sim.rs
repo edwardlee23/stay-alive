@@ -1,12 +1,12 @@
 //! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
 
 use crate::death::DeathKind;
-use crate::geom::{Obb, Rect, V2, angle_diff, circle_hits_obb, obb_hits_obb};
+use crate::geom::{Rect, angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
 use crate::signal::PedLight;
-use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx, point_at};
+use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx};
 use crate::vision::can_see;
 
 /// 固定模擬步長（秒）。
@@ -19,93 +19,6 @@ pub const MAX_SUBSTEPS: u32 = 10;
 const SPAWN_CLEARANCE: f32 = 2.0;
 /// 速度低於此值（公尺/秒）視為停下，可以和駕駛對上眼。
 const STOPPED_SPEED: f32 = 0.5;
-
-/// 看別條路線的車：煞停距離加跟車距離之外，再往前多看幾公尺。
-const PROBE_MARGIN: f32 = 4.0;
-/// 別條路線的車要預先看它幾秒後的位置。
-const PROBE_AHEAD_SECS: f32 = 1.0;
-/// 預測車身位置的取樣間隔（公尺）。
-const PROBE_STEP: f32 = 0.5;
-/// 預測車身比實際每側再寬多少（公尺），留一點空隙。
-const PROBE_BODY_MARGIN: f32 = 0.1;
-
-/// 車 v 沿自己路線、從前保險桿往前 look 公尺的通道會不會碰到 other；碰到時回傳 other
-/// 在通道裡最靠近的位置離前保險桿多遠（公尺，不小於 0）。通道每側比車寬多半個車長：
-/// 彎道上的車身是沿切線擺的長方形，會凸出路線兩側。只是粗篩，細判交給 probe_hit。
-fn corridor_hit(v: &Vehicle, look: f32, other: &Obb) -> Option<f32> {
-    let half = v.kind.half_extents();
-    let front = point_at(&v.route, v.s).0;
-    if (other.center - front).len() > look + 2.0 * half.x + other.half.len() {
-        return None;
-    }
-    let half_w = half.y + half.x / 2.0;
-    let (lo, hi) = (v.s, v.s + look);
-    let mut start = 0.0;
-    for w in v.route.windows(2) {
-        let len = (w[1] - w[0]).len();
-        let end = start + len;
-        let (a, b) = (start.max(lo), end.min(hi));
-        start = end;
-        if len <= 0.0 || b <= a {
-            continue;
-        }
-        let dir = (w[1] - w[0]).norm();
-        let pa = w[0] + dir * (a - (end - len));
-        let lane = Obb {
-            center: pa + dir * ((b - a) / 2.0),
-            half: V2::new((b - a) / 2.0, half_w),
-            angle: dir.angle(),
-        };
-        if obb_hits_obb(&lane, other) {
-            let near = other
-                .corners()
-                .iter()
-                .map(|c| (*c - pa).dot(dir))
-                .fold(f32::INFINITY, f32::min)
-                .clamp(0.0, b - a);
-            return Some(a - lo + near);
-        }
-    }
-    None
-}
-
-/// 車 v 再往前開 d 公尺時的車身（每側加寬 PROBE_BODY_MARGIN）。沒有軸距的車和 pose 一樣沿切線擺；
-/// 有軸距的車（大客車）擺在前後保險桿的路線點連成的弦上：沿切線擺的長車身在彎道上兩端
-/// 會往外凸好幾公尺，弦比較接近車尾往內切的實際位置。
-fn future_body(v: &Vehicle, d: f32) -> Obb {
-    let half = v.kind.half_extents();
-    let half = V2::new(half.x, half.y + PROBE_BODY_MARGIN);
-    if v.kind.wheelbase().is_none() {
-        let (center, angle) = point_at(&v.route, v.s + d - half.x);
-        return Obb {
-            center,
-            half,
-            angle,
-        };
-    }
-    let front = point_at(&v.route, v.s + d).0;
-    let rear = point_at(&v.route, v.s + d - 2.0 * half.x).0;
-    Obb {
-        center: (front + rear) * 0.5,
-        half,
-        angle: (front - rear).angle(),
-    }
-}
-
-/// 車 v 再往前開 d 公尺（0 ≤ d ≤ look）時車身會不會碰到 other：回傳最小的 d（以 PROBE_STEP 取樣）。
-fn probe_hit(v: &Vehicle, look: f32, other: &Obb) -> Option<f32> {
-    let coarse = corridor_hit(v, look, other)?;
-    let half = v.kind.half_extents();
-    let mut d = (coarse - 2.0 * half.x).max(0.0);
-    while d <= look {
-        let body = future_body(v, d);
-        if obb_hits_obb(&body, other) {
-            return Some(d);
-        }
-        d += PROBE_STEP;
-    }
-    None
-}
 
 /// 一局的結果。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -334,68 +247,9 @@ impl World {
         }
     }
 
-    /// 別條路線的車（或同路線的前車）擋在第 i 台車前方時，回傳第 i 台車該停在哪裡之前
-    /// （沿路線的距離，和同路線前車的車尾一樣用法）。兩台車互相擋到對方（匯入、交叉）時，
-    /// 對方車身離自己比較近的那台讓；一樣近就讓先出現的車（編號小）先走。
-    fn probe_obstacles(&self) -> Vec<Option<f32>> {
-        let n = self.vehicles.len();
-        let obbs: Vec<Obb> = self.vehicles.iter().map(|v| v.obb()).collect();
-        // 別條路線的車也看它 PROBE_AHEAD_SECS 秒後會在哪裡：兩台車同時開進匯流處時，
-        // 只看對方現在的車身，發現時已經停不住。
-        let ahead: Vec<Obb> = self
-            .vehicles
-            .iter()
-            .map(|v| future_body(v, v.speed * PROBE_AHEAD_SECS))
-            .collect();
-        let route: Vec<usize> = self
-            .vehicle_spawner
-            .iter()
-            .map(|&k| self.route_id[k])
-            .collect();
-        let look: Vec<f32> = self
-            .vehicles
-            .iter()
-            .map(|v| v.speed * v.speed / (2.0 * MAX_DECEL) + FOLLOW_GAP + PROBE_MARGIN)
-            .collect();
-        let (vs, s) = (&self.vehicles, |i: usize| self.vehicles[i].s);
-        // 同路線只看前面的車：前車有內輪差時，車尾不在路線上，只看沿路線的車尾位置會撞上去。
-        let hit = |i: usize, j: usize| {
-            if i == j || (route[i] == route[j] && s(j) <= s(i)) {
-                return None;
-            }
-            let now = probe_hit(&vs[i], look[i], &obbs[j]);
-            if route[i] == route[j] {
-                return now;
-            }
-            [now, probe_hit(&vs[i], look[i], &ahead[j])]
-                .into_iter()
-                .flatten()
-                .reduce(f32::min)
-        };
-        (0..n)
-            .map(|i| {
-                (0..n)
-                    .filter_map(|j| {
-                        let d = hit(i, j)?;
-                        let gives_way = route[i] == route[j]
-                            || match hit(j, i) {
-                                None => true,
-                                Some(back) => {
-                                    d < back
-                                        || (d == back && self.vehicles[i].id > self.vehicles[j].id)
-                                }
-                            };
-                        gives_way.then_some(self.vehicles[i].s + d)
-                    })
-                    .reduce(f32::min)
-            })
-            .collect()
-    }
-
-    /// 每台車依自己的號誌群組、同路線上最近的前車與擋在前方的別條路線車輛推進，
-    /// 再移除開完路線的車。ped_present 為 false（暖機）時，車輛不為行人禮讓。
+    /// 每台車依自己的號誌群組與同路線上最近的前車推進，再移除開完路線的車。
+    /// ped_present 為 false（暖機）時，車輛不為行人禮讓。
     fn drive(&mut self, ped_present: bool) {
-        let cross = self.probe_obstacles();
         let lv = &self.level;
         let ped_light = self.ped_light();
         // 先記下這一步開始時每台車的路線與位置，前車一律用步進前的狀態。
@@ -412,10 +266,7 @@ impl World {
                 .enumerate()
                 .filter(|&(j, &(r, sj, _))| j != i && r == route && sj > s)
                 .min_by(|a, b| a.1.1.total_cmp(&b.1.1))
-                .map(|(_, &(_, _, back))| back)
-                .into_iter()
-                .chain(cross[i])
-                .reduce(f32::min);
+                .map(|(_, &(_, _, back))| back);
             let ctx = VehicleCtx {
                 light: lv.signal.car(v.signal_group, self.time),
                 ped_pos: self.ped.pos,
