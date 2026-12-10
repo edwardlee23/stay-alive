@@ -88,10 +88,10 @@ fn mix(seed: u64, day: u32, leg: Leg, salt: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// 挑關卡用的鹽。
-const PICK_SALT: u64 = 0x5049_434B;
-/// 關卡亂數種子用的鹽。
-const WORLD_SALT: u64 = 0x0057_4F52_4C44;
+/// 挑關卡的混合常數（不是密碼學用途）。
+const PICK_MIX: u64 = 0x5049_434B;
+/// 關卡亂數種子的混合常數（不是密碼學用途）。
+const WORLD_MIX: u64 = 0x0057_4F52_4C44;
 
 impl Run {
     /// 新的一輪：第 1 天去程。
@@ -113,7 +113,7 @@ impl Run {
         for d in 1..=day {
             for leg in [Leg::Outbound, Leg::Return] {
                 let mut i =
-                    (Rng::new(mix(self.seed, d, leg, PICK_SALT)).next_u64() % n as u64) as usize;
+                    (Rng::new(mix(self.seed, d, leg, PICK_MIX)).next_u64() % n as u64) as usize;
                 if prev == Some(i) {
                     i = (i + 1) % n;
                 }
@@ -129,7 +129,7 @@ impl Run {
     /// 這一段的世界：載入 level_index 那一關，亂數種子混入這一段，套上當天難度。
     pub fn world(&self) -> World {
         let mut level = load_level_at(self.level_index()).expect("內建關卡應該都能載入");
-        level.seed ^= mix(self.seed, self.day, self.leg, WORLD_SALT);
+        level.seed ^= mix(self.seed, self.day, self.leg, WORLD_MIX);
         apply(&mut level, difficulty(self.day));
         World::new(level, Profile::ADULT)
     }
