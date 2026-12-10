@@ -102,7 +102,7 @@
 
 ### PR B 實作時的偏離計畫
 
-- **做法**：自訂音源 `Synth`（實作 `Decodable`，單聲道 22050 Hz、啟動時合成一次），不開 Bevy 的 `wav` feature，不加新依賴。全部集中在 `crates/game/src/audio.rs`，`vehicles.rs`、`scene.rs`、`sim_plugin.rs` 不動：死亡的撞擊聲掛 `OnEnter(AppState::Dead)`，號誌聲看 `SimWorld` 的 `ped_light()`，HUD 只多寫一個 `DriverShout` 訊息。
+- **做法**：自訂音源 `Synth`（實作 `Decodable`，單聲道 22050 Hz、啟動時合成一次），不開 Bevy 的 `wav` feature，不加新依賴。全部集中在 `crates/game/src/audio.rs`，`vehicles.rs`、`scene.rs` 不動；`sim_plugin.rs` 只在網頁版解除滑鼠鎖定而暫停時寫 `UiSound`：死亡的撞擊聲掛 `OnEnter(AppState::Dead)`，號誌聲看 `SimWorld` 的 `ped_light()`，HUD 只多寫一個 `DriverShout` 訊息。
 - **引擎聲不是每台車一個音源**：固定 4 個循環音源（`ENGINE_VOICES`）分給離聽者（第一人稱鏡頭）最近的 4 台車，原本分到的車還在最近 4 台內就不換，位置跟車、播放速度（音高）跟車速；機車、汽車、公車用同一段循環音、不同播放速度（機車 1.9 倍、公車 0.7 倍）。距離衰減用 Bevy 空間音效（縮放 0.2：5 公尺內全音量、20 公尺約 6%）。車流停著（暫停、死亡、過關、從暫停進的設定）時引擎靜音；標題與其他選單的背景車流照樣有引擎聲。
 - **喇叭、號誌聲、撞擊、介面音不做空間音效**（直接播）；號誌聲只在遊玩中響。介面音由各畫面的按鍵處理在真的處理到按鍵時寫一個 `UiSound` 訊息（`Move`：移動、翻頁、調整、Esc 暫停或回上一個畫面；`Confirm`：確認、開始、繼續、重來），`audio.rs` 收到才發聲；沒處理的鍵（例如標題的數字鍵）不響。網頁版瀏覽器自己解除滑鼠鎖定而暫停時，比照 Esc 暫停也響。
 - **單次音效自己計時移除**：用 `PlaybackSettings::ONCE` 加上自己的倒數，播完（長度加 0.25 秒）移除；沒有 Bevy AudioPlugin 的無頭測試也一樣產生、移除。音量調到 0 時正在播的全部移除，調回來時循環音重新產生。
