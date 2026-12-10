@@ -72,6 +72,7 @@ crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無
 crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/src/endless.rs      無盡生存：逐日難度（只調車流）、每天去程與回程挑關
+crates/core/src/story.rs        劇情模式：章節定義（RON）、角色（Role → Profile、手機）與驗證
 crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、各關全知機器人與 policy_for、run_robot、tally（各測試以 #[path] 引入）
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/core/tests/level2.rs     第 2 關（左轉車）整合測試
@@ -81,19 +82,21 @@ crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/level6.rs     第 6 關（大車轉彎：內輪差與死角）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
 crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
+crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩與家長的粗心玩法比成年人容易死
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
 crates/game/src/save.rs         SaveStore、ProgressRes：存檔讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
 crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死亡按鍵、最佳紀錄、HUD 與畫面文字
+crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段落推進、死亡重走、章末記錄、依角色建世界與 HUD 標題
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
 crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記
-crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲
-crates/game/src/screens.rs      標題、選關、暫停、死亡、過關畫面
+crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
+crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
 crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
 crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
@@ -107,6 +110,7 @@ assets/levels/04-short-green.ron
 assets/levels/05-no-signal.ron
 assets/levels/06-big-vehicle.ron
 assets/data/facts.toml
+assets/story/chapters.ron       劇情模式三章的角色、段落、串場文字、章末與手機訊息
 assets/fonts/Cubic_11.ttf
 assets/fonts/OFL.txt
 assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
@@ -123,4 +127,5 @@ web/index.html                  wasm 載入頁
 - 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」完成。
 - 第 2 階段完成：PR #3、#4、#5 已合併（第 2–6 關、選關、關於數據）。
 - 第 3 階段完成：PR #36（存檔與解鎖）、#37（無盡生存 core）、#39（無盡生存遊玩）已合併。
-- 第 4–5 階段：未開始。
+- 第 4 階段完成：PR #41（劇情模式 core）、#42（劇情模式遊玩：選章、開場、段落推進、手機畫面）已合併。
+- 第 5 階段：未開始。

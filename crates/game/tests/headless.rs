@@ -14,8 +14,10 @@ use stay_alive::{
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, level_number_at, load_level_at};
+use stay_alive_core::pedestrian::Profile;
 use stay_alive_core::progress::Progress;
 use stay_alive_core::sim::{DT, Outcome};
+use stay_alive_core::story::load_story;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -933,5 +935,350 @@ fn level_select_resets_mode() {
         .resource_mut::<NextState<AppState>>()
         .set(AppState::LevelSelect);
     app.update();
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+// ---- 劇情模式 ----
+
+/// 有場景與畫面文字的無頭 App（沒有存檔），停在標題。
+fn story_app() -> App {
+    let mut app = scene_app();
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    // 外掛加在第一次狀態轉換之後：重進一次標題，讓標題畫面重建。
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    app
+}
+
+const CHAPTER_KEYS: [KeyCode; 3] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
+
+/// 標題按 T 進選章、按數字鍵選第 n 章（0 起算）看開場、Enter 開始走第 1 段。
+fn start_chapter(app: &mut App, n: usize) {
+    press(app, KeyCode::KeyT);
+    assert_eq!(state(app), AppState::StorySelect);
+    press(app, CHAPTER_KEYS[n]);
+    assert_eq!(state(app), AppState::StoryIntro);
+    press(app, KeyCode::Enter);
+    assert_eq!(state(app), AppState::Playing);
+}
+
+fn profile_of(app: &App) -> (f32, f32, f32) {
+    let p = app.world().resource::<SimWorld>().0.ped.profile;
+    (p.walk_speed, p.turn_speed, p.radius)
+}
+
+fn tuple(p: Profile) -> (f32, f32, f32) {
+    (p.walk_speed, p.turn_speed, p.radius)
+}
+
+/// 複製目前的世界、行人不動跑 secs 秒，期間手機有沒有拿起來過。
+fn phone_rings_within(app: &App, secs: f32) -> bool {
+    let mut w = app.world().resource::<SimWorld>().0.clone();
+    let mut rang = false;
+    for _ in 0..(secs / DT) as usize {
+        w.step(&Default::default());
+        rang |= w.phone_up();
+    }
+    rang
+}
+
+#[test]
+fn title_t_opens_story_select() {
+    let mut app = story_app();
+    press(&mut app, KeyCode::KeyT);
+    assert_eq!(state(&app), AppState::StorySelect);
+    let story = load_story().unwrap();
+    assert!(has_text(&mut app, "劇情模式"));
+    assert!(has_text(&mut app, "1–3 選章　　Esc 回標題"));
+    for c in &story.chapters {
+        assert!(has_text(&mut app, &c.title), "{:?}", all_texts(&mut app));
+        assert!(has_text(&mut app, c.role.name()));
+    }
+    assert!(!has_text(&mut app, "已完成"), "還沒玩過的章節不該標已完成");
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+#[test]
+fn title_shows_story_hint() {
+    let mut app = story_app();
+    assert!(
+        has_text(&mut app, "T 劇情模式"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+}
+
+#[test]
+fn story_chapter_uses_role_profile() {
+    let mut app = story_app();
+    press(&mut app, KeyCode::KeyT);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    // 開場畫面：章名、開場與第 1 段的串場文字。
+    let story = load_story().unwrap();
+    let c = &story.chapters[0];
+    assert!(has_text(&mut app, &c.intro), "{:?}", all_texts(&mut app));
+    assert!(has_text(&mut app, &c.legs[0].before));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(mode(&app), GameMode::Story { chapter: 0, leg: 0 });
+    assert_eq!(level_id(&app), "03-arcade");
+    assert_eq!(profile_of(&app), tuple(Profile::ELDER));
+    let titles = hud_titles(&mut app).join("\n");
+    assert!(titles.contains("阿嬤去市場　1／2"), "{titles}");
+    assert!(titles.contains("長輩"), "{titles}");
+}
+
+#[test]
+fn story_phone_only_for_student() {
+    for n in 0..3 {
+        let mut app = story_app();
+        start_chapter(&mut app, n);
+        let rang = phone_rings_within(&app, 13.0);
+        assert_eq!(rang, n == 2, "第 {} 章手機響了沒：{rang}", n + 1);
+    }
+}
+
+/// 學生章節：手機拿起來時按 F 收起。
+#[test]
+fn story_f_puts_phone_away() {
+    let mut app = story_app();
+    app.add_plugins(input_plugin);
+    start_chapter(&mut app, 2);
+    let mut up = false;
+    for _ in 0..(13.0 / DT) as usize {
+        app.update();
+        if app.world().resource::<SimWorld>().0.phone_up() {
+            up = true;
+            break;
+        }
+    }
+    assert!(up, "12 秒內手機應該響");
+    assert_eq!(state(&app), AppState::Playing);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyF);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyF);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(
+        !app.world().resource::<SimWorld>().0.phone_up(),
+        "按 F 應該收起手機"
+    );
+}
+
+#[test]
+fn story_leg_applies_traffic() {
+    let mut app = story_app();
+    start_chapter(&mut app, 1);
+    let base = load_level_at((0..level_count()).find(|&i| number_of(i) == 3).unwrap()).unwrap();
+    let w = &app.world().resource::<SimWorld>().0;
+    assert_eq!(w.level().id, "03-arcade");
+    for (got, orig) in w.level().spawners.iter().zip(&base.spawners) {
+        assert!((got.interval.0 - orig.interval.0 * 1.5).abs() < 1e-4);
+        assert!((got.interval.1 - orig.interval.1 * 1.5).abs() < 1e-4);
+    }
+    assert_eq!(profile_of(&app), tuple(Profile::PARENT));
+}
+
+#[test]
+fn story_death_retries_same_leg() {
+    let mut app = story_app();
+    start_chapter(&mut app, 0);
+    clear_current(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(mode(&app), GameMode::Story { chapter: 0, leg: 1 });
+    die_under_car(&mut app);
+    wait_death_screen(&mut app);
+    assert!(
+        has_text(&mut app, "Enter 重走這一段　　Esc 回標題"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(!has_text(&mut app, "Enter 再試一次"));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(mode(&app), GameMode::Story { chapter: 0, leg: 1 });
+    assert_eq!(level_id(&app), "04-short-green");
+    assert_eq!(profile_of(&app), tuple(Profile::ELDER));
+}
+
+#[test]
+fn story_clear_advances_leg() {
+    let mut app = story_app();
+    start_chapter(&mut app, 1);
+    clear_current(&mut app);
+    let story = load_story().unwrap();
+    assert!(
+        has_text(&mut app, &story.chapters[1].legs[1].before),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "Enter 繼續　　Esc 回標題"));
+    assert!(!has_text(&mut app, "Enter 下一關"));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(mode(&app), GameMode::Story { chapter: 1, leg: 1 });
+    assert_eq!(level_id(&app), "06-big-vehicle");
+    let idx6 = (0..level_count()).find(|&i| number_of(i) == 6).unwrap();
+    assert_eq!(app.world().resource::<LoadedLevel>().0, idx6);
+    assert_eq!(profile_of(&app), tuple(Profile::PARENT));
+    let titles = hud_titles(&mut app).join("\n");
+    assert!(titles.contains("推嬰兒車去打預防針　2／2"), "{titles}");
+}
+
+#[test]
+fn story_end_marks_done_and_saves() {
+    let mut app = story_app();
+    start_chapter(&mut app, 2);
+    clear_current(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(mode(&app), GameMode::Story { chapter: 2, leg: 1 });
+    assert!(
+        app.world()
+            .resource::<ProgressRes>()
+            .0
+            .story_done
+            .is_empty()
+    );
+    clear_current(&mut app);
+    let story = load_story().unwrap();
+    let c = &story.chapters[2];
+    assert!(has_text(&mut app, &c.ending), "{:?}", all_texts(&mut app));
+    assert!(has_text(&mut app, "Enter 回劇情選單"));
+    let book = &app.world().resource::<Facts>().0;
+    let first_fact = book.fact(&c.fact_ids[0]).unwrap().text.clone();
+    assert!(has_text(&mut app, &first_fact));
+    let progress = &app.world().resource::<ProgressRes>().0;
+    assert!(progress.story_done.contains("student-home"), "{progress:?}");
+    let saved = load(app.world().resource::<SaveStore>());
+    assert!(saved.story_done.contains("student-home"), "{saved:?}");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::StorySelect);
+    assert!(has_text(&mut app, "已完成"));
+}
+
+#[test]
+fn story_esc_returns_to_levels_mode() {
+    let mut app = story_app();
+    start_chapter(&mut app, 2);
+    die_under_car(&mut app);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+    // 再進關卡模式：成年人、沒有手機。
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(mode(&app), GameMode::Levels);
+    assert_eq!(profile_of(&app), tuple(Profile::ADULT));
+    assert!(!phone_rings_within(&app, 13.0), "關卡模式不該有手機");
+    let title = load_level_at(0).unwrap().title;
+    assert_eq!(hud_titles(&mut app), vec![title]);
+
+    // 過關畫面按 Esc 也回關卡模式。
+    let mut app = story_app();
+    start_chapter(&mut app, 0);
+    clear_current(&mut app);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+#[test]
+fn story_clear_does_not_mark_levels() {
+    let mut app = story_app();
+    start_chapter(&mut app, 2);
+    clear_current(&mut app);
+    let progress = &app.world().resource::<ProgressRes>().0;
+    assert!(
+        progress.cleared.is_empty(),
+        "劇情模式過關不能算關卡模式過關"
+    );
+    assert!(has_text(&mut app, "過關！"));
+}
+
+/// 在死亡畫面就按著 T、按 Esc 回標題後才放開：不是在標題按的 T，不開選章。
+#[test]
+fn t_held_from_death_screen_does_not_open_story() {
+    let mut app = story_app();
+    start_chapter(&mut app, 0);
+    die_under_car(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyT);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyT);
+    for _ in 0..3 {
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+    }
+    assert_eq!(state(&app), AppState::Title);
+}
+
+/// 開場畫面按 Esc 回標題，模式回到關卡模式。
+#[test]
+fn story_intro_esc_returns_to_title() {
+    let mut app = story_app();
+    press(&mut app, KeyCode::KeyT);
+    press(&mut app, KeyCode::Digit2);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+/// 同一幀放開 T、按 Enter、放開 E：劇情模式勝出，進選章畫面且模式是關卡模式。
+#[test]
+fn release_t_and_enter_same_frame_is_consistent() {
+    let mut app = endless_app();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyT);
+        keys.press(KeyCode::KeyE);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::KeyT);
+        keys.release(KeyCode::KeyE);
+        keys.press(KeyCode::Enter);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::Enter);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    assert_eq!(state(&app), AppState::StorySelect);
     assert_eq!(mode(&app), GameMode::Levels);
 }

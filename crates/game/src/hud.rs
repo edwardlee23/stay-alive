@@ -32,6 +32,14 @@ struct LevelTitle;
 #[derive(Component)]
 struct LevelTitleText;
 
+/// 學生章節拿起手機時蓋住畫面下方的手機畫面。
+#[derive(Component)]
+struct PhoneScreen;
+
+/// 手機畫面上的訊息文字。
+#[derive(Component)]
+struct PhoneMessage;
+
 /// HUD 顯示或隱藏時一起切換的實體。
 type HudParts = Or<(With<HudRoot>, With<LevelTitle>)>;
 
@@ -60,7 +68,7 @@ struct NearMiss {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<NearMiss>()
-        .add_systems(Startup, spawn_hud)
+        .add_systems(Startup, (spawn_hud, spawn_phone))
         .add_systems(
             Update,
             (
@@ -71,6 +79,7 @@ pub(crate) fn plugin(app: &mut App) {
                     .after(SimStep)
                     .run_if(in_state(AppState::Playing)),
                 move_bubbles.run_if(in_state(AppState::Playing)),
+                update_phone.after(SimStep),
             )
                 .chain(),
         );
@@ -194,6 +203,80 @@ fn spawn_hud(mut commands: Commands, font: Res<UiFont>) {
                 ));
             }
         });
+}
+
+/// 手機畫面：畫面下方約 60% 的深色圓角框，中間是訊息，底部提示 F 收起。平常隱藏。
+fn spawn_phone(mut commands: Commands, font: Res<UiFont>) {
+    commands
+        .spawn((
+            PhoneScreen,
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(15),
+                width: percent(70),
+                bottom: px(0),
+                height: percent(60),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                padding: UiRect::all(px(28)),
+                border_radius: BorderRadius::top(px(28)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.1, 0.96)),
+            Visibility::Hidden,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Node {
+                    padding: UiRect::axes(px(22), px(14)),
+                    margin: UiRect::top(px(40)),
+                    border_radius: BorderRadius::all(px(16)),
+                    max_width: percent(90),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.2, 0.45, 0.85)),
+            ))
+            .with_child((
+                PhoneMessage,
+                Text::new(""),
+                font.at(32.0),
+                TextColor(Color::WHITE),
+            ));
+            p.spawn((
+                Text::new(text::PHONE_HINT),
+                font.at(24.0),
+                TextColor(Color::srgb(1.0, 0.85, 0.3)),
+            ));
+        });
+}
+
+/// 拿起手機時（只有劇情模式的學生章節會有）在遊玩與暫停中顯示手機畫面與這一則訊息。
+fn update_phone(
+    state: Res<State<AppState>>,
+    world: Res<SimWorld>,
+    mut screen: Query<&mut Visibility, With<PhoneScreen>>,
+    mut message: Query<&mut Text, With<PhoneMessage>>,
+) {
+    let playing = matches!(state.get(), AppState::Playing | AppState::Paused);
+    let msg = world.0.phone_message().filter(|_| playing).and_then(|i| {
+        let all = &crate::story::story().phone_messages;
+        all.get(i % all.len().max(1))
+    });
+    for mut v in &mut screen {
+        v.set_if_neq(if msg.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    if let Some(m) = msg {
+        for mut t in &mut message {
+            if t.0 != *m {
+                t.0.clone_from(m);
+            }
+        }
+    }
 }
 
 fn reset_sworn(mut near: ResMut<NearMiss>) {

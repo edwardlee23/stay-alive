@@ -41,6 +41,8 @@ fn main() {
 /// - `STAY_ALIVE_DEBUG_ABOUT=1`：直接開關於數據頁。
 /// - `STAY_ALIVE_DEBUG_LEVEL=n`：搭配 START，直接開始編號 n 的關卡（關卡 id 開頭的編號；沒有這關就忽略）。
 /// - `STAY_ALIVE_DEBUG_ENDLESS=天數`：搭配 START，直接開始無盡生存的第 n 天去程（種子 1，不看解鎖）。
+/// - `STAY_ALIVE_DEBUG_STORY=章,段`：搭配 START，直接開始劇情模式第 n 章第 m 段（都 1 起算，超出範圍就忽略）；
+///   `select` 直接開選章畫面。
 /// - `STAY_ALIVE_DEBUG_POS=x,y`：開局時把行人放在地面座標 (x, y)；`goal` 放在終點（馬上過關），
 ///   `car` 放在第一台車上（馬上被撞）。
 /// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
@@ -80,11 +82,33 @@ mod debug {
                 None => warn!("STAY_ALIVE_DEBUG_LEVEL={n}：沒有這個編號的關卡，忽略"),
             }
         }
+        match var("STAY_ALIVE_DEBUG_STORY").as_deref() {
+            Some("select") => {
+                next.set(AppState::StorySelect);
+                return;
+            }
+            Some(s) => match story_leg(s) {
+                Some((chapter, leg)) => *mode = GameMode::Story { chapter, leg },
+                None => warn!("STAY_ALIVE_DEBUG_STORY={s}：沒有這一章或這一段，忽略"),
+            },
+            None => {}
+        }
         if var("STAY_ALIVE_DEBUG_START").is_some() {
             next.set(AppState::Playing);
         } else if var("STAY_ALIVE_DEBUG_ABOUT").is_some() {
             next.set(AppState::About);
         }
+    }
+
+    /// 「章,段」（1 起算）換成 0 起算的章與段；章節檔沒有這一章或這一段就回 None。
+    fn story_leg(s: &str) -> Option<(usize, usize)> {
+        let (c, l) = s.split_once(',')?;
+        let (c, l) = (
+            c.trim().parse::<usize>().ok()?.checked_sub(1)?,
+            l.trim().parse::<usize>().ok()?.checked_sub(1)?,
+        );
+        let story = stay_alive_core::story::load_story().ok()?;
+        (l < story.chapters.get(c)?.legs.len()).then_some((c, l))
     }
 
     fn setup_round(mut world: ResMut<SimWorld>, mut done: Local<bool>) {
