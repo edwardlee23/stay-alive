@@ -66,9 +66,10 @@ crates/core/src/signal.rs       號誌時相
 crates/core/src/death.rs        DeathKind
 crates/core/src/level.rs        LevelDef（RON）與驗證
 crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
-crates/core/src/vision.rs       視野錐與遮蔽
+crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭
 crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無盡生存解鎖規則
+crates/core/src/settings.rs     Settings：視野角、走路晃動、音量、滑鼠靈敏度（RON；壞檔用預設、超出範圍夾回）
 crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/src/endless.rs      無盡生存：逐日難度（只調車流）、每天去程與回程挑關
@@ -87,18 +88,19 @@ crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
-crates/game/src/save.rs         SaveStore、ProgressRes：存檔讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
+crates/game/src/save.rs         SaveStore、ProgressRes、SettingsRes：進度與設定分開讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
 crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死亡按鍵、最佳紀錄、HUD 與畫面文字
 crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段落推進、死亡重走、章末記錄、依角色建世界與 HUD 標題
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
-crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
+crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關；標題背景的車流、套用設定的視野角
 crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
 crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
+crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面
 crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
-crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算、地面與 3D 座標換算
+crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）

@@ -9,6 +9,7 @@ pub mod levels;
 pub mod save;
 mod scene;
 mod screens;
+mod settings_menu;
 pub mod sim_plugin;
 pub mod state;
 mod story;
@@ -17,13 +18,16 @@ mod vehicles;
 use bevy::prelude::*;
 
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
-pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
+pub use camera::{
+    TITLE_ORBIT_CENTER, ground_to_world, plugin as camera_plugin, vertical_fov, yaw_to_rotation,
+};
 pub use endless::GameMode;
 pub use input::plugin as input_plugin;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
-pub use save::{ProgressRes, SaveStore};
+pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
 pub use scene::PedSignalPost;
 pub use screens::plugin as screens_plugin;
+pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
 pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
@@ -32,7 +36,9 @@ pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
 pub(crate) mod text {
     pub const WINDOW_TITLE: &str = "Stay Alive 台灣過馬路";
     pub const GAME_TITLE: &str = "Stay Alive：台灣過馬路";
-    pub const CONTROLS: &str = "W A S D 移動　滑鼠或 Q E 轉頭　Esc 暫停";
+    pub const GAME_SUBTITLE: &str = "在台灣，過馬路是一種生存遊戲。";
+    /// 標題畫面左欄的操作說明，每行一個鍵位（畫面上逐行分開排）。
+    pub const CONTROLS: &str = "W A S D 移動\n滑鼠或 Q E 轉頭\nEsc 暫停";
     pub const PRESS_START: &str = "按 Enter 開始";
     pub const ABOUT_HINT: &str = "I 關於數據";
     pub const ENDLESS_HINT: &str = "E 無盡生存";
@@ -57,6 +63,15 @@ pub(crate) mod text {
     pub const STORY_END_KEYS: &str = "Enter 回劇情選單";
     pub const STORY_DEAD_KEYS: &str = "Enter 重走這一段　　Esc 回標題";
     pub const PHONE_HINT: &str = "F 收起手機";
+    pub const SETTINGS_HINT: &str = "O 設定";
+    pub const SETTINGS_TITLE: &str = "設定";
+    pub const SETTINGS_FOV: &str = "視野 {}°";
+    pub const SETTINGS_BOB: &str = "走路晃動　{}";
+    pub const SETTINGS_ON: &str = "開";
+    pub const SETTINGS_OFF: &str = "關";
+    pub const SETTINGS_VOLUME: &str = "音量 {}%";
+    pub const SETTINGS_MOUSE: &str = "滑鼠靈敏度 {}%";
+    pub const SETTINGS_KEYS: &str = "↑↓ 選擇　←→ 調整　Esc 返回";
     pub const ABOUT_TITLE: &str = "關於數據";
     pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
     pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
@@ -108,6 +123,7 @@ pub fn ui_strings() -> &'static [&'static str] {
     &[
         WINDOW_TITLE,
         GAME_TITLE,
+        GAME_SUBTITLE,
         CONTROLS,
         PRESS_START,
         ABOUT_HINT,
@@ -132,6 +148,15 @@ pub fn ui_strings() -> &'static [&'static str] {
         STORY_END_KEYS,
         STORY_DEAD_KEYS,
         PHONE_HINT,
+        SETTINGS_HINT,
+        SETTINGS_TITLE,
+        SETTINGS_FOV,
+        SETTINGS_BOB,
+        SETTINGS_ON,
+        SETTINGS_OFF,
+        SETTINGS_VOLUME,
+        SETTINGS_MOUSE,
+        SETTINGS_KEYS,
         ABOUT_TITLE,
         ABOUT_NOTE,
         ABOUT_PAGE,

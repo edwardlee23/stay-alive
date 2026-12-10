@@ -77,7 +77,7 @@ pub(crate) fn is_story(mode: Res<GameMode>) -> bool {
 
 /// T 是不是在標題畫面按下的；離開標題時清掉。
 #[derive(Resource, Default)]
-struct TitleTPressed(bool);
+pub(crate) struct TitleTPressed(bool);
 
 fn forget_title_t(mut pressed: ResMut<TitleTPressed>) {
     pressed.0 = false;
@@ -85,7 +85,7 @@ fn forget_title_t(mut pressed: ResMut<TitleTPressed>) {
 
 /// 標題畫面放開 T：開選章畫面。比照無盡生存的 E，等放開才切換，
 /// 只認在標題畫面按下的 T：在死亡或過關畫面就按著、回標題後才放開的不算。
-fn title_story_key(
+pub(crate) fn title_story_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut pressed: ResMut<TitleTPressed>,
     mut next: ResMut<NextState<AppState>>,

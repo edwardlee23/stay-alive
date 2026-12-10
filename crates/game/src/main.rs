@@ -47,10 +47,12 @@ fn main() {
 ///   `car` 放在第一台車上（馬上被撞）。
 /// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
 /// - `STAY_ALIVE_DEBUG_WARMUP=秒`：開局前先讓車流跑這麼久（行人不動）。
+/// - `STAY_ALIVE_DEBUG_PAUSE=1`：搭配 START，開局後直接暫停。
+/// - `STAY_ALIVE_DEBUG_SETTINGS=1`：直接開設定畫面；搭配 START 時從暫停畫面進入，否則從標題進入。
 #[cfg(debug_assertions)]
 mod debug {
     use bevy::prelude::*;
-    use stay_alive::{AppState, CurrentLevel, GameMode, SimWorld};
+    use stay_alive::{AppState, CurrentLevel, GameMode, SettingsFrom, SimWorld};
     use stay_alive_core::endless::{Leg, Run};
     use stay_alive_core::geom::V2;
     use stay_alive_core::pedestrian::PedInput;
@@ -61,13 +63,29 @@ mod debug {
 
     pub fn plugin(app: &mut App) {
         app.add_systems(Startup, auto_start)
-            .add_systems(OnEnter(AppState::Playing), setup_round);
+            .add_systems(OnEnter(AppState::Playing), setup_round)
+            .add_systems(OnEnter(AppState::Paused), open_settings_from_pause);
+    }
+
+    /// 搭配 START 與 SETTINGS：第一次進暫停畫面時開設定。
+    fn open_settings_from_pause(
+        mut next: ResMut<NextState<AppState>>,
+        mut from: ResMut<SettingsFrom>,
+        mut done: Local<bool>,
+    ) {
+        if *done || var("STAY_ALIVE_DEBUG_SETTINGS").is_none() {
+            return;
+        }
+        *done = true;
+        from.0 = AppState::Paused;
+        next.set(AppState::Settings);
     }
 
     fn auto_start(
         mut next: ResMut<NextState<AppState>>,
         mut current: ResMut<CurrentLevel>,
         mut mode: ResMut<GameMode>,
+        mut from: ResMut<SettingsFrom>,
     ) {
         if let Some(day) = var("STAY_ALIVE_DEBUG_ENDLESS").and_then(|s| s.parse::<u32>().ok()) {
             *mode = GameMode::Endless(Run {
@@ -97,6 +115,9 @@ mod debug {
             next.set(AppState::Playing);
         } else if var("STAY_ALIVE_DEBUG_ABOUT").is_some() {
             next.set(AppState::About);
+        } else if var("STAY_ALIVE_DEBUG_SETTINGS").is_some() {
+            from.0 = AppState::Title;
+            next.set(AppState::Settings);
         }
     }
 
@@ -111,11 +132,18 @@ mod debug {
         (l < story.chapters.get(c)?.legs.len()).then_some((c, l))
     }
 
-    fn setup_round(mut world: ResMut<SimWorld>, mut done: Local<bool>) {
+    fn setup_round(
+        mut world: ResMut<SimWorld>,
+        mut next: ResMut<NextState<AppState>>,
+        mut done: Local<bool>,
+    ) {
         if *done {
             return;
         }
         *done = true;
+        if var("STAY_ALIVE_DEBUG_PAUSE").is_some() || var("STAY_ALIVE_DEBUG_SETTINGS").is_some() {
+            next.set(AppState::Paused);
+        }
         let w = &mut world.0;
         if let Some(secs) = var("STAY_ALIVE_DEBUG_WARMUP").and_then(|s| s.parse::<f32>().ok()) {
             // 暖機時把行人移到地圖角落，免得被撞或擋到禮讓。

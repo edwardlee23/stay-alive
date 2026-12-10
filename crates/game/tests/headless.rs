@@ -4,18 +4,19 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
-use stay_alive::save::load;
+use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
     LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
-    SimWorld, VehicleTag, about_pages, input_plugin, screens_plugin, vehicles_plugin,
-    yaw_to_rotation,
+    SimWorld, VehicleTag, about_pages, camera_plugin, input_plugin, screens_plugin,
+    vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, level_number_at, load_level_at};
 use stay_alive_core::pedestrian::Profile;
 use stay_alive_core::progress::Progress;
+use stay_alive_core::settings::Settings;
 use stay_alive_core::sim::{DT, Outcome};
 use stay_alive_core::story::load_story;
 use std::sync::{Arc, Mutex};
@@ -1281,4 +1282,467 @@ fn release_t_and_enter_same_frame_is_consistent() {
         .clear();
     assert_eq!(state(&app), AppState::StorySelect);
     assert_eq!(mode(&app), GameMode::Levels);
+}
+
+// ---- 設定與標題畫面（第 5 階段 PR A） ----
+
+fn settings_of(app: &App) -> Settings {
+    app.world().resource::<SettingsRes>().0
+}
+
+fn world_fov_deg(app: &App) -> f32 {
+    app.world().resource::<SimWorld>().0.fov().to_degrees()
+}
+
+/// 存檔用指定 store 的無頭 App，停在標題。
+fn app_with_store(store: SaveStore) -> App {
+    let mut app = App::new();
+    app.insert_resource(store);
+    app.add_plugins((MinimalPlugins, StatesPlugin, SimPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    app.update();
+    app
+}
+
+/// 有第一人稱鏡頭的無頭 App（沒有渲染），停在標題。
+fn camera_app() -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((MinimalPlugins, StatesPlugin, SimPlugin, camera_plugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    app.update();
+    app
+}
+
+fn camera_transform(app: &mut App) -> Transform {
+    let w = app.world_mut();
+    *w.query_filtered::<&Transform, With<Camera3d>>()
+        .single(w)
+        .expect("要有一台第一人稱鏡頭")
+}
+
+/// temp_dir 下每次都不同的子資料夾（還不存在）。
+fn unique_dir(tag: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "stay-alive-headless-{tag}-{}-{nanos}",
+        std::process::id()
+    ))
+}
+
+/// 設定的視野角會套到模擬世界：改了馬上生效，新的一局也沿用。
+#[test]
+fn fov_setting_changes_world() {
+    let mut app = app();
+    assert!((world_fov_deg(&app) - 85.0).abs() < 1e-3);
+    app.world_mut().resource_mut::<SettingsRes>().0.fov_deg = 70;
+    app.update();
+    assert!(
+        (world_fov_deg(&app) - 70.0).abs() < 1e-3,
+        "{}",
+        world_fov_deg(&app)
+    );
+    enter_playing(&mut app);
+    assert!(
+        (world_fov_deg(&app) - 70.0).abs() < 1e-3,
+        "新的一局也要用設定的視野角"
+    );
+}
+
+/// 設定和進度分開存：壞的設定檔不影響進度，改設定只寫設定檔，壞的進度檔也不影響設定。
+#[test]
+fn settings_saved_separately() {
+    let dir = unique_dir("settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let progress_path = dir.join("progress.ron");
+    let settings_path = dir.join("settings.ron");
+    let mut p = Progress::default();
+    p.mark_cleared("01-right-turn");
+    std::fs::write(&progress_path, p.to_ron()).unwrap();
+    std::fs::write(&settings_path, "亂碼").unwrap();
+
+    let mut app = app_with_store(SaveStore::File(progress_path.clone()));
+    assert_eq!(app.world().resource::<ProgressRes>().0, p);
+    assert_eq!(settings_of(&app), Settings::default());
+    let progress_text = std::fs::read_to_string(&progress_path).unwrap();
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    press(&mut app, KeyCode::ArrowRight);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(settings_of(&app).fov_deg, 90);
+    assert_eq!(
+        load_settings(&SaveStore::File(settings_path.clone())).fov_deg,
+        90,
+        "設定要寫進 settings.ron"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&progress_path).unwrap(),
+        progress_text,
+        "改設定不能動到進度檔"
+    );
+
+    // 進度檔壞掉：進度從頭開始，設定照樣讀得到。
+    std::fs::write(&progress_path, "亂碼").unwrap();
+    let app = app_with_store(SaveStore::File(progress_path.clone()));
+    assert_eq!(app.world().resource::<ProgressRes>().0, Progress::default());
+    assert_eq!(settings_of(&app).fov_deg, 90);
+    assert!((world_fov_deg(&app) - 90.0).abs() < 1e-3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn title_o_opens_settings_and_esc_returns() {
+    let mut app = app();
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Title, "Esc 不能連退兩層");
+    assert_eq!(mode(&app), GameMode::Levels);
+}
+
+/// 在別的畫面就按著 O、回標題後才放開：不是在標題按的 O，不開設定。
+#[test]
+fn o_held_from_other_screen_does_not_open_settings() {
+    let mut app = app();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyO);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyO);
+    for _ in 0..3 {
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+    }
+    assert_eq!(state(&app), AppState::Title);
+}
+
+/// 同一幀放開 E、按 Enter、放開 O：設定勝出，模式維持關卡模式。
+#[test]
+fn release_o_and_enter_same_frame_opens_settings() {
+    let mut app = endless_app();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyE);
+        keys.press(KeyCode::KeyO);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::KeyE);
+        keys.release(KeyCode::KeyO);
+        keys.press(KeyCode::Enter);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::Enter);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    assert_eq!(state(&app), AppState::Settings);
+    assert_eq!(mode(&app), GameMode::Levels);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+}
+
+/// 暫停畫面按 O 開設定、Esc 回暫停：設定畫面裡模擬不前進，回去還是同一局。
+#[test]
+fn pause_o_opens_settings_and_returns_to_pause() {
+    let mut app = app();
+    enter_playing(&mut app);
+    for _ in 0..10 {
+        app.update();
+    }
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    let t = sim_time(&app);
+    let round = app.world().resource::<Round>().0;
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    for _ in 0..60 {
+        app.update();
+    }
+    assert_eq!(sim_time(&app), t, "設定畫面裡模擬不能偷跑");
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Paused);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Paused, "Esc 不能連退兩層");
+    assert_eq!(sim_time(&app), t);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Playing);
+    app.update();
+    assert_eq!(app.world().resource::<Round>().0, round, "回到同一局");
+    assert!(sim_time(&app) - t < 0.1, "從暫停的時間接著跑");
+}
+
+/// ↑↓ 選項、←→ 調值，範圍夾住，每次調整都寫進設定存檔。
+#[test]
+fn settings_keys_adjust_and_save() {
+    let mut app = app();
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    press(&mut app, KeyCode::ArrowRight);
+    assert_eq!(settings_of(&app).fov_deg, 90);
+    for _ in 0..5 {
+        press(&mut app, KeyCode::ArrowRight);
+    }
+    assert_eq!(settings_of(&app).fov_deg, 100, "視野角上限 100");
+    press(&mut app, KeyCode::ArrowLeft);
+    assert_eq!(settings_of(&app).fov_deg, 95);
+    for _ in 0..10 {
+        press(&mut app, KeyCode::ArrowLeft);
+    }
+    assert_eq!(settings_of(&app).fov_deg, 70, "視野角下限 70");
+    // 走路晃動：←→ 都切換開關。
+    press(&mut app, KeyCode::ArrowDown);
+    press(&mut app, KeyCode::ArrowRight);
+    assert!(settings_of(&app).head_bob);
+    press(&mut app, KeyCode::ArrowLeft);
+    assert!(!settings_of(&app).head_bob);
+    press(&mut app, KeyCode::ArrowRight);
+    // 音量每次 ±10。
+    press(&mut app, KeyCode::ArrowDown);
+    press(&mut app, KeyCode::ArrowLeft);
+    assert_eq!(settings_of(&app).volume, 60);
+    for _ in 0..8 {
+        press(&mut app, KeyCode::ArrowLeft);
+    }
+    assert_eq!(settings_of(&app).volume, 0);
+    // 滑鼠靈敏度每次 ±10；最下面一項再往下不動。
+    press(&mut app, KeyCode::ArrowDown);
+    press(&mut app, KeyCode::ArrowDown);
+    press(&mut app, KeyCode::ArrowRight);
+    assert_eq!(settings_of(&app).mouse, 110);
+    // 最上面一項再往上不動。
+    for _ in 0..6 {
+        press(&mut app, KeyCode::ArrowUp);
+    }
+    press(&mut app, KeyCode::ArrowRight);
+    assert_eq!(settings_of(&app).fov_deg, 75);
+    let saved = load_settings(&app.world().resource::<SettingsStore>().0);
+    assert_eq!(saved, settings_of(&app));
+    assert_eq!(
+        saved,
+        Settings {
+            fov_deg: 75,
+            head_bob: true,
+            volume: 0,
+            mouse: 110,
+        }
+    );
+}
+
+/// 設定畫面的按鍵不穿透：←→ 不轉頭、Esc 只退一層回暫停，回到遊玩時朝向不變。
+#[test]
+fn settings_keys_do_not_leak() {
+    let mut app = app();
+    app.add_plugins(input_plugin);
+    enter_playing(&mut app);
+    app.update();
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Paused);
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    for key in [
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowRight,
+        KeyCode::KeyQ,
+        KeyCode::KeyE,
+    ] {
+        press(&mut app, key);
+        assert_eq!(state(&app), AppState::Settings);
+    }
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Paused);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Paused, "Esc 不能連退兩層");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    for _ in 0..5 {
+        app.update();
+    }
+    let now = app.world().resource::<SimWorld>().0.ped.yaw;
+    assert!(angle_diff(now, yaw).abs() < 1e-4, "朝向 {yaw} → {now}");
+}
+
+#[test]
+fn settings_menu_shows_values() {
+    let mut app = story_app();
+    assert!(has_text(&mut app, "O 設定"), "{:?}", all_texts(&mut app));
+    press(&mut app, KeyCode::KeyO);
+    for s in [
+        "設定",
+        "視野 85°",
+        "走路晃動　關",
+        "音量 70%",
+        "滑鼠靈敏度 100%",
+        "↑↓ 選擇　←→ 調整　Esc 返回",
+    ] {
+        assert!(has_text(&mut app, s), "{s}：{:?}", all_texts(&mut app));
+    }
+    press(&mut app, KeyCode::ArrowRight);
+    assert!(has_text(&mut app, "視野 90°"), "{:?}", all_texts(&mut app));
+    press(&mut app, KeyCode::ArrowDown);
+    press(&mut app, KeyCode::ArrowRight);
+    assert!(
+        has_text(&mut app, "走路晃動　開"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    press(&mut app, KeyCode::Escape);
+    // 暫停畫面也有設定的提示。
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    assert!(has_text(&mut app, "O 設定"), "{:?}", all_texts(&mut app));
+}
+
+#[test]
+fn title_shows_subtitle() {
+    let mut app = story_app();
+    assert!(has_text(&mut app, "在台灣，過馬路是一種生存遊戲。"));
+}
+
+/// 標題畫面背景跑第 1 關的車流，沒有行人：車會動，不會死也不會過關。
+#[test]
+fn title_runs_traffic_without_pedestrian() {
+    let mut app = app();
+    assert_eq!(level_id(&app), load_level_at(0).unwrap().id);
+    let t0 = sim_time(&app);
+    let mut moved = false;
+    let mut last: Vec<(u64, f32)> = Vec::new();
+    for _ in 0..600 {
+        app.update();
+        assert_eq!(state(&app), AppState::Title);
+        let w = &app.world().resource::<SimWorld>().0;
+        assert_eq!(w.outcome, Outcome::Running);
+        let now: Vec<(u64, f32)> = w.vehicles.iter().map(|v| (v.id, v.s)).collect();
+        moved |= now.iter().any(|(id, s)| {
+            last.iter()
+                .any(|(lid, ls)| lid == id && (s - ls).abs() > 1e-4)
+        });
+        last = now;
+    }
+    assert!(sim_time(&app) - t0 > 9.9, "標題畫面的車流要跑");
+    assert!(moved, "車要動");
+    let w = &app.world().resource::<SimWorld>().0;
+    let size = w.level().size;
+    let p = w.ped.pos;
+    assert!(
+        p.x < 0.0 || p.y < 0.0 || p.x > size.x || p.y > size.y,
+        "標題畫面不放行人：{p:?}"
+    );
+}
+
+/// 從別關死掉回標題：標題背景換回第 1 關的路口與車流。
+#[test]
+fn title_after_death_shows_first_level() {
+    let mut app = scene_app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit5);
+    assert_eq!(level_id(&app), "05-no-signal");
+    die_under_car(&mut app);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(level_id(&app), load_level_at(0).unwrap().id);
+    assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
+    let t = sim_time(&app);
+    for _ in 0..60 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().resource::<SimWorld>().0.outcome,
+        Outcome::Running
+    );
+    assert!(sim_time(&app) > t);
+}
+
+/// 標題畫面的鏡頭在路口上空 6 公尺繞圈，看著路口；從標題進設定時也一樣。
+#[test]
+fn title_camera_orbits() {
+    let mut app = camera_app();
+    app.update();
+    let a = camera_transform(&mut app);
+    assert!((a.translation.y - 6.0).abs() < 1e-3, "{a:?}");
+    for _ in 0..300 {
+        app.update();
+    }
+    let b = camera_transform(&mut app);
+    assert!((b.translation.y - 6.0).abs() < 1e-3, "{b:?}");
+    assert!(
+        a.translation.distance(b.translation) > 1.0,
+        "鏡頭要移動：{a:?} → {b:?}"
+    );
+    let center = stay_alive::ground_to_world(stay_alive::TITLE_ORBIT_CENTER, 0.0);
+    let ra = (a.translation - center).with_y(0.0).length();
+    let rb = (b.translation - center).with_y(0.0).length();
+    assert!((ra - rb).abs() < 1e-3, "繞圈半徑要固定：{ra} {rb}");
+    // 看向路口：前方往下、朝著中心。
+    let fwd = b.rotation * Vec3::NEG_Z;
+    assert!(fwd.y < 0.0, "{fwd:?}");
+    let to_center = (center - b.translation).with_y(0.0).normalize();
+    assert!(fwd.with_y(0.0).normalize().dot(to_center) > 0.99);
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    let c = camera_transform(&mut app);
+    assert!(
+        (c.translation.y - 6.0).abs() < 1e-3,
+        "從標題進設定仍是標題鏡頭：{c:?}"
+    );
+}
+
+/// 離開標題開始遊玩：鏡頭回到行人眼睛的位置與朝向。
+#[test]
+fn leaving_title_restores_player_camera() {
+    let mut app = camera_app();
+    for _ in 0..30 {
+        app.update();
+    }
+    enter_playing(&mut app);
+    app.update();
+    let t = camera_transform(&mut app);
+    let ped = app.world().resource::<SimWorld>().0.ped.clone();
+    let eye = stay_alive::ground_to_world(ped.pos, 1.6);
+    assert!(t.translation.distance(eye) < 1e-3, "{t:?} vs {eye}");
+    assert!(t.rotation.angle_between(yaw_to_rotation(ped.yaw)) < 1e-3);
 }

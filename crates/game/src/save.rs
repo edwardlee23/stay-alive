@@ -1,4 +1,5 @@
-//! 進度存檔的讀寫：原生寫檔、網頁版寫 localStorage、測試只放記憶體。
+//! 進度與設定存檔的讀寫：原生寫檔、網頁版寫 localStorage、測試只放記憶體。
+//! 設定和進度分開存（原生 `settings.ron`、網頁版鍵 `stay-alive.settings`），壞設定不會連帶毀掉進度。
 //!
 //! 讀寫失敗都不 panic：沒有存檔就從頭開始；讀舊存檔出錯時這次遊戲只存在記憶體（不覆蓋舊檔）；
 //! 寫不進去只留警告，遊戲照常進行。
@@ -7,6 +8,7 @@ use crate::sim_plugin::SimWorld;
 use crate::state::AppState;
 use bevy::prelude::*;
 use stay_alive_core::progress::Progress;
+use stay_alive_core::settings::Settings;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -14,24 +16,35 @@ use std::sync::{Arc, Mutex};
 #[derive(Resource)]
 pub struct ProgressRes(pub Progress);
 
+/// 目前的設定。
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SettingsRes(pub Settings);
+
+/// 設定存在哪裡；預設跟著進度的位置（同資料夾的 `settings.ron`、網頁版另一個 localStorage 鍵）。
+#[derive(Resource, Clone, Debug)]
+pub struct SettingsStore(pub SaveStore);
+
 /// 進度存在哪裡。
 #[derive(Resource, Clone, Debug)]
 pub enum SaveStore {
     /// 原生版的存檔檔案。
     File(PathBuf),
-    /// 網頁版的 localStorage（鍵 `stay-alive.progress`）。
-    LocalStorage,
+    /// 網頁版的 localStorage；內容是鍵（進度 `stay-alive.progress`、設定 `stay-alive.settings`）。
+    LocalStorage(&'static str),
     /// 只存在記憶體（找不到存檔位置、讀舊存檔出錯時、測試時）；關掉遊戲就沒了。
     /// 內容是 `Progress::to_ron` 的文字，`None` 是還沒寫過；clone 出來的共用同一份。
     Memory(Arc<Mutex<Option<String>>>),
 }
 
-/// 網頁版 localStorage 的鍵。
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+/// 網頁版 localStorage 存進度的鍵。
 const STORAGE_KEY: &str = "stay-alive.progress";
+/// 網頁版 localStorage 存設定的鍵。
+const SETTINGS_KEY: &str = "stay-alive.settings";
 
 /// 存檔檔名。
 const FILE_NAME: &str = "progress.ron";
+/// 設定檔檔名，和存檔放同一個資料夾。
+const SETTINGS_FILE: &str = "settings.ron";
 
 impl SaveStore {
     /// 這個平台預設的存檔位置：
@@ -39,11 +52,21 @@ impl SaveStore {
     /// 沒有時 `$HOME/.local/share/stay-alive/progress.ron`；都找不到就只存在記憶體。網頁版用 localStorage。
     pub fn default_for_platform() -> SaveStore {
         if cfg!(target_arch = "wasm32") {
-            return SaveStore::LocalStorage;
+            return SaveStore::LocalStorage(STORAGE_KEY);
         }
         match native_dir(|k| std::env::var_os(k)) {
             Some(dir) => SaveStore::File(dir.join("stay-alive").join(FILE_NAME)),
             None => SaveStore::Memory(Default::default()),
+        }
+    }
+
+    /// 和這個進度存檔對應的設定存檔：同資料夾的 `settings.ron`、網頁版另一個鍵；
+    /// 記憶體存檔對應另一份新的記憶體。
+    pub fn settings_store(&self) -> SaveStore {
+        match self {
+            SaveStore::File(path) => SaveStore::File(path.with_file_name(SETTINGS_FILE)),
+            SaveStore::LocalStorage(_) => SaveStore::LocalStorage(SETTINGS_KEY),
+            SaveStore::Memory(_) => SaveStore::Memory(Default::default()),
         }
     }
 }
@@ -75,7 +98,7 @@ fn read_raw(store: &SaveStore) -> std::io::Result<Option<String>> {
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(Some(String::new())),
             Err(e) => Err(e),
         },
-        SaveStore::LocalStorage => Ok(local_storage_get()),
+        SaveStore::LocalStorage(key) => Ok(local_storage_get(key)),
         SaveStore::Memory(slot) => Ok(lock(slot).clone()),
     }
 }
@@ -95,18 +118,36 @@ pub fn load(store: &SaveStore) -> Progress {
 
 /// 寫進度；失敗只留警告。檔案先寫暫存檔再改名，寫一半當機不會毀掉舊檔。
 pub fn save(store: &SaveStore, p: &Progress) {
+    write_text(store, &p.to_ron());
+}
+
+/// 讀設定；沒有設定檔、讀不到或內容壞掉都回預設值，超出範圍的值夾回範圍。
+pub fn load_settings(store: &SaveStore) -> Settings {
+    read_raw(store)
+        .ok()
+        .flatten()
+        .map_or_else(Settings::default, |s| Settings::from_ron(&s))
+}
+
+/// 寫設定；和寫進度一樣，失敗只留警告。
+pub fn save_settings(store: &SaveStore, s: &Settings) {
+    write_text(store, &s.to_ron());
+}
+
+/// 把文字寫進存檔位置；失敗只留警告，遊戲照常進行。
+fn write_text(store: &SaveStore, text: &str) {
     match store {
         SaveStore::File(path) => {
-            if let Err(e) = write_file(path, &p.to_ron()) {
+            if let Err(e) = write_file(path, text) {
                 warn!("存檔寫入失敗（{}）：{e}", path.display());
             }
         }
-        SaveStore::LocalStorage => {
-            if !local_storage_set(&p.to_ron()) {
-                warn!("存檔寫入 localStorage 失敗，進度只留在這次遊戲");
+        SaveStore::LocalStorage(key) => {
+            if !local_storage_set(key, text) {
+                warn!("存檔寫入 localStorage（{key}）失敗，只留在這次遊戲");
             }
         }
-        SaveStore::Memory(slot) => *lock(slot) = Some(p.to_ron()),
+        SaveStore::Memory(slot) => *lock(slot) = Some(text.to_string()),
     }
 }
 
@@ -125,50 +166,64 @@ fn storage() -> Option<web_sys::Storage> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn local_storage_get() -> Option<String> {
-    storage()?.get_item(STORAGE_KEY).ok()?
+fn local_storage_get(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok()?
 }
 
 #[cfg(target_arch = "wasm32")]
-fn local_storage_set(s: &str) -> bool {
-    storage().is_some_and(|st| st.set_item(STORAGE_KEY, s).is_ok())
+fn local_storage_set(key: &str, s: &str) -> bool {
+    storage().is_some_and(|st| st.set_item(key, s).is_ok())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn local_storage_get() -> Option<String> {
+fn local_storage_get(_: &str) -> Option<String> {
     None
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn local_storage_set(_: &str) -> bool {
+fn local_storage_set(_: &str, _: &str) -> bool {
     false
 }
 
 /// 開機時讀進度。讀取出錯（不是「沒有存檔」）時，這次遊戲改存記憶體，
 /// 不寫回原來的位置，以免用空進度覆蓋讀不到的舊進度。
 fn open(store: SaveStore) -> (SaveStore, Progress) {
+    open_with(store, Progress::from_ron)
+}
+
+/// 開機時讀存檔：沒有存檔或內容壞掉用預設值；讀取出錯時改存記憶體，不覆蓋原來的檔案。
+fn open_with<T: Default>(store: SaveStore, parse: fn(&str) -> T) -> (SaveStore, T) {
     match read_raw(&store) {
         Ok(raw) => {
-            let p = raw.map_or_else(Progress::default, |s| Progress::from_ron(&s));
-            (store, p)
+            let v = raw.map_or_else(T::default, |s| parse(&s));
+            (store, v)
         }
         Err(e) => {
-            warn!("讀取存檔失敗（{store:?}）：{e}；這次遊戲的進度不會寫回");
-            (SaveStore::Memory(Default::default()), Progress::default())
+            warn!("讀取存檔失敗（{store:?}）：{e}；這次遊戲的變更不會寫回");
+            (SaveStore::Memory(Default::default()), T::default())
         }
     }
 }
 
-/// 存檔外掛：建 App 時就載入進度（標題畫面在 Startup 之前就要用）。
-/// 已經有 SaveStore（例如測試先插入 Memory）就沿用，否則用平台預設的位置。
+/// 存檔外掛：建 App 時就載入進度與設定（標題畫面在 Startup 之前就要用）。
+/// 已經有 SaveStore（例如測試先插入 Memory）就沿用，否則用平台預設的位置；
+/// 設定的位置同理，沒有 SettingsStore 時跟著進度的位置。
 pub(crate) fn plugin(app: &mut App) {
     let store = app
         .world_mut()
         .remove_resource::<SaveStore>()
         .unwrap_or_else(SaveStore::default_for_platform);
+    // 先依原本的進度位置決定設定位置：進度讀不到改存記憶體時，設定照樣讀寫自己的檔案。
+    let settings_store = app
+        .world_mut()
+        .remove_resource::<SettingsStore>()
+        .map_or_else(|| store.settings_store(), |s| s.0);
     let (store, progress) = open(store);
+    let (settings_store, settings) = open_with(settings_store, Settings::from_ron);
     app.insert_resource(store)
         .insert_resource(ProgressRes(progress))
+        .insert_resource(SettingsStore(settings_store))
+        .insert_resource(SettingsRes(settings))
         .add_systems(
             OnEnter(AppState::Cleared),
             record_clear.run_if(crate::endless::is_levels),
@@ -233,6 +288,27 @@ mod tests {
             Progress::default()
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_store_sits_next_to_progress() {
+        let dir = PathBuf::from("C:/x/stay-alive");
+        let s = SaveStore::File(dir.join("progress.ron")).settings_store();
+        assert!(
+            matches!(s, SaveStore::File(ref p) if *p == dir.join("settings.ron")),
+            "{s:?}"
+        );
+        assert!(matches!(
+            SaveStore::LocalStorage(STORAGE_KEY).settings_store(),
+            SaveStore::LocalStorage(SETTINGS_KEY)
+        ));
+        // 記憶體存檔：設定另一份，寫設定不會蓋掉進度。
+        let progress = SaveStore::Memory(Default::default());
+        let settings = progress.settings_store();
+        save(&progress, &Progress::default());
+        save_settings(&settings, &Settings::default());
+        assert_eq!(load(&progress), Progress::default());
+        assert_eq!(load_settings(&settings), Settings::default());
     }
 
     #[test]

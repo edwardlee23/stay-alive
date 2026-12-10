@@ -1,4 +1,4 @@
-//! 標題、選關、暫停、死亡與過關畫面（UI 疊層）。
+//! 標題、選關、暫停、死亡與過關畫面（UI 疊層）；設定選單的畫面在 settings_menu。
 
 use crate::UiFont;
 use crate::endless::{GameMode, cleared_line, finish_leg};
@@ -58,7 +58,8 @@ pub fn plugin(app: &mut App) {
                 .after(crate::story::finish_leg),
         )
         .add_systems(Update, fit_ui_to_window)
-        .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)));
+        .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)))
+        .add_plugins(crate::settings_menu::ui_plugin);
 }
 
 /// 視窗高度對應的 UI 縮放：不比設計高度矮就是 1，更矮就等比縮小。
@@ -128,21 +129,72 @@ fn spawn_title(mut commands: Commands, font: Res<UiFont>, progress: Res<Progress
     } else {
         text::ENDLESS_LOCKED
     };
+    // 背景是路口上空繞圈的車流，疊層淡一點才看得到。
     commands
-        .spawn((DespawnOnExit(AppState::Title), overlay(0.55)))
+        .spawn((DespawnOnExit(AppState::Title), overlay(0.35)))
         .with_children(|p| {
             p.spawn(line(&font, text::GAME_TITLE, 56.0, Color::WHITE));
-            p.spawn(line(&font, text::CONTROLS, 20.0, DIM));
+            p.spawn(line(
+                &font,
+                text::GAME_SUBTITLE,
+                24.0,
+                Color::srgb(0.9, 0.9, 0.9),
+            ));
             p.spawn(line(
                 &font,
                 text::PRESS_START,
                 30.0,
                 Color::srgb(1.0, 0.85, 0.3),
             ));
-            p.spawn(line(&font, text::STORY_HINT, 20.0, DIM));
-            p.spawn(line(&font, endless, 20.0, DIM));
-            p.spawn(line(&font, text::ABOUT_HINT, 20.0, DIM));
+            // 按鍵提示分兩欄：左邊是遊戲中的操作，右邊是其他模式與選單。
+            p.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(64),
+                    padding: UiRect::axes(px(28), px(14)),
+                    border_radius: BorderRadius::all(px(8)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
+            ))
+            .with_children(|row| {
+                row.spawn(column()).with_children(|c| {
+                    for s in text::CONTROLS.lines() {
+                        c.spawn(left_line(&font, s));
+                    }
+                });
+                row.spawn(column()).with_children(|c| {
+                    for s in [
+                        text::STORY_HINT,
+                        endless,
+                        text::ABOUT_HINT,
+                        text::SETTINGS_HINT,
+                    ] {
+                        c.spawn(left_line(&font, s));
+                    }
+                });
+            });
         });
+}
+
+/// 標題畫面按鍵提示的一欄：直排、靠左。
+fn column() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::FlexStart,
+        row_gap: px(6),
+        ..default()
+    }
+}
+
+/// 標題畫面按鍵提示的一行：靠左對齊。
+fn left_line(font: &UiFont, s: &str) -> impl Bundle {
+    (
+        Text::new(s),
+        font.at(20.0),
+        TextColor(DIM),
+        TextLayout::new(Justify::Left, LineBreak::default()),
+    )
 }
 
 /// 選關畫面的一列：第幾關（0 起算）。
@@ -296,6 +348,7 @@ fn spawn_paused(mut commands: Commands, font: Res<UiFont>) {
         .with_children(|p| {
             p.spawn(line(&font, text::PAUSED, 56.0, Color::WHITE));
             p.spawn(line(&font, text::RESUME, 26.0, DIM));
+            p.spawn(line(&font, text::SETTINGS_HINT, 22.0, DIM));
         });
 }
 

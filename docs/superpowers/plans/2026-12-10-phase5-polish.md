@@ -60,21 +60,31 @@
 ### Task 1：core `settings` 與 World 視野角
 **Files:** Create `crates/core/src/settings.rs`；Modify `lib.rs`、`sim.rs`、`vision.rs`。
 **Produces:** `#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Settings { pub fov_deg: u32, pub head_bob: bool, pub volume: u32, pub mouse: u32 }`；`Default`（85、false、70、100）；`from_ron(&str) -> Settings`（壞檔回預設、超出範圍夾回）、`to_ron`、`fov_rad()`；常數 `FOV_RANGE = 70..=100`、`VOLUME_RANGE = 0..=100`、`MOUSE_RANGE = 50..=200`。`World::set_fov(&mut self, rad: f32)`，`can_see` 改吃 fov 參數。
-- [ ] 測試：`settings_roundtrip`、`settings_clamp`（300→100、-5 不合法→預設或 0）、`settings_garbage_default`、`narrow_fov_hides_side_driver`（駕駛在 40° 處：85° 看得到、70° 看不到）。先失敗再實作。
+- [x] 測試：`settings_roundtrip`、`settings_clamp`（300→100、-5 不合法→預設或 0）、`settings_garbage_default`、`narrow_fov_hides_side_driver`（駕駛在 40° 處：85° 看得到、70° 看不到）。先失敗再實作。
 
 ### Task 2：設定存讀與套用
 **Files:** Modify `crates/game/src/save.rs`（`SettingsRes`、`settings.ron`／`stay-alive.settings`）、`camera.rs`（FOV、晃動）、`input.rs`（滑鼠靈敏度）、`sim_plugin.rs`（建 World 時 `set_fov`）。
-- [ ] 測試：`fov_setting_changes_projection`、`fov_setting_changes_world`、`head_bob_off_by_default`、`head_bob_only_when_moving`、`settings_saved_separately`（壞設定檔不影響進度）。
+- [x] 測試：`fov_setting_changes_projection`、`fov_setting_changes_world`、`head_bob_off_by_default`、`head_bob_only_when_moving`、`settings_saved_separately`（壞設定檔不影響進度）。
 
 ### Task 3：設定選單
 **Files:** Create `crates/game/src/settings_menu.rs`；Modify `state.rs`（`AppState::Settings`，記住從哪來）、`screens.rs`、`lib.rs`（字串）。
 - 字串：`SETTINGS_HINT="O 設定"`、`SETTINGS_TITLE="設定"`、`SETTINGS_FOV="視野 {}°"`、`SETTINGS_BOB="走路晃動　{}"`、`SETTINGS_ON="開"`、`SETTINGS_OFF="關"`、`SETTINGS_VOLUME="音量 {}%"`、`SETTINGS_MOUSE="滑鼠靈敏度 {}%"`、`SETTINGS_KEYS="↑↓ 選擇　←→ 調整　Esc 返回"`。
-- [ ] 測試：`title_o_opens_settings_and_esc_returns`、`pause_o_opens_settings_and_returns_to_pause`（模擬時間不前進）、`settings_keys_adjust_and_save`、`settings_keys_do_not_leak`（←→ 不轉頭、Esc 不連退兩層）。
+- [x] 測試：`title_o_opens_settings_and_esc_returns`、`pause_o_opens_settings_and_returns_to_pause`（模擬時間不前進）、`settings_keys_adjust_and_save`、`settings_keys_do_not_leak`（←→ 不轉頭、Esc 不連退兩層）。
 
 ### Task 4：標題畫面
 **Files:** Modify `screens.rs`、`camera.rs`、`sim_plugin.rs`（標題時跑沒有行人的車流）、`lib.rs`（`GAME_SUBTITLE="在台灣，過馬路是一種生存遊戲。"`）。
-- [ ] 測試：`title_runs_traffic_without_pedestrian`（標題 10 秒內車有移動、不會有死亡或過關狀態切換）、`title_camera_orbits`、`leaving_title_restores_player_camera`。
+- [x] 測試：`title_runs_traffic_without_pedestrian`（標題 10 秒內車有移動、不會有死亡或過關狀態切換）、`title_camera_orbits`、`leaving_title_restores_player_camera`。
 - 截圖：標題、設定（標題進入與暫停進入）、FOV 70 與 100 對照。開 PR A（`Refs #8`）。
+
+### PR A 實作時的偏離計畫
+
+- **`settings_clamp` 的 `volume: -5`**：夾回 0（數值先用有號整數讀進來再夾回範圍），不是整份回預設；缺的欄位個別用預設值，只有亂碼、型別錯、缺版本號或版本不認得時整份回預設。
+- **測試位置**：`fov_setting_changes_projection`、`head_bob_off_by_default`、`head_bob_only_when_moving` 是 `camera.rs` 的單元測試（直接跑 `fit_fov` 系統與 `HeadBob`），其餘在 `headless.rs`。core 的 `narrow_fov_hides_side_driver` 在 `sim.rs`，另有 `vision.rs` 的 `narrow_fov_hides_side_target`。多加的測試：`settings_missing_fields_use_default`、`o_held_from_other_screen_does_not_open_settings`、`release_o_and_enter_same_frame_opens_settings`、`settings_menu_shows_values`、`title_shows_subtitle`、`title_after_death_shows_first_level`、`title_orbit_stays_clear_of_buildings`、`settings_store_sits_next_to_progress`、`mouse_setting_scales_turn` 等。
+- **`SaveStore::LocalStorage` 帶鍵**：改成 `LocalStorage(&'static str)`，進度與設定共用同一套讀寫；設定位置另放在 `SettingsStore` resource（預設由進度位置推出，進度讀取出錯改存記憶體時，設定照樣讀寫自己的檔案）。
+- **滑鼠靈敏度每次 ±10%**（計畫沒寫步長）；走路晃動 ←→ 都切換開關；每次調整都立刻存檔。
+- **標題背景**：行人放在地圖外（-1000, -1000），不改 core；從死亡或過關畫面回標題時換回第 1 關的新車流（Round 加一，清掉舊車輛模型）。鏡頭繞第 1 關路口中央 (20, 26)、半徑 10 公尺（計畫沒寫半徑；14 公尺會貼近建築），標題疊層由 0.55 調淡到 0.35 才看得到車流。
+- **按鍵提示兩欄**：`CONTROLS` 改成三行（「W A S D 移動」「滑鼠或 Q E 轉頭」「Esc 暫停」）放左欄，右欄是 T、E（或解鎖說明）、I、O。暫停畫面加一行「O 設定」。
+- **debug 環境變數**：加 `STAY_ALIVE_DEBUG_PAUSE`、`STAY_ALIVE_DEBUG_SETTINGS` 方便截圖。
 
 ## PR B：音效（Task 5–6）
 

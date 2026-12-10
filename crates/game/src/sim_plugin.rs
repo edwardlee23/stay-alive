@@ -1,11 +1,15 @@
 //! 模擬層：持有 core 的 World，依 Bevy 的時間推進，切換死亡、過關與暫停。只放邏輯，不碰渲染。
+//! 標題畫面（以及從標題進的設定畫面）背景跑第 1 關的車流，行人放在地圖外。
 
 use crate::endless::GameMode;
 use crate::levels::{self, CurrentLevel, LevelScoped, LoadedLevel};
+use crate::save::SettingsRes;
+use crate::settings_menu::SettingsFrom;
 use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::window::WindowFocused;
 use stay_alive_core::facts::{FACTS_TOML, FactBook, load_factbook};
+use stay_alive_core::geom::V2;
 use stay_alive_core::level::load_level_at;
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::sim::{Outcome, World};
@@ -61,6 +65,7 @@ impl Plugin for SimPlugin {
                 crate::save::plugin,
                 crate::endless::plugin,
                 crate::story::plugin,
+                crate::settings_menu::plugin,
             ))
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(
@@ -71,10 +76,27 @@ impl Plugin for SimPlugin {
             .add_systems(OnEnter(AppState::Playing), assume_cursor_locked)
             .add_systems(
                 Update,
-                advance_world
-                    .in_set(SimStep)
-                    .run_if(in_state(AppState::Playing)),
+                (
+                    advance_world
+                        .in_set(SimStep)
+                        .run_if(in_state(AppState::Playing)),
+                    advance_title.in_set(SimStep).run_if(title_background),
+                    apply_fov
+                        .before(SimStep)
+                        .run_if(resource_changed::<SettingsRes>),
+                ),
+            )
+            // 標題畫面不放行人；從死亡或過關畫面回標題時，背景換回第 1 關的新車流。
+            .add_systems(OnEnter(AppState::Title), park_pedestrian);
+        for from in [AppState::Dead, AppState::Cleared] {
+            app.add_systems(
+                OnTransition {
+                    exited: from,
+                    entered: AppState::Title,
+                },
+                start_title_world,
             );
+        }
         // 從暫停回來沿用原本的世界，其他情況開新的一局。
         for from in [
             AppState::Title,
@@ -94,6 +116,23 @@ impl Plugin for SimPlugin {
     }
 }
 
+/// 標題畫面背景時行人放的位置：地圖外很遠，車不會撞到、不會為他停，也不會過關。
+pub const PARKED: V2 = V2::new(-1000.0, -1000.0);
+
+/// 現在是不是在顯示標題畫面的背景：標題，或從標題進的設定畫面。
+pub fn is_title_background(state: &AppState, from: &SettingsFrom) -> bool {
+    match state {
+        AppState::Title => true,
+        AppState::Settings => from.0 == AppState::Title,
+        _ => false,
+    }
+}
+
+/// 執行條件版的 is_title_background。
+fn title_background(state: Res<State<AppState>>, from: Res<SettingsFrom>) -> bool {
+    is_title_background(state.get(), &from)
+}
+
 /// 第 level 關（0 起算）的新世界；第幾局加在關卡種子上。
 pub fn new_world(level: usize, attempt: u64) -> World {
     let mut level = load_level_at(level).expect("內嵌的關卡應該能載入");
@@ -103,6 +142,7 @@ pub fn new_world(level: usize, attempt: u64) -> World {
 
 /// 開新的一局；關卡換了就移除舊關卡的實體，畫面層看到 LoadedLevel 改變會依新關卡重建。
 /// 關卡模式玩選的那一關；無盡生存玩這一段的關卡，套上當天難度；劇情模式玩這一段的關卡，用該章的角色。
+/// 世界套用玩家設定的視野角。
 #[allow(clippy::too_many_arguments)]
 fn start_new_round(
     mut commands: Commands,
@@ -111,6 +151,7 @@ fn start_new_round(
     mut round: ResMut<Round>,
     current: Res<CurrentLevel>,
     mode: Res<GameMode>,
+    settings: Res<SettingsRes>,
     mut loaded: ResMut<LoadedLevel>,
     scoped: Query<Entity, With<LevelScoped>>,
 ) {
@@ -119,15 +160,61 @@ fn start_new_round(
         GameMode::Endless(run) => (run.level_index(), run.world()),
         GameMode::Story { chapter, leg } => crate::story::world_for(chapter, leg, round.0),
     };
+    switch_level(&mut commands, &mut loaded, &scoped, index);
+    world.0 = new;
+    world.0.set_fov(settings.0.fov_rad());
+    round.0 += 1;
+    input.0 = PedInput::default();
+}
+
+/// 關卡換了就移除舊關卡的實體，畫面層看到 LoadedLevel 改變會依新關卡重建。
+/// 只在真的換關時才改 LoadedLevel，畫面層才不會重建同一關。
+fn switch_level(
+    commands: &mut Commands,
+    loaded: &mut ResMut<LoadedLevel>,
+    scoped: &Query<Entity, With<LevelScoped>>,
+    index: usize,
+) {
     if loaded.0 != index {
-        for e in &scoped {
+        for e in scoped {
             commands.entity(e).despawn();
         }
         loaded.0 = index;
     }
-    world.0 = new;
+}
+
+/// 從死亡或過關畫面回標題：背景換成第 1 關的新車流（開局不同的種子），行人由 park_pedestrian 移走。
+fn start_title_world(
+    mut commands: Commands,
+    mut world: ResMut<SimWorld>,
+    mut round: ResMut<Round>,
+    settings: Res<SettingsRes>,
+    mut loaded: ResMut<LoadedLevel>,
+    scoped: Query<Entity, With<LevelScoped>>,
+) {
+    switch_level(&mut commands, &mut loaded, &scoped, 0);
+    world.0 = new_world(0, round.0);
+    world.0.set_fov(settings.0.fov_rad());
+    // 換了世界，車輛編號從頭算；改 Round 讓畫面層清掉舊的車輛模型。
     round.0 += 1;
-    input.0 = PedInput::default();
+}
+
+/// 標題畫面不放行人：移到地圖外。進遊玩時一定會開新的一局，不影響玩家的行人。
+fn park_pedestrian(mut world: ResMut<SimWorld>) {
+    world.0.ped.pos = PARKED;
+}
+
+/// 標題畫面的背景車流：沒有行人輸入，不論結果都不切換狀態。
+fn advance_title(time: Res<Time>, mut world: ResMut<SimWorld>) {
+    world.0.advance(time.delta_secs(), &PedInput::default());
+}
+
+/// 設定的視野角改了：目前的世界馬上套用，看得到的範圍與畫面一致。
+fn apply_fov(settings: Res<SettingsRes>, mut world: ResMut<SimWorld>) {
+    let fov = settings.0.fov_rad();
+    if world.0.fov() != fov {
+        world.0.set_fov(fov);
+    }
 }
 
 fn advance_world(
