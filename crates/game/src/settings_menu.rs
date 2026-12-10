@@ -123,7 +123,7 @@ pub(crate) fn adjust(s: &mut Settings, row: usize, dir: i64) {
 }
 
 /// 設定畫面：↑↓ 選項、←→ 調值，值變了就存檔；Esc 回原來的畫面。
-fn settings_keys(
+pub(crate) fn settings_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut cursor: ResMut<SettingsCursor>,
     mut settings: ResMut<SettingsRes>,

@@ -1886,3 +1886,137 @@ fn level_select_runs_title_traffic() {
     assert!(sim_time(&app) - t > 2.9);
     assert_eq!(state(&app), AppState::LevelSelect);
 }
+
+// ---- 音效 ----
+
+use stay_alive::{DriverShout, ENGINE_VOICES, Sfx, SoundKind, audio_plugin};
+
+/// 有音效外掛、但沒有 Bevy AudioPlugin（不開音效裝置）的無頭 App，停在標題。
+fn audio_app() -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((
+        MinimalPlugins,
+        StatesPlugin,
+        AssetPlugin::default(),
+        SimPlugin,
+    ))
+    .add_plugins(audio_plugin)
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        DT,
+    )));
+    app.update();
+    app
+}
+
+fn sfx_count(app: &mut App, kind: SoundKind) -> usize {
+    let w = app.world_mut();
+    w.query::<&Sfx>().iter(w).filter(|s| s.0 == kind).count()
+}
+
+fn all_sfx(app: &mut App) -> usize {
+    let w = app.world_mut();
+    w.query::<&Sfx>().iter(w).count()
+}
+
+#[test]
+fn horn_on_driver_shout() {
+    let mut app = audio_app();
+    enter_playing(&mut app);
+    assert_eq!(sfx_count(&mut app, SoundKind::Horn), 0);
+    app.world_mut().write_message(DriverShout { vehicle: 1 });
+    app.update();
+    assert_eq!(sfx_count(&mut app, SoundKind::Horn), 1);
+}
+
+#[test]
+fn crash_sound_on_death_once() {
+    let mut app = audio_app();
+    enter_playing(&mut app);
+    assert_eq!(sfx_count(&mut app, SoundKind::Crash), 0);
+    die(&mut app);
+    assert_eq!(sfx_count(&mut app, SoundKind::Crash), 1);
+    for _ in 0..30 {
+        app.update();
+    }
+    assert_eq!(
+        sfx_count(&mut app, SoundKind::Crash),
+        1,
+        "死亡畫面不能一直重播"
+    );
+}
+
+#[test]
+fn volume_zero_spawns_nothing() {
+    let mut app = audio_app();
+    app.world_mut().resource_mut::<SettingsRes>().0.volume = 0;
+    app.update();
+    enter_playing(&mut app);
+    for _ in 0..30 {
+        app.update();
+    }
+    app.world_mut().write_message(DriverShout { vehicle: 1 });
+    app.update();
+    die(&mut app);
+    assert_eq!(all_sfx(&mut app), 0);
+}
+
+#[test]
+fn volume_to_zero_stops_playing_sounds() {
+    let mut app = audio_app();
+    enter_playing(&mut app);
+    app.update();
+    assert!(all_sfx(&mut app) > 0);
+    app.world_mut().resource_mut::<SettingsRes>().0.volume = 0;
+    app.update();
+    assert_eq!(all_sfx(&mut app), 0);
+}
+
+#[test]
+fn no_audio_in_headless_without_plugin() {
+    // 沒有 Bevy 的 AudioPlugin：音效實體照常產生、到時移除，不 panic。
+    let mut app = audio_app();
+    for _ in 0..30 {
+        app.update();
+    }
+    assert_eq!(sfx_count(&mut app, SoundKind::Ambience), 1);
+    enter_playing(&mut app);
+    app.world_mut().write_message(DriverShout { vehicle: 1 });
+    app.update();
+    assert_eq!(sfx_count(&mut app, SoundKind::Horn), 1, "喇叭還沒播完");
+    die(&mut app);
+    assert_eq!(sfx_count(&mut app, SoundKind::Crash), 1, "撞擊聲還沒播完");
+    for _ in 0..180 {
+        app.update();
+    }
+    assert_eq!(sfx_count(&mut app, SoundKind::Horn), 0, "播完的音效要移除");
+    assert_eq!(sfx_count(&mut app, SoundKind::Crash), 0, "播完的音效要移除");
+    assert_eq!(sfx_count(&mut app, SoundKind::Ambience), 1);
+}
+
+#[test]
+fn engine_voices_are_capped() {
+    let mut app = audio_app();
+    enter_playing(&mut app);
+    for _ in 0..120 {
+        app.update();
+    }
+    let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+    assert!(
+        cars > ENGINE_VOICES,
+        "這個測試需要比音源多的車，現在 {cars} 台"
+    );
+    assert_eq!(sfx_count(&mut app, SoundKind::Engine), ENGINE_VOICES);
+}
+
+#[test]
+fn menu_keys_click() {
+    let mut app = audio_app();
+    app.add_plugins(input_plugin);
+    app.update();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiConfirm), 1);
+    press(&mut app, KeyCode::ArrowDown);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiMove), 1);
+}
