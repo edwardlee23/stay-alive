@@ -134,7 +134,7 @@
 **Interfaces — Consumes:** Task 3 的 `difficulty`、`apply`；support 的 `run_robot`、`assert_robot_clears`。
 **Produces:** `support::robots::policy_for(level: &LevelDef) -> Policy`（依 `level.id` 回該關照安全提示玩的策略）。
 
-- [ ] **Step 1：寫測試** `capped_difficulty_is_still_winnable`：每一關 `apply(difficulty(40))`，seed 1..=300 跑 `policy_for`，過關數 ≥ 285；失敗訊息列出關卡 id 與過關數。另寫 `capped_difficulty_is_harder`：每關「綠燈就走」（第 5 關用「只按前進」）在封頂難度的死亡數 ≥ 第 1 天的死亡數（200 局）。
+- [ ] **Step 1：寫測試** `capped_difficulty_is_still_winnable`：每一關 `apply(difficulty(40))`，seed 1..=300 跑 `policy_for`，過關數 ≥ 285；失敗訊息列出關卡 id 與過關數。另寫 `capped_difficulty_is_harder`：每關粗心玩法（「綠燈就走」；第 5 關用「只按前進」；第 3 關沒有行人號誌，改用「不看後方就往外繞」）在封頂難度的死亡數 ≥ 第 1 天的死亡數（600 局；200 局時差異會被亂數蓋過）。
 - [ ] **Step 2**：先只搬策略、跑既有 level*.rs 測試全過（搬移不改行為）。
 - [ ] **Step 3**：跑新測試。不到 285 的關卡，依序放寬封頂值（interval 0.6→0.7、yield 0.5→0.6、speed 1.2→1.15），每次改 Task 3 的常數與測試，直到全過；把最後的值寫回本計畫與設計決定。
 - [ ] **Step 4**：完整本機檢查四步。
