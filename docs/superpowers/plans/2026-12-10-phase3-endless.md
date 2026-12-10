@@ -15,11 +15,11 @@
 1. **一天＝兩段路**：去程（家 → 便利商店）與回程（便利商店 → 家），各是一個現有關卡的路口。不做新地圖：重用六個關卡的幾何、號誌與車流，教育內容（每種死因的新聞、數據、提示）照舊。
 2. **哪一關**：由「這一輪的種子、第幾天、去或回」決定，可重現；同一天的兩段不重複同一關，連續兩段也不重複。
 3. **逐日難度**只調車流，不調號誌（第 4 關的綠燈秒數不能再短，否則照提示玩也過不了）：
-   - 車流間隔 × `max(0.6, 1 − 0.05 × (天 − 1))`（第 9 天起封頂）。
-   - 禮讓機率 × `max(0.5, 1 − 0.05 × (天 − 1))`（第 11 天起封頂）。
-   - 車速 × `min(1.2, 1 + 0.02 × (天 − 1))`（第 11 天起封頂）。
+   - 車流間隔 × `max(0.8, 1 − 0.05 × (天 − 1))`（第 5 天起封頂）。
+   - 禮讓機率 × `max(0.7, 1 − 0.05 × (天 − 1))`（第 7 天起封頂）。
+   - 車速 × `min(1.15, 1 + 0.02 × (天 − 1))`（第 9 天起封頂）。
    - 第 1 天三個倍率都是 1，等於原關卡。
-   - 封頂後的難度，照各關安全提示玩的全知機器人仍要每關 300 局過 ≥ 285 局（95%）；不到就把封頂值放寬，不改公式形狀。
+   - 封頂後的難度，照各關安全提示玩的全知機器人仍要每關 300 局過 ≥ 285 局（95%）；不到就把封頂值放寬，不改公式形狀。原訂 (0.6, 0.5, 1.2) 時第 1–4 關只過 244／214／263／15 局，Task 4 放寬兩輪到 (0.8, 0.7, 1.15)；第 4 關的 15 局另有原因：車速過 15.5 m/s 時煞車距離超過車看號誌的 20 公尺，PR B 已讓車至少在煞車距離外就看號誌。
 4. **死亡**：顯示原本的死亡畫面（新聞、數據、提示），多一行「你活了 N 天」（N＝已平安到家的天數，第 1 天就死是 0 天）與最佳紀錄；Enter 從第 1 天重來（新種子）、Esc 回標題。
 5. **過了一段**：去程過完顯示「到便利商店了。買完了，該回家了。」；回程過完顯示「第 N 天，平安到家。」Enter 接下一段，Esc 回標題（這一輪結束，不算死亡，不寫最佳紀錄以外的東西）。
 6. **解鎖**：關卡模式每一關都過過一次。存檔記「過過的關卡 id」與「無盡生存最佳天數」。標題畫面顯示 `E 無盡生存`，未解鎖時顯示「無盡生存：破完全部關卡後解鎖」，按 E 沒反應。
@@ -116,7 +116,7 @@
 
 - [ ] **Step 1：寫失敗的測試**（同檔）：
   - `day_one_is_base`：`difficulty(1) == Difficulty { interval: 1.0, yield_chance: 1.0, speed: 1.0 }`，`difficulty(0)` 也是。
-  - `difficulty_monotonic_and_capped`：day 1..=40 間 interval 與 yield_chance 不增、speed 不減；`difficulty(9).interval == 0.6`、`difficulty(11).yield_chance == 0.5`、`difficulty(11).speed == 1.2`、`difficulty(40) == difficulty(11)`（浮點用 1e-6 容差）。
+  - `difficulty_monotonic_and_capped`：day 1..=40 間 interval 與 yield_chance 不增、speed 不減；`difficulty(5).interval == 0.8`、`difficulty(7).yield_chance == 0.7`、`difficulty(9).speed == 1.15`、`difficulty(40) == difficulty(9)`（實作後的封頂值）（浮點用 1e-6 容差）。
   - `apply_scales_spawners_only`：載入第 1 關，apply 一個 (0.5, 0.5, 2.0)，每個 spawner 對應欄位正確，`signal` 與 `goal` 不變。
   - `legs_alternate_and_days_advance`：`Run::new(7)` after_clear 三次 → day 2、Return；`days_survived` 依序 0,0,1,1。
   - `consecutive_legs_differ`：seed 1..=50、day 1..=20 依序走過所有段，相鄰兩段 `level_index` 都不同；同 seed 重跑結果相同。
@@ -134,7 +134,7 @@
 **Interfaces — Consumes:** Task 3 的 `difficulty`、`apply`；support 的 `run_robot`、`assert_robot_clears`。
 **Produces:** `support::robots::policy_for(level: &LevelDef) -> Policy`（依 `level.id` 回該關照安全提示玩的策略）。
 
-- [ ] **Step 1：寫測試** `capped_difficulty_is_still_winnable`：每一關 `apply(difficulty(40))`，seed 1..=300 跑 `policy_for`，過關數 ≥ 285；失敗訊息列出關卡 id 與過關數。另寫 `capped_difficulty_is_harder`：每關「綠燈就走」（第 5 關用「只按前進」）在封頂難度的死亡數 ≥ 第 1 天的死亡數（200 局）。
+- [ ] **Step 1：寫測試** `capped_difficulty_is_still_winnable`：每一關 `apply(difficulty(40))`，seed 1..=300 跑 `policy_for`，過關數 ≥ 285；失敗訊息列出關卡 id 與過關數。另寫 `capped_difficulty_is_harder`：每關粗心玩法（「綠燈就走」；第 5 關用「只按前進」；第 3 關沒有行人號誌，改用「不看後方就往外繞」）在封頂難度的死亡數 ≥ 第 1 天的死亡數（600 局；200 局時差異會被亂數蓋過）。
 - [ ] **Step 2**：先只搬策略、跑既有 level*.rs 測試全過（搬移不改行為）。
 - [ ] **Step 3**：跑新測試。不到 285 的關卡，依序放寬封頂值（interval 0.6→0.7、yield 0.5→0.6、speed 1.2→1.15），每次改 Task 3 的常數與測試，直到全過；把最後的值寫回本計畫與設計決定。
 - [ ] **Step 4**：完整本機檢查四步。

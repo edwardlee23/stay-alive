@@ -1,17 +1,19 @@
 #![allow(dead_code)]
-//! 各關整合測試共用的機器人與統計。各測試檔用 `#[path = "support/robots.rs"] mod robots;` 引入，
+//! 各關整合測試共用的機器人與統計，以及各關照安全提示玩的全知機器人（`policy_for`）。各測試檔用 `#[path = "support/robots.rs"] mod robots;` 引入，
 //! 每個檔只用到其中一部分，所以整個模組允許 dead_code。
 
 use std::collections::HashMap;
 use std::ops::Range;
 
 use stay_alive_core::death::DeathKind;
+use std::f32::consts::FRAC_PI_2;
+
 use stay_alive_core::geom::{Obb, Rect, V2, angle_diff, circle_hits_obb, obb_hits_rect};
-use stay_alive_core::level::LevelDef;
+use stay_alive_core::level::{LevelDef, VehicleKind};
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
-use stay_alive_core::vehicle::point_at;
+use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
 
 /// 難度標準（#9）：照該關安全提示玩的全知機器人，seed 1..=300 至少 99% 過關。
 pub const ROBOT_SEEDS: std::ops::RangeInclusive<u64> = 1..=300;
@@ -281,6 +283,429 @@ impl Omniscient {
             if turn.abs() < 0.05 && !danger && !hold {
                 input.forward = 1.0;
             }
+        }
+        input
+    }
+}
+
+/// 第 1、2 關全知機器人在關卡暖機（45 秒）之後再空跑的秒數：補到 t = 60，下一個行人綠燈開始時才判斷出發。
+pub const OMNISCIENT_WARMUP: f32 = 15.0;
+
+/// 依關卡 id 回該關照安全提示玩的全知機器人（各關 level*.rs 的可過關測試用的同一個）。
+pub fn policy_for(level: &LevelDef) -> Policy {
+    match level.id.as_str() {
+        "01-right-turn" | "02-left-turn" => {
+            let mut bot = Omniscient::new(level, OMNISCIENT_WARMUP);
+            Box::new(move |w: &World| bot.input(w))
+        }
+        "03-arcade" => Box::new(walker(level, true)),
+        "04-short-green" => {
+            let mut bot = IslandHopper::new(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
+        "05-no-signal" => {
+            let mut bot = Gapper::new(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
+        "06-big-vehicle" => {
+            let mut bot = BusWaiter::new(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
+        id => panic!("關卡 {id} 沒有全知機器人策略"),
+    }
+}
+
+/// policy_for 那個機器人在該關的過關時限（秒，含機器人自己的暖機），和各關可過關測試一樣。
+pub fn limit_for(level: &LevelDef) -> f32 {
+    match level.id.as_str() {
+        "01-right-turn" | "02-left-turn" | "04-short-green" => OMNISCIENT_WARMUP + 180.0,
+        "03-arcade" | "05-no-signal" => 180.0,
+        "06-big-vehicle" => 300.0,
+        id => panic!("關卡 {id} 沒有過關時限"),
+    }
+}
+
+// ---- 第 3 關：騎樓被佔 ----
+
+/// 全知機器人（第 3 關）出去繞之前，後方多遠內不能有車（公尺）。
+const BEHIND: f32 = 25.0;
+/// 行人半徑（公尺）。
+const R: f32 = Profile::ADULT.radius;
+
+/// 起點所在的人行道（騎樓）。
+fn arcade(lv: &LevelDef) -> Rect {
+    *lv.sidewalks
+        .iter()
+        .find(|s| s.contains(lv.start))
+        .expect("起點應該在人行道上")
+}
+
+/// 一段要繞的障礙：沿 y 的範圍 [y0, y1]，繞行時行人中心的 x。
+#[derive(Clone, Copy, Debug)]
+pub struct Detour {
+    pub y0: f32,
+    pub y1: f32,
+    pub x: f32,
+    /// 繞行要走到騎樓外（車道上）。
+    pub road: bool,
+}
+
+/// 沿騎樓中線（起點的 x）往北會撞到的道具，前後相距不到一個身寬的併成一段，
+/// 每段從最靠路緣的道具外側再留 0.05 公尺繞過去。
+pub fn detours(lv: &LevelDef) -> Vec<Detour> {
+    let a = arcade(lv);
+    let cx = lv.start.x;
+    let mut hits: Vec<Rect> = lv
+        .props
+        .iter()
+        .map(|p| p.rect)
+        .filter(|r| a.contains(r.center()) && r.min.x < cx + R && r.max.x > cx - R)
+        .collect();
+    hits.sort_by(|p, q| p.min.y.total_cmp(&q.min.y));
+    let mut out: Vec<Detour> = Vec::new();
+    for h in hits {
+        let x = h.min.x - R - 0.05;
+        match out.last_mut() {
+            Some(d) if h.min.y < d.y1 + 2.0 * R => {
+                d.y1 = d.y1.max(h.max.y);
+                d.x = d.x.min(x);
+            }
+            _ => out.push(Detour {
+                y0: h.min.y,
+                y1: h.max.y,
+                x,
+                road: false,
+            }),
+        }
+    }
+    for d in &mut out {
+        // 繞行時連同 y 範圍內所有道具（不只擋到中線的）都要避開。
+        for p in &lv.props {
+            let r = p.rect;
+            if a.contains(r.center()) && r.min.y < d.y1 + R && r.max.y > d.y0 - R {
+                d.x = d.x.min(r.min.x - R - 0.05);
+            }
+        }
+        d.road = d.x - R < a.min.x;
+    }
+    out
+}
+
+/// 一個路徑點：走到 pos；wait 為 true 時，全知機器人在這裡等後方沒車再走下一段。
+#[derive(Clone, Copy, Debug)]
+struct Waypoint {
+    pos: V2,
+    wait: Option<Detour>,
+}
+
+/// 沿騎樓中線往北，遇到障礙就往路緣外側繞，繞過就回中線，最後走到終點中心。
+/// 要繞到車道上的那幾段，先在騎樓路緣邊（車道外）停一個等待點。
+fn route(lv: &LevelDef) -> Vec<Waypoint> {
+    let a = arcade(lv);
+    let cx = lv.start.x;
+    let edge = a.min.x + R + 0.05;
+    let wp = |x: f32, y: f32| Waypoint {
+        pos: V2::new(x, y),
+        wait: None,
+    };
+    let mut out = Vec::new();
+    for d in detours(lv) {
+        let before = d.y0 - R - 0.05;
+        let after = d.y1 + R + 0.05;
+        out.push(wp(cx, before - 0.6));
+        if d.road {
+            out.push(Waypoint {
+                pos: V2::new(edge, before),
+                wait: Some(d),
+            });
+        }
+        out.push(wp(d.x, before));
+        out.push(wp(d.x, after));
+        if d.road {
+            out.push(wp(edge, after));
+        }
+        out.push(wp(cx, after + 0.6));
+    }
+    out.push(wp(cx, lv.goal.center().y));
+    out
+}
+
+/// 臉一直朝北，用前進與平移走向 target；快到時放慢，不會衝過頭。
+fn walk_to(w: &World, target: V2) -> PedInput {
+    let d = target - w.ped.pos;
+    let len = d.len();
+    let step = w.ped.profile.walk_speed * DT;
+    let k = if len > step { 1.0 / len } else { 1.0 / step };
+    PedInput {
+        turn: angle_diff(FRAC_PI_2, w.ped.yaw),
+        forward: d.y * k,
+        strafe: d.x * k,
+    }
+}
+
+/// 繞行段 d 的車道上，後方 BEHIND 公尺內或旁邊有沒有北上的車。
+/// 只看車身橫向會碰到繞行路線的車；車尾已經過了繞行段終點的不算。
+fn lane_clear(w: &World, d: &Detour) -> bool {
+    let a = arcade(w.level());
+    let (lo, hi) = (d.x - R, a.min.x);
+    !w.vehicles.iter().any(|v| {
+        let north = v.route[v.route.len() - 1].y > v.route[0].y;
+        let (c, _) = v.pose();
+        let half = v.kind.half_extents().y;
+        if !north || c.x + half < lo || c.x - half > hi {
+            return false;
+        }
+        let front = point_at(&v.route, v.s).0.y;
+        let back = point_at(&v.route, v.back_s()).0.y;
+        front > w.ped.pos.y - BEHIND && back < d.y1 + 2.0 * R
+    })
+}
+
+/// 沿路徑點走的機器人；look 為 true 時在等待點等後方沒車才出去繞。
+pub fn walker(lv: &LevelDef, look: bool) -> impl FnMut(&World) -> PedInput + 'static {
+    let points = route(lv);
+    let mut next = 0;
+    move |w: &World| {
+        while next < points.len() && (points[next].pos - w.ped.pos).len() < 0.05 {
+            if let (true, Some(d)) = (look, points[next].wait)
+                && !lane_clear(w, &d)
+            {
+                return PedInput {
+                    turn: angle_diff(FRAC_PI_2, w.ped.yaw),
+                    ..PedInput::default()
+                };
+            }
+            next += 1;
+        }
+        match points.get(next) {
+            Some(p) => walk_to(w, p.pos),
+            None => PedInput::default(),
+        }
+    }
+}
+
+// ---- 第 4 關：綠燈秒數過短 ----
+
+/// 中央安全島：與兩條斑馬線都相鄰的人行道。
+pub fn island(lv: &LevelDef) -> Rect {
+    *lv.sidewalks
+        .iter()
+        .find(|s| lv.is_island(s))
+        .expect("第 4 關應該有中央安全島")
+}
+
+/// 全知機器人：等綠燈一亮才出發走到安全島，在島上等到下一個綠燈亮起，再走到終點。
+pub struct IslandHopper {
+    /// 0：人行道上等綠燈；1：走到安全島；2：島上等下一個綠燈；3：走到終點。
+    phase: u8,
+    /// 上一步的行人燈。
+    last: PedLight,
+    /// 在島上看過紅燈了。
+    saw_red: bool,
+    island: V2,
+    goal: V2,
+}
+
+impl IslandHopper {
+    pub fn new(lv: &LevelDef) -> IslandHopper {
+        IslandHopper {
+            phase: 0,
+            last: PedLight::Green,
+            saw_red: false,
+            island: V2::new(island(lv).center().x, lv.start.y),
+            goal: lv.goal.center(),
+        }
+    }
+
+    fn walk_to(w: &World, target: V2) -> PedInput {
+        let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
+        PedInput {
+            turn,
+            forward: if turn.abs() < 0.05 { 1.0 } else { 0.0 },
+            ..PedInput::default()
+        }
+    }
+
+    pub fn input(&mut self, w: &World) -> PedInput {
+        let light = w.ped_light();
+        let turned_green = light == PedLight::Green && self.last == PedLight::Red;
+        self.last = light;
+        if self.phase == 0 && turned_green {
+            self.phase = 1;
+        }
+        if self.phase == 1 && (self.island - w.ped.pos).len() < 0.1 {
+            self.phase = 2;
+        }
+        if self.phase == 2 {
+            self.saw_red |= light == PedLight::Red;
+            if self.saw_red && turned_green {
+                self.phase = 3;
+            }
+        }
+        match self.phase {
+            1 => Self::walk_to(w, self.island),
+            3 => Self::walk_to(w, self.goal),
+            _ => PedInput::default(),
+        }
+    }
+}
+
+// ---- 第 5 關：無號誌斑馬線 ----
+
+/// 第 5 關判斷車道有沒有空檔時，往後看幾秒內會到斑馬線的車。
+const LOOKAHEAD: f32 = 5.0;
+
+/// 全知機器人：斑馬線在南北向道路上，路中線把兩個方向分開。先等南下車道有空檔
+/// （沒有行駛中的車會在 LOOKAHEAD 秒內到斑馬線，也沒有車壓在斑馬線上）就走到路中線，
+/// 站在中線等北上車道也有空檔，再走到終點。停著的車（為行人停下或排在停下的車後面）不算。
+pub struct Gapper {
+    /// 0：人行道上等南下空檔；1：走到中線；2：中線等北上空檔；3：走到終點。
+    phase: u8,
+    mid: V2,
+    goal: V2,
+    /// 在人行道或中線為行駛中的車等了幾秒（只算還沒走的等待階段）。
+    pub waited: f32,
+}
+
+impl Gapper {
+    pub fn new(lv: &LevelDef) -> Gapper {
+        let cw = lv.crosswalks[0];
+        Gapper {
+            phase: 0,
+            mid: V2::new(cw.center().x, lv.start.y),
+            goal: lv.goal.center(),
+            waited: 0.0,
+        }
+    }
+
+    /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
+    fn clear(w: &World, dir: f32) -> bool {
+        let cw = w.level().crosswalks[0];
+        !w.vehicles.iter().any(|v| {
+            let heading = (v.route[v.route.len() - 1] - v.route[0]).y.signum();
+            if heading != dir || v.speed < 0.5 {
+                return false;
+            }
+            let front = point_at(&v.route, v.s).0.y;
+            let back = point_at(&v.route, v.back_s()).0.y;
+            // 沿行進方向：車頭離斑馬線近端的距離、車尾有沒有過斑馬線遠端。
+            let (near, far) = if dir > 0.0 {
+                (cw.min.y - 0.5, cw.max.y + 0.5)
+            } else {
+                (cw.max.y + 0.5, cw.min.y - 0.5)
+            };
+            let gap = (near - front) * dir;
+            let passed = (back - far) * dir > 0.0;
+            !passed && gap < v.cruise * LOOKAHEAD
+        })
+    }
+
+    fn walk_to(w: &World, target: V2) -> PedInput {
+        let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
+        PedInput {
+            turn,
+            forward: if turn.abs() < 0.05 { 1.0 } else { 0.0 },
+            ..PedInput::default()
+        }
+    }
+
+    pub fn input(&mut self, w: &World) -> PedInput {
+        if self.phase == 0 && Self::clear(w, -1.0) {
+            self.phase = 1;
+        } else if self.phase == 0 {
+            self.waited += DT;
+        }
+        if self.phase == 1 && (self.mid - w.ped.pos).len() < 0.1 {
+            self.phase = 2;
+        }
+        if self.phase == 2 && Self::clear(w, 1.0) {
+            self.phase = 3;
+        } else if self.phase == 2 {
+            self.waited += DT;
+        }
+        match self.phase {
+            1 => Self::walk_to(w, self.mid),
+            3 => Self::walk_to(w, self.goal),
+            _ => PedInput::default(),
+        }
+    }
+}
+
+// ---- 第 6 關：大車轉彎 ----
+
+/// 起點正北方、離斑馬線那側路緣 d 公尺的人行道上一點。
+pub fn behind_curb(lv: &LevelDef, d: f32) -> V2 {
+    V2::new(lv.start.x, lv.crosswalks[0].min.y - d)
+}
+
+/// 第 6 關的等候點：起點正北方、離路緣 2 公尺。
+const WAIT_BACK: f32 = 2.0;
+
+/// 第 6 關全知機器人：先走到等候點；行人燈是綠燈（不閃），而且同路線的右轉車
+/// （大客車、汽車、機車）都已經完全通過斑馬線或還沒出現，才往北走到終點中心。
+pub struct BusWaiter {
+    turn_route: Vec<V2>,
+    /// 右轉路線離開斑馬線（含外擴 1 公尺）的位置。
+    exit: f32,
+    wait: V2,
+    goal: V2,
+    started: bool,
+    /// 在等候點有沒有為還沒通過斑馬線的大客車等過。
+    pub waited_for_bus: bool,
+}
+
+impl BusWaiter {
+    pub fn new(lv: &LevelDef) -> BusWaiter {
+        let cw = lv.crosswalks[0];
+        let turn_route = lv
+            .spawners
+            .iter()
+            .find(|sp| sp.kind == VehicleKind::Bus)
+            .unwrap()
+            .route
+            .clone();
+        let zone = cw.expand(1.0);
+        let len = route_len(&turn_route);
+        let mut exit = 0.0;
+        let mut s = 0.0;
+        while s <= len {
+            if zone.contains(point_at(&turn_route, s).0) {
+                exit = s;
+            }
+            s += 0.25;
+        }
+        BusWaiter {
+            turn_route,
+            exit,
+            wait: behind_curb(lv, WAIT_BACK),
+            goal: lv.goal.center(),
+            started: false,
+            waited_for_bus: false,
+        }
+    }
+
+    pub fn input(&mut self, w: &World) -> PedInput {
+        let target = if self.started { self.goal } else { self.wait };
+        let mut input = PedInput::default();
+        let at_wait = (w.ped.pos - self.wait).len() < 0.1;
+        if !self.started && at_wait {
+            // 只在綠燈（不閃）時出發。
+            let green = w.ped_light() == PedLight::Green;
+            let pending: Vec<&Vehicle> = w
+                .vehicles
+                .iter()
+                .filter(|v| v.route == self.turn_route && v.back_s() < self.exit)
+                .collect();
+            if green && !pending.is_empty() && pending.iter().any(|v| v.kind == VehicleKind::Bus) {
+                self.waited_for_bus = true;
+            }
+            self.started = green && pending.is_empty();
+            return input;
+        }
+        let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
+        input.turn = turn;
+        if turn.abs() < 0.05 && (self.started || !at_wait) {
+            input.forward = 1.0;
         }
         input
     }
