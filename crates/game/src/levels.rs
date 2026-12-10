@@ -57,7 +57,7 @@ pub(crate) fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
 }
 
-fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+pub(crate) fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
     if enter_pressed(&keys) {
         next.set(AppState::LevelSelect);
     }

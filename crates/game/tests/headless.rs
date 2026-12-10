@@ -893,3 +893,45 @@ fn e_held_from_death_screen_does_not_start_endless() {
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(mode(&app), GameMode::Levels);
 }
+
+/// 同一幀放開 E 又按 Enter：無盡生存勝出，狀態與模式要一致，不能進選關卻留在無盡模式。
+#[test]
+fn release_e_and_enter_same_frame_is_consistent() {
+    let mut app = endless_app();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyE);
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::KeyE);
+        keys.press(KeyCode::Enter);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::Enter);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    assert_eq!(state(&app), AppState::Playing);
+    let run = run_of(&app);
+    assert_eq!((run.day, run.leg), (1, Leg::Outbound));
+    assert_on_run_level(&app);
+}
+
+/// 進選關畫面時模式一定是關卡模式。
+#[test]
+fn level_select_resets_mode() {
+    let mut app = endless_app();
+    *app.world_mut().resource_mut::<GameMode>() = GameMode::Endless(Run::new(1));
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    assert_eq!(mode(&app), GameMode::Levels);
+}

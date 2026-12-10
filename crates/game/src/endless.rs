@@ -24,13 +24,18 @@ pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<GameMode>()
         .init_resource::<TitleEPressed>()
         .add_systems(OnEnter(AppState::Title), back_to_levels)
+        // 進選關一定是關卡模式（例如同一幀放開 E 又按 Enter 時的保險）。
+        .add_systems(OnEnter(AppState::LevelSelect), back_to_levels)
         .add_systems(OnExit(AppState::Title), forget_title_e)
         .add_systems(OnEnter(AppState::Dead), record_death.run_if(is_endless))
         .add_systems(OnEnter(AppState::Cleared), finish_leg.run_if(is_endless))
         .add_systems(
             Update,
             (
-                title_endless_key.run_if(in_state(AppState::Title)),
+                // 排在關卡模式的標題按鍵之後：同一幀放開 E 又按 Enter 時，無盡生存勝出。
+                title_endless_key
+                    .after(crate::levels::title_keys)
+                    .run_if(in_state(AppState::Title)),
                 dead_keys
                     .run_if(in_state(AppState::Dead))
                     .run_if(is_endless),
