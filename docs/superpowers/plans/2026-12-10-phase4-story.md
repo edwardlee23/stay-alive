@@ -159,5 +159,5 @@
 - README 加劇情模式段落；AGENTS.md 更新 layout 與「第 4 階段完成」。
 - 截圖：選章、第三章手機畫面、章末反思（debug 環境變數可比照 `STAY_ALIVE_DEBUG_ENDLESS` 加 `STAY_ALIVE_DEBUG_STORY=章,段`）。
 
-**PR B 實作**：`STAY_ALIVE_DEBUG_STORY` 另接受 `select`（直接開選章畫面）。除了上列 8 個測試，另加 `title_shows_story_hint`、`story_f_puts_phone_away`、`story_leg_applies_traffic`、`t_held_from_death_screen_does_not_open_story`、`story_intro_esc_returns_to_title`。
+**PR B 實作**：`STAY_ALIVE_DEBUG_STORY` 另接受 `select`（直接開選章畫面）。除了上列 8 個測試，另加 `title_shows_story_hint`、`story_f_puts_phone_away`、`story_leg_applies_traffic`、`t_held_from_death_screen_does_not_open_story`、`story_intro_esc_returns_to_title`、`release_t_and_enter_same_frame_is_consistent`（同一幀放開 T、E 又按 Enter：進選章、模式是關卡模式）。
 - 開 PR B（`Closes #7`）。

@@ -1251,3 +1251,34 @@ fn story_intro_esc_returns_to_title() {
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(mode(&app), GameMode::Levels);
 }
+
+/// 同一幀放開 T、按 Enter、放開 E：劇情模式勝出，進選章畫面且模式是關卡模式。
+#[test]
+fn release_t_and_enter_same_frame_is_consistent() {
+    let mut app = endless_app();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyT);
+        keys.press(KeyCode::KeyE);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::KeyT);
+        keys.release(KeyCode::KeyE);
+        keys.press(KeyCode::Enter);
+    }
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::Enter);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    assert_eq!(state(&app), AppState::StorySelect);
+    assert_eq!(mode(&app), GameMode::Levels);
+}
