@@ -1,14 +1,15 @@
-//! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角；暫停畫面的按鍵；游標鎖定。
+//! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角（滑鼠靈敏度看設定）；暫停畫面的按鍵；游標鎖定。
 //! 標題、選關、選章、死亡與過關畫面的按鍵在 levels.rs、endless.rs 與 story.rs（無頭測試也會跑）。
 
 use crate::camera::CameraPitch;
+use crate::save::SettingsRes;
 use crate::sim_plugin::{PedInputRes, SimStep, SimWorld};
 use crate::state::AppState;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 
-/// 滑鼠每移動一像素轉多少（弧度）。
+/// 滑鼠靈敏度 100% 時，滑鼠每移動一像素轉多少（弧度）。
 const MOUSE_SENSITIVITY: f32 = 0.003;
 /// 鏡頭仰角上限（弧度），上下各 60 度。
 const PITCH_LIMIT: f32 = 60.0 * std::f32::consts::PI / 180.0;
@@ -17,6 +18,7 @@ const PITCH_LIMIT: f32 = 60.0 * std::f32::consts::PI / 180.0;
 pub fn plugin(app: &mut App) {
     app.init_resource::<CameraPitch>()
         .init_resource::<AccumulatedMouseMotion>()
+        .init_resource::<ButtonInput<MouseButton>>()
         .add_systems(
             Update,
             (
@@ -63,19 +65,27 @@ mod web {
     }
 }
 
+/// 滑鼠靈敏度設定（百分比）對應的每像素轉動量（弧度）。
+fn mouse_rad_per_px(percent: u32) -> f32 {
+    MOUSE_SENSITIVITY * percent as f32 / 100.0
+}
+
 fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_and_look(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
     world: Res<SimWorld>,
+    settings: Res<SettingsRes>,
     mut input: ResMut<PedInputRes>,
     mut pitch: ResMut<CameraPitch>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    let per_px = mouse_rad_per_px(settings.0.mouse);
     let axis = |pos: KeyCode, neg: KeyCode| {
         f32::from(u8::from(keys.pressed(pos))) - f32::from(u8::from(keys.pressed(neg)))
     };
@@ -84,9 +94,9 @@ fn walk_and_look(
     // 正值往左轉：Q 往左、E 往右；滑鼠往右（delta.x > 0）往右轉。
     let turn_speed = world.0.ped.profile.turn_speed;
     input.0.turn += axis(KeyCode::KeyQ, KeyCode::KeyE) * turn_speed * time.delta_secs()
-        - mouse.delta.x * MOUSE_SENSITIVITY;
+        - mouse.delta.x * per_px;
     // 仰角只轉鏡頭，不進模擬。
-    pitch.0 = (pitch.0 - mouse.delta.y * MOUSE_SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    pitch.0 = (pitch.0 - mouse.delta.y * per_px).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     // F 收起手機：記到模擬真的走了一步才清掉，畫面比模擬快時也不會漏掉。
     if keys.just_pressed(KeyCode::KeyF) {
         input.0.put_phone_away = true;
@@ -96,7 +106,7 @@ fn walk_and_look(
     }
 }
 
-fn paused_keys(
+pub(crate) fn paused_keys(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut next: ResMut<NextState<AppState>>,
@@ -117,5 +127,17 @@ fn release_cursor(mut cursors: Query<&mut CursorOptions>) {
     for mut c in &mut cursors {
         c.visible = true;
         c.grab_mode = CursorGrabMode::None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_setting_scales_turn() {
+        assert!((mouse_rad_per_px(100) - MOUSE_SENSITIVITY).abs() < 1e-9);
+        assert!((mouse_rad_per_px(200) - 2.0 * MOUSE_SENSITIVITY).abs() < 1e-9);
+        assert!((mouse_rad_per_px(50) - 0.5 * MOUSE_SENSITIVITY).abs() < 1e-9);
     }
 }

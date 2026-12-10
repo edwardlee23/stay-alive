@@ -7,7 +7,7 @@ use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
 use crate::signal::PedLight;
 use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx};
-use crate::vision::can_see;
+use crate::vision::{FOV, can_see};
 
 /// 固定模擬步長（秒）。
 pub const DT: f32 = 1.0 / 60.0;
@@ -96,6 +96,8 @@ pub struct World {
     crossing_on_green: Option<bool>,
     /// 手機分心；None（預設）表示沒有手機。
     phone: Option<Phone>,
+    /// 行人的水平視角（弧度）；預設 vision::FOV，玩家設定可改。
+    fov: f32,
 }
 
 impl World {
@@ -140,6 +142,7 @@ impl World {
             acc: 0.0,
             crossing_on_green: None,
             phone: None,
+            fov: FOV,
         };
         world.warm_up();
         world
@@ -272,11 +275,22 @@ impl World {
         self.level.signal.ped_remaining(self.time)
     }
 
+    /// 行人的水平視角（弧度）。
+    pub fn fov(&self) -> f32 {
+        self.fov
+    }
+
+    /// 改行人的水平視角（弧度）：玩家設定的視野角，看得到的範圍與畫面一致。
+    pub fn set_fov(&mut self, rad: f32) {
+        self.fov = rad;
+    }
+
     /// 行人現在看不看得到第 i 台車。
     pub fn vehicle_visible(&self, i: usize) -> bool {
         can_see(
             self.ped.pos,
             self.ped.yaw,
+            self.fov,
             &self.vehicles[i].obb(),
             &self.sight_blocked,
         )
@@ -716,6 +730,35 @@ mod tests {
             assert!(v.speed >= v.cruise - 0.01, "speed = {}", v.speed);
         }
         assert!(max_s > 10.0, "只檢查到車頭前進 {max_s} m");
+    }
+
+    /// 改窄視野角之後，側邊的車看不到也對不上眼：大客車停在停止線，行人在西邊 17 公尺，
+    /// 朝向讓車身最靠近視線的一點偏 38 度：85 度（半角 42.5）看得到，70 度（半角 35）看不到。
+    #[test]
+    fn narrow_fov_hides_side_driver() {
+        let mut w = one_bus_world(
+            vec![V2::new(17.0, -20.0), V2::new(17.0, 50.0)],
+            20.0,
+            (30.0, 60.0),
+        );
+        w.ped.pos = V2::new(0.0, -6.0);
+        for _ in 0..secs(8.0) {
+            assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+        }
+        assert!(w.vehicles[0].speed < STOPPED_SPEED, "大客車應已停下");
+        assert!((w.fov() - FOV).abs() < 1e-6, "預設視野角是 vision::FOV");
+        let obb = w.vehicles[0].obb();
+        let max = std::iter::once(obb.center)
+            .chain(obb.corners())
+            .map(|p| (p - w.ped.pos).angle())
+            .fold(f32::MIN, f32::max);
+        w.ped.yaw = max + 38f32.to_radians();
+        w.set_fov(85f32.to_radians());
+        assert!(w.vehicle_visible(0), "85 度看得到");
+        assert!(w.eye_contact(0), "85 度對得上眼");
+        w.set_fov(70f32.to_radians());
+        assert!(!w.vehicle_visible(0), "70 度看不到");
+        assert!(!w.eye_contact(0), "70 度看不到就對不上眼");
     }
 
     #[test]

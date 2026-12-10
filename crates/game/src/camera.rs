@@ -1,12 +1,15 @@
-//! 第一人稱鏡頭與座標換算。
+//! 第一人稱鏡頭與座標換算；標題畫面時鏡頭在路口上空繞圈。
 
+use crate::save::SettingsRes;
 use crate::screens::{DeathTimer, FALL_SECS};
-use crate::sim_plugin::{Round, SimStep, SimWorld};
+use crate::settings_menu::SettingsFrom;
+use crate::sim_plugin::{PARKED, PedInputRes, Round, SimStep, SimWorld, is_title_background};
 use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use stay_alive_core::geom::V2;
 use stay_alive_core::vision::FOV;
+use std::f32::consts::TAU;
 
 /// 眼睛高度（公尺）。
 pub const EYE_HEIGHT: f32 = 1.6;
@@ -14,6 +17,18 @@ pub const EYE_HEIGHT: f32 = 1.6;
 const FALLEN_HEIGHT: f32 = 0.25;
 /// 倒地時鏡頭往側邊滾的角度（弧度）。
 const FALL_ROLL: f32 = 1.4;
+/// 標題畫面鏡頭的高度（公尺）。
+const ORBIT_HEIGHT: f32 = 6.0;
+/// 標題畫面鏡頭離路口中心的水平距離（公尺）；離四角建築都還有 2 公尺以上。
+const ORBIT_RADIUS: f32 = 10.0;
+/// 標題畫面鏡頭繞的中心：第 1 關主幹道與支道交會的路口中央（標題背景一定是第 1 關）。
+pub const TITLE_ORBIT_CENTER: V2 = V2::new(20.0, 26.0);
+/// 標題畫面鏡頭繞一圈的秒數。
+const ORBIT_SECS: f32 = 60.0;
+/// 走路晃動的上下振幅（公尺）。
+const BOB_AMPLITUDE: f32 = 0.03;
+/// 走路晃動每秒幾次（步頻）。
+const BOB_HZ: f32 = 1.8;
 
 /// 鏡頭仰角（弧度），只來自滑鼠，不進模擬。
 #[derive(Resource, Default)]
@@ -23,8 +38,10 @@ pub(crate) struct CameraPitch(pub f32);
 #[derive(Component)]
 pub(crate) struct PlayerCamera;
 
-pub(crate) fn plugin(app: &mut App) {
+/// 鏡頭外掛；死亡計時自己初始化，無頭測試不加畫面外掛也能用。
+pub fn plugin(app: &mut App) {
     app.init_resource::<CameraPitch>()
+        .init_resource::<DeathTimer>()
         .add_systems(Startup, spawn_camera)
         .add_systems(
             Update,
@@ -54,21 +71,66 @@ fn reset_pitch(mut pitch: ResMut<CameraPitch>) {
     pitch.0 = 0.0;
 }
 
-/// 鏡頭跟著行人；死亡時在 FALL_SECS 內往側邊倒下。
+/// 走路晃動：只有開啟而且在移動時才晃，停下來就回到眼睛高度、下次從頭晃起。只動鏡頭，不動模擬。
+#[derive(Default)]
+pub(crate) struct HeadBob {
+    t: f32,
+}
+
+impl HeadBob {
+    /// 這一幀鏡頭的上下位移（公尺）。
+    pub(crate) fn offset(&mut self, enabled: bool, moving: bool, dt: f32) -> f32 {
+        if !(enabled && moving) {
+            self.t = 0.0;
+            return 0.0;
+        }
+        self.t += dt;
+        BOB_AMPLITUDE * (TAU * BOB_HZ * self.t).sin()
+    }
+}
+
+/// 標題畫面的鏡頭：在 center 上空 ORBIT_HEIGHT 公尺、半徑 ORBIT_RADIUS 公尺繞圈，看著路口中心；
+/// t 是經過的秒數，ORBIT_SECS 秒一圈。
+pub(crate) fn orbit_transform(center: V2, t: f32) -> Transform {
+    let angle = TAU * t / ORBIT_SECS;
+    let eye = center + V2::from_angle(angle) * ORBIT_RADIUS;
+    Transform::from_translation(ground_to_world(eye, ORBIT_HEIGHT))
+        .looking_at(ground_to_world(center, 0.0), Vec3::Y)
+}
+
+/// 鏡頭跟著行人；死亡時在 FALL_SECS 內往側邊倒下；開啟走路晃動時有移動輸入就上下晃
+/// （看輸入不看位置：更新率比模擬快時，有些幀模擬沒走，晃動也不能歸零）。
+/// 標題畫面（含從標題進的設定畫面），以及行人還放在地圖外的選關、選章、開場、關於畫面，改成在路口上空繞圈。
+#[allow(clippy::too_many_arguments)]
 fn follow_ped(
     world: Res<SimWorld>,
     pitch: Res<CameraPitch>,
     state: Res<State<AppState>>,
+    from: Res<SettingsFrom>,
     death: Res<DeathTimer>,
+    settings: Res<SettingsRes>,
+    time: Res<Time>,
+    input: Res<PedInputRes>,
+    mut bob: Local<HeadBob>,
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
 ) {
+    if is_title_background(state.get(), &from) || world.0.ped.pos == PARKED {
+        let t = orbit_transform(TITLE_ORBIT_CENTER, time.elapsed_secs());
+        for mut c in &mut cams {
+            *c = t;
+        }
+        return;
+    }
     let ped = &world.0.ped;
+    let playing = *state.get() == AppState::Playing;
+    let moving = playing && (input.0.forward != 0.0 || input.0.strafe != 0.0);
+    let bob = bob.offset(settings.0.head_bob, moving, time.delta_secs());
     let (height, roll) = if *state.get() == AppState::Dead {
         let k = (death.0 / FALL_SECS).min(1.0);
         let k = k * k;
         (EYE_HEIGHT + (FALLEN_HEIGHT - EYE_HEIGHT) * k, FALL_ROLL * k)
     } else {
-        (EYE_HEIGHT, 0.0)
+        (EYE_HEIGHT + bob, 0.0)
     };
     for mut t in &mut cams {
         t.translation = ground_to_world(ped.pos, height);
@@ -77,9 +139,10 @@ fn follow_ped(
     }
 }
 
-/// 視窗比例改變時，依水平 FOV 重算垂直 FOV。
+/// 視窗比例或設定的視野角改變時，依水平 FOV 重算垂直 FOV。
 fn fit_fov(
     windows: Query<&Window, With<PrimaryWindow>>,
+    settings: Res<SettingsRes>,
     mut projections: Query<&mut Projection, With<PlayerCamera>>,
 ) {
     let Ok(win) = windows.single() else {
@@ -89,7 +152,7 @@ fn fit_fov(
     if !(aspect.is_finite() && aspect > 0.0) {
         return;
     }
-    let fov = vertical_fov(FOV, aspect);
+    let fov = vertical_fov(settings.0.fov_rad(), aspect);
     for mut p in &mut projections {
         let stale =
             matches!(p.as_ref(), Projection::Perspective(pp) if (pp.fov - fov).abs() > 1e-4);
@@ -118,6 +181,7 @@ pub fn vertical_fov(horizontal: f32, aspect: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stay_alive_core::settings::Settings;
     use std::f32::consts::FRAC_PI_2;
 
     #[test]
@@ -133,6 +197,81 @@ mod tests {
             north.abs_diff_eq(Vec3::NEG_Z, 1e-5),
             "yaw π/2 的前方：{north}"
         );
+    }
+
+    /// 設定的視野角套到鏡頭：依視窗比例換算成垂直視角，改設定後跟著變。
+    #[test]
+    fn fov_setting_changes_projection() {
+        let mut app = App::new();
+        app.insert_resource(SettingsRes(Settings::default()))
+            .add_systems(Update, fit_fov);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.world_mut().spawn((
+            PlayerCamera,
+            Projection::Perspective(PerspectiveProjection::default()),
+        ));
+        let fov = |app: &mut App| {
+            let w = app.world_mut();
+            match w.query::<&Projection>().single(w).unwrap() {
+                Projection::Perspective(p) => p.fov,
+                _ => panic!("應該是透視投影"),
+            }
+        };
+        app.update();
+        let expected = vertical_fov(85f32.to_radians(), 1280.0 / 720.0);
+        assert!((fov(&mut app) - expected).abs() < 1e-4);
+        app.world_mut().resource_mut::<SettingsRes>().0.fov_deg = 100;
+        app.update();
+        let expected = vertical_fov(100f32.to_radians(), 1280.0 / 720.0);
+        assert!((fov(&mut app) - expected).abs() < 1e-4, "{}", fov(&mut app));
+    }
+
+    /// 繞圈的鏡頭不會鑽進第 1 關的建築：每個位置離建築都至少 2 公尺。
+    #[test]
+    fn title_orbit_stays_clear_of_buildings() {
+        let level = stay_alive_core::level::load_level_at(0).unwrap();
+        for i in 0..360 {
+            let t = ORBIT_SECS * i as f32 / 360.0;
+            let p = orbit_transform(TITLE_ORBIT_CENTER, t).translation;
+            let g = V2::new(p.x, -p.z);
+            for b in &level.blocked {
+                let nearest = V2::new(g.x.clamp(b.min.x, b.max.x), g.y.clamp(b.min.y, b.max.y));
+                assert!((g - nearest).len() >= 2.0, "{g:?} 太靠近建築 {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn head_bob_off_by_default() {
+        let mut bob = HeadBob::default();
+        let enabled = Settings::default().head_bob;
+        for _ in 0..120 {
+            assert_eq!(bob.offset(enabled, true, 1.0 / 60.0), 0.0);
+        }
+    }
+
+    /// 開啟時只有在移動才晃：上下振幅 3 公分、每秒 1.8 次；停下來就回到眼睛高度。
+    #[test]
+    fn head_bob_only_when_moving() {
+        let mut bob = HeadBob::default();
+        for _ in 0..60 {
+            assert_eq!(bob.offset(true, false, 1.0 / 60.0), 0.0);
+        }
+        let mut peak: f32 = 0.0;
+        let mut ups = 0;
+        let mut prev = 0.0;
+        for _ in 0..600 {
+            let y = bob.offset(true, true, 1.0 / 60.0);
+            peak = peak.max(y.abs());
+            if prev <= 0.0 && y > 0.0 {
+                ups += 1;
+            }
+            prev = y;
+        }
+        assert!((peak - 0.03).abs() < 1e-3, "振幅 {peak}");
+        // 10 秒、每秒 1.8 次：約 18 次由下往上。
+        assert!((17..=19).contains(&ups), "{ups} 次");
+        assert_eq!(bob.offset(true, false, 1.0 / 60.0), 0.0);
     }
 
     #[test]

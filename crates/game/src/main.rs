@@ -47,10 +47,12 @@ fn main() {
 ///   `car` 放在第一台車上（馬上被撞）。
 /// - `STAY_ALIVE_DEBUG_YAW=度`：開局時的朝向（0 朝東、逆時針為正）。
 /// - `STAY_ALIVE_DEBUG_WARMUP=秒`：開局前先讓車流跑這麼久（行人不動）。
+/// - `STAY_ALIVE_DEBUG_PAUSE=1`：搭配 START，開局後直接暫停。
+/// - `STAY_ALIVE_DEBUG_SETTINGS=1`：直接開設定畫面；搭配 START 時從暫停畫面進入，否則從標題進入。
 #[cfg(debug_assertions)]
 mod debug {
     use bevy::prelude::*;
-    use stay_alive::{AppState, CurrentLevel, GameMode, SimWorld};
+    use stay_alive::{AppState, CurrentLevel, GameMode, SettingsFrom, SimWorld};
     use stay_alive_core::endless::{Leg, Run};
     use stay_alive_core::geom::V2;
     use stay_alive_core::pedestrian::PedInput;
@@ -59,15 +61,41 @@ mod debug {
         std::env::var(name).ok()
     }
 
+    /// auto_start 真的直接開始了第一局（START 生效）；setup_round 用掉。
+    #[derive(Resource, Default)]
+    struct AutoStarted(bool);
+
+    /// 第一局開局後要從暫停畫面開設定；open_settings_from_pause 用掉。
+    #[derive(Resource, Default)]
+    struct OpenSettingsOnPause(bool);
+
     pub fn plugin(app: &mut App) {
-        app.add_systems(Startup, auto_start)
-            .add_systems(OnEnter(AppState::Playing), setup_round);
+        app.init_resource::<AutoStarted>()
+            .init_resource::<OpenSettingsOnPause>()
+            .add_systems(Startup, auto_start)
+            .add_systems(OnEnter(AppState::Playing), setup_round)
+            .add_systems(OnEnter(AppState::Paused), open_settings_from_pause);
+    }
+
+    /// START 直接開的第一局搭配 SETTINGS：那一局跳到暫停後開設定；玩家自己暫停的不算。
+    fn open_settings_from_pause(
+        mut next: ResMut<NextState<AppState>>,
+        mut from: ResMut<SettingsFrom>,
+        mut open: ResMut<OpenSettingsOnPause>,
+    ) {
+        if !std::mem::take(&mut open.0) {
+            return;
+        }
+        from.0 = AppState::Paused;
+        next.set(AppState::Settings);
     }
 
     fn auto_start(
         mut next: ResMut<NextState<AppState>>,
         mut current: ResMut<CurrentLevel>,
         mut mode: ResMut<GameMode>,
+        mut from: ResMut<SettingsFrom>,
+        mut started: ResMut<AutoStarted>,
     ) {
         if let Some(day) = var("STAY_ALIVE_DEBUG_ENDLESS").and_then(|s| s.parse::<u32>().ok()) {
             *mode = GameMode::Endless(Run {
@@ -95,8 +123,12 @@ mod debug {
         }
         if var("STAY_ALIVE_DEBUG_START").is_some() {
             next.set(AppState::Playing);
+            started.0 = true;
         } else if var("STAY_ALIVE_DEBUG_ABOUT").is_some() {
             next.set(AppState::About);
+        } else if var("STAY_ALIVE_DEBUG_SETTINGS").is_some() {
+            from.0 = AppState::Title;
+            next.set(AppState::Settings);
         }
     }
 
@@ -111,11 +143,25 @@ mod debug {
         (l < story.chapters.get(c)?.legs.len()).then_some((c, l))
     }
 
-    fn setup_round(mut world: ResMut<SimWorld>, mut done: Local<bool>) {
+    fn setup_round(
+        mut world: ResMut<SimWorld>,
+        mut next: ResMut<NextState<AppState>>,
+        mut started: ResMut<AutoStarted>,
+        mut open_settings: ResMut<OpenSettingsOnPause>,
+        mut done: Local<bool>,
+    ) {
         if *done {
             return;
         }
         *done = true;
+        // 只有 auto_start 直接開的第一局才跳暫停或設定；從標題自己開始玩的不算。
+        if std::mem::take(&mut started.0) {
+            let settings = var("STAY_ALIVE_DEBUG_SETTINGS").is_some();
+            if settings || var("STAY_ALIVE_DEBUG_PAUSE").is_some() {
+                next.set(AppState::Paused);
+                open_settings.0 = settings;
+            }
+        }
         let w = &mut world.0;
         if let Some(secs) = var("STAY_ALIVE_DEBUG_WARMUP").and_then(|s| s.parse::<f32>().ok()) {
             // 暖機時把行人移到地圖角落，免得被撞或擋到禮讓。

@@ -8,6 +8,7 @@ pub mod level;
 pub mod pedestrian;
 pub mod progress;
 pub mod rng;
+pub mod settings;
 pub mod signal;
 pub mod sim;
 pub mod story;
