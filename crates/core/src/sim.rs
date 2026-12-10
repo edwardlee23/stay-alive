@@ -22,8 +22,8 @@ const STOPPED_SPEED: f32 = 0.5;
 
 /// 手機兩次響之間隔幾秒（開啟或收起後重新計時，在這個範圍內依種子決定）。
 pub const PHONE_INTERVAL: (f32, f32) = (6.0, 12.0);
-/// 拿著手機時步速的倍率。
-pub const PHONE_SLOWDOWN: f32 = 0.6;
+/// 拿著手機時步速的倍率。1.0：手機的代價只在畫面（被訊息蓋住）與眼神接觸，不減速。
+pub const PHONE_SLOWDOWN: f32 = 1.0;
 /// 手機亂數種子的混合常數（不是密碼學用途），和車流用不同的亂數，開手機不改變車流。
 const PHONE_MIX: u64 = 0x0050_484F_4E45;
 
@@ -1059,7 +1059,8 @@ mod tests {
     }
 
     #[test]
-    fn phone_slows_walk() {
+    fn phone_keeps_walk_speed() {
+        // 手機的代價只在畫面與眼神接觸，不減速。
         let mut w = empty_world().with_phone();
         assert!(until_phone(&mut w, &PedInput::default(), 13.0));
         let x0 = w.ped.pos.x;
@@ -1068,7 +1069,7 @@ mod tests {
         }
         assert!(w.phone_up(), "沒收手機就一直拿著");
         let moved = w.ped.pos.x - x0;
-        let want = Profile::ADULT.walk_speed * PHONE_SLOWDOWN;
+        let want = Profile::ADULT.walk_speed;
         assert!((moved - want).abs() < 0.02, "一秒走了 {moved}，應約 {want}");
     }
 

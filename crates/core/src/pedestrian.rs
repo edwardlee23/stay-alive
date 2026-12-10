@@ -28,14 +28,14 @@ impl Profile {
         radius: 0.3,
     };
 
-    /// 推嬰兒車的家長（劇情第二章）：連嬰兒車算進身體，騎樓裡 0.7 公尺的縫擠不過去。
+    /// 推嬰兒車的家長（劇情第二章）：連嬰兒車算進身體（寬 0.8 公尺），騎樓裡 0.7 公尺的縫擠不過去。
     pub const PARENT: Profile = Profile {
         walk_speed: 1.1,
         turn_speed: 4.0,
-        radius: 0.45,
+        radius: 0.4,
     };
 
-    /// 學生（劇情第三章）：身體和成年人一樣，另有手機分心（見 `World::with_phone`）。
+    /// 學生（劇情第三章）：身體和成年人一樣，另有手機分心（見 `World::with_phone`，只影響畫面與眼神接觸）。
     pub const STUDENT: Profile = Profile::ADULT;
 }
 

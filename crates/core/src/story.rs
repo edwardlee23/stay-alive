@@ -111,7 +111,7 @@ pub fn load_story() -> Result<Story, StoryError> {
 }
 
 /// 解析章節檔 RON 並驗證：每章 id 唯一、至少一段、每段的關卡存在、每個數據 id 在 facts.toml、
-/// 文字不空白；有學生章節時手機訊息不能是空的。
+/// 文字不空白、車流倍率合理（間隔與車速倍率 > 0、禮讓機率倍率 0..=1，劇情不讓車比原關卡更常禮讓）；有學生章節時手機訊息不能是空的。
 pub fn parse_story(text: &str) -> Result<Story, StoryError> {
     let story: Story =
         ron::from_str(text).map_err(|e| StoryError::Parse(format!("章節檔解析失敗：{e}")))?;
@@ -160,6 +160,15 @@ fn validate(story: &Story) -> Result<(), StoryError> {
             }
             if blank(&leg.before) {
                 return invalid(format!("章節「{}」第 {} 段的串場文字空白", c.id, j + 1));
+            }
+            if let Some(t) = leg.traffic
+                && !(t.interval > 0.0 && t.speed > 0.0 && (0.0..=1.0).contains(&t.yield_chance))
+            {
+                return invalid(format!(
+                    "章節「{}」第 {} 段的車流倍率不合理：間隔與車速要大於 0，禮讓機率要在 0 到 1 之間（{t:?}）",
+                    c.id,
+                    j + 1
+                ));
             }
         }
         if let Some(id) = c.fact_ids.iter().find(|id| book.fact(id).is_none()) {
@@ -264,7 +273,7 @@ mod tests {
                 (
                     "elder-market",
                     Role::Elder,
-                    vec!["01-right-turn", "04-short-green"]
+                    vec!["03-arcade", "04-short-green"]
                 ),
                 (
                     "parent-stroller",
@@ -274,7 +283,7 @@ mod tests {
                 (
                     "student-home",
                     Role::Student,
-                    vec!["05-no-signal", "02-left-turn"]
+                    vec!["01-right-turn", "02-left-turn"]
                 ),
             ]
         );
@@ -315,6 +324,23 @@ mod tests {
     }
 
     #[test]
+    fn story_rejects_bad_traffic() {
+        let ok = "traffic: Some((interval: 1.2, yield_chance: 1.0, speed: 1.0))";
+        for bad in [
+            "traffic: Some((interval: 0.0, yield_chance: 1.0, speed: 1.0))",
+            "traffic: Some((interval: -1.0, yield_chance: 1.0, speed: 1.0))",
+            "traffic: Some((interval: 1.2, yield_chance: 1.0, speed: 0.0))",
+            "traffic: Some((interval: 1.2, yield_chance: -0.1, speed: 1.0))",
+            "traffic: Some((interval: 1.2, yield_chance: 1.1, speed: 1.0))",
+            "traffic: Some((interval: NaN, yield_chance: 1.0, speed: 1.0))",
+        ] {
+            let t = sample("b", "01-right-turn", "elderly-ped-share-2024").replace(ok, bad);
+            let r = parse_story(&t);
+            assert!(matches!(r, Err(StoryError::Invalid(_))), "{bad}：{r:?}");
+        }
+    }
+
+    #[test]
     fn story_rejects_student_without_phone_messages() {
         let t = sample("b", "01-right-turn", "elderly-ped-share-2024")
             .replace(r#"phone_messages: ["媽：到哪了？"]"#, "phone_messages: []");
@@ -327,7 +353,7 @@ mod tests {
         let e = Role::Elder.profile();
         assert_eq!((e.walk_speed, e.turn_speed, e.radius), (0.8, 1.5, 0.3));
         let p = Role::Parent.profile();
-        assert_eq!((p.walk_speed, p.turn_speed, p.radius), (1.1, 4.0, 0.45));
+        assert_eq!((p.walk_speed, p.turn_speed, p.radius), (1.1, 4.0, 0.4));
         let s = Role::Student.profile();
         let a = Profile::ADULT;
         assert_eq!(

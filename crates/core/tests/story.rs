@@ -1,5 +1,5 @@
 //! 劇情模式每章每段的難度測試：照角色的步速、轉頭與身體大小（學生另開手機），
-//! 照安全提示玩的全知機器人每段仍過得去（設計決定 4）；粗心玩法下長輩與家長整章不比成年人安全。
+//! 照安全提示玩的全知機器人每段仍過得去（設計決定 4）；粗心玩法下長輩與家長每一段都不比成年人安全太多（至少成年人死亡數的九成）。
 
 #[path = "support/robots.rs"]
 mod robots;
@@ -96,40 +96,36 @@ fn careless_deaths(lv: &LevelDef, profile: Profile) -> u32 {
     tally_as(lv, CARELESS_SEEDS, &make, secs, profile, false).total_deaths()
 }
 
-/// 粗心玩法下，長輩與推嬰兒車的家長整章（兩段加總）的死亡局數不少於成年人走同樣兩段。
-///
-/// 逐段比較不成立：第 1 關（右轉車）長輩走得慢，綠燈就走反而錯開了第一波右轉車（600 局死 98 比 229）；
-/// 第 6 關家長與成年人差在亂數內（281 比 294）。所以比整章。學生不比：core 裡手機的代價是看不到駕駛
-/// （eye_contact，只影響畫面）與走得慢，粗心機器人本來就不看駕駛，走得慢在第 2 關同樣錯開左轉車
-/// （42 比 191），這個比較量不到手機的風險；手機的效果由 sim 的單元測試涵蓋。
+/// 粗心玩法下角色死亡數至少要有成年人的幾成（同一段、同樣 600 局）。
+const ROLE_MIN_RATIO: f32 = 0.9;
+
+/// 粗心玩法下，長輩與推嬰兒車的家長每一段的死亡局數至少是成年人走同一段的 ROLE_MIN_RATIO 倍。
+/// 學生和成年人同速同身材，手機只影響畫面與眼神接觸（粗心機器人本來就不看駕駛），所以不比；
+/// 手機的效果由 sim 的單元測試涵蓋。
 #[test]
 fn roles_are_harder() {
     let story = load_story().unwrap();
     let mut bad = Vec::new();
     for c in story.chapters.iter().filter(|c| !c.role.has_phone()) {
-        let (mut adult, mut role) = (0, 0);
         for (j, leg) in c.legs.iter().enumerate() {
             let lv = leg_level(leg);
-            let a = careless_deaths(&lv, Profile::ADULT);
-            let r = careless_deaths(&lv, c.role.profile());
+            let adult = careless_deaths(&lv, Profile::ADULT);
+            let role = careless_deaths(&lv, c.role.profile());
             eprintln!(
-                "{} 第 {} 段（{}）：粗心玩法 {} 局死亡，成年人 {a}、{} {r}",
+                "{} 第 {} 段（{}）：粗心玩法 {} 局死亡，成年人 {adult}、{} {role}",
                 c.id,
                 j + 1,
                 lv.id,
                 CARELESS_SEEDS.count(),
                 c.role.name()
             );
-            adult += a;
-            role += r;
-        }
-        eprintln!("{} 整章：成年人 {adult}、{} {role}", c.id, c.role.name());
-        if role < adult {
-            bad.push((c.id.clone(), adult, role));
+            if (role as f32) < adult as f32 * ROLE_MIN_RATIO {
+                bad.push((c.id.clone(), j + 1, adult, role));
+            }
         }
     }
     assert!(
         bad.is_empty(),
-        "角色整章死亡比成年人少的章節（章, 成年人, 角色）：{bad:?}"
+        "角色死亡不到成年人 {ROLE_MIN_RATIO} 倍的段落（章, 段, 成年人, 角色）：{bad:?}"
     );
 }
