@@ -82,7 +82,9 @@
 - **測試位置**：`fov_setting_changes_projection`、`head_bob_off_by_default`、`head_bob_only_when_moving` 是 `camera.rs` 的單元測試（直接跑 `fit_fov` 系統與 `HeadBob`），其餘在 `headless.rs`。core 的 `narrow_fov_hides_side_driver` 在 `sim.rs`，另有 `vision.rs` 的 `narrow_fov_hides_side_target`。多加的測試：`settings_missing_fields_use_default`、`o_held_from_other_screen_does_not_open_settings`、`release_o_and_enter_same_frame_opens_settings`、`settings_menu_shows_values`、`title_shows_subtitle`、`title_after_death_shows_first_level`、`title_orbit_stays_clear_of_buildings`、`settings_store_sits_next_to_progress`、`mouse_setting_scales_turn` 等。
 - **`SaveStore::LocalStorage` 帶鍵**：改成 `LocalStorage(&'static str)`，進度與設定共用同一套讀寫；設定位置另放在 `SettingsStore` resource（預設由進度位置推出，進度讀取出錯改存記憶體時，設定照樣讀寫自己的檔案）。
 - **滑鼠靈敏度每次 ±10%**（計畫沒寫步長）；走路晃動 ←→ 都切換開關；每次調整都立刻存檔。
-- **標題背景**：行人放在地圖外（-1000, -1000），不改 core；從死亡或過關畫面回標題時換回第 1 關的新車流（Round 加一，清掉舊車輛模型）。鏡頭繞第 1 關路口中央 (20, 26)、半徑 10 公尺（計畫沒寫半徑；14 公尺會貼近建築），標題疊層由 0.55 調淡到 0.35 才看得到車流。
+- **標題背景**：行人放在地圖外（-1000, -1000），不改 core。每次進標題時，場景不是第 1 關或這一局已經結束（死亡、過關、劇情章末經選章回來）就換回第 1 關的新車流（Round 加一，清掉舊車輛模型）；開機第一次進標題不換。鏡頭繞第 1 關路口中央 (20, 26)、半徑 10 公尺（計畫沒寫半徑；14 公尺會貼近建築），標題疊層由 0.55 調淡到 0.35 才看得到車流。行人在地圖外時（選關、選章、開場、關於）鏡頭也用繞圈鏡頭。
+- **走路晃動看輸入**：有前後或左右移動輸入（`PedInputRes` 的 forward／strafe 非 0）就算在移動，不看位置變化（高更新率時有些幀模擬沒走，用位置判斷會一直歸零）。
+- **設定疊層 0.85**：比暫停畫面（0.6）暗，從暫停進來時文字壓在明亮街景上也讀得清楚。
 - **按鍵提示兩欄**：`CONTROLS` 改成三行（「W A S D 移動」「滑鼠或 Q E 轉頭」「Esc 暫停」）放左欄，右欄是 T、E（或解鎖說明）、I、O。暫停畫面加一行「O 設定」。
 - **debug 環境變數**：加 `STAY_ALIVE_DEBUG_PAUSE`、`STAY_ALIVE_DEBUG_SETTINGS` 方便截圖。
 

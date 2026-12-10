@@ -193,7 +193,8 @@ fn spawn_settings(
     settings: Res<SettingsRes>,
     cursor: Res<SettingsCursor>,
 ) {
-    let (mut node, bg) = overlay(0.7);
+    // 比暫停畫面（0.6）暗：從暫停進來時背景是明亮的街景，文字要讀得清楚。
+    let (mut node, bg) = overlay(0.85);
     node.row_gap = px(10);
     commands
         .spawn((DespawnOnExit(AppState::Settings), node, bg))

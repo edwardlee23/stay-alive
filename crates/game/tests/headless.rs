@@ -1746,3 +1746,131 @@ fn leaving_title_restores_player_camera() {
     assert!(t.translation.distance(eye) < 1e-3, "{t:?} vs {eye}");
     assert!(t.rotation.angle_between(yaw_to_rotation(ped.yaw)) < 1e-3);
 }
+
+/// 車流有沒有在動：跑 frames 幀，有同一台車的路程變了就算。
+fn traffic_moves(app: &mut App, frames: usize) -> bool {
+    let snapshot = |app: &App| -> Vec<(u64, f32)> {
+        app.world()
+            .resource::<SimWorld>()
+            .0
+            .vehicles
+            .iter()
+            .map(|v| (v.id, v.s))
+            .collect()
+    };
+    let mut last = snapshot(app);
+    let mut moved = false;
+    for _ in 0..frames {
+        app.update();
+        let now = snapshot(app);
+        moved |= now.iter().any(|(id, s)| {
+            last.iter()
+                .any(|(lid, ls)| lid == id && (s - ls).abs() > 1e-4)
+        });
+        last = now;
+    }
+    moved
+}
+
+/// 劇情章末 → 選章 → Esc 回標題：標題背景換回第 1 關的新車流，車要動。
+#[test]
+fn title_after_story_end_shows_first_level() {
+    let mut app = story_app();
+    start_chapter(&mut app, 2);
+    clear_current(&mut app);
+    press(&mut app, KeyCode::Enter);
+    clear_current(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::StorySelect);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(level_id(&app), load_level_at(0).unwrap().id);
+    assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
+    assert_eq!(
+        app.world().resource::<SimWorld>().0.outcome,
+        Outcome::Running
+    );
+    assert!(traffic_moves(&mut app, 600), "標題背景的車要動");
+}
+
+/// 走路晃動看輸入判斷移動：更新率比模擬快（144 Hz）時，有些幀模擬沒走，晃動也不能歸零。
+#[test]
+fn head_bob_follows_input_at_high_frame_rate() {
+    let mut app = camera_app();
+    app.add_plugins(input_plugin);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        1.0 / 144.0,
+    )));
+    app.world_mut().resource_mut::<SettingsRes>().0.head_bob = true;
+    enter_playing(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyW);
+    let mut peak: f32 = 0.0;
+    for _ in 0..288 {
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let y = camera_transform(&mut app).translation.y;
+        peak = peak.max((y - 1.6).abs());
+    }
+    assert!((peak - 0.03).abs() < 3e-3, "晃動振幅 {peak}");
+}
+
+/// 選關畫面（行人放在地圖外）時鏡頭仍是繞圈鏡頭，不會跟著行人跑到地圖外。
+#[test]
+fn level_select_keeps_title_camera() {
+    let mut app = camera_app();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    app.update();
+    let t = camera_transform(&mut app);
+    let size = app.world().resource::<SimWorld>().0.level().size;
+    let g = stay_alive_core::geom::V2::new(t.translation.x, -t.translation.z);
+    assert!(
+        g.x >= 0.0 && g.y >= 0.0 && g.x <= size.x && g.y <= size.y,
+        "鏡頭跑到地圖外：{g:?}"
+    );
+    assert!((t.translation.y - 6.0).abs() < 1e-3, "{t:?}");
+}
+
+/// 根疊層（畫面切換時移除的那一層）的不透明度。
+fn overlay_alpha(app: &mut App) -> f32 {
+    let w = app.world_mut();
+    w.query_filtered::<&BackgroundColor, With<DespawnOnExit<AppState>>>()
+        .iter(w)
+        .map(|bg| bg.0.alpha())
+        .fold(0.0, f32::max)
+}
+
+/// 設定畫面不論從標題或暫停進來，疊層都至少和暫停畫面一樣暗。
+#[test]
+fn settings_overlay_at_least_as_dark_as_pause() {
+    let mut app = story_app();
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    let from_title = overlay_alpha(&mut app);
+    press(&mut app, KeyCode::Escape);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    let paused = overlay_alpha(&mut app);
+    assert!(paused > 0.0);
+    press(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    let from_pause = overlay_alpha(&mut app);
+    assert!(
+        from_title >= paused,
+        "標題進入 {from_title} < 暫停 {paused}"
+    );
+    assert!(
+        from_pause > paused,
+        "暫停進入 {from_pause} 要比暫停 {paused} 更暗"
+    );
+    // 設定的文字壓在明亮街景上，疊層要夠暗才讀得清楚。
+    assert!(from_pause >= 0.85, "暫停進入的設定疊層 {from_pause} 太淡");
+}

@@ -3,7 +3,7 @@
 use crate::save::SettingsRes;
 use crate::screens::{DeathTimer, FALL_SECS};
 use crate::settings_menu::SettingsFrom;
-use crate::sim_plugin::{Round, SimStep, SimWorld, is_title_background};
+use crate::sim_plugin::{PARKED, PedInputRes, Round, SimStep, SimWorld, is_title_background};
 use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -98,8 +98,9 @@ pub(crate) fn orbit_transform(center: V2, t: f32) -> Transform {
         .looking_at(ground_to_world(center, 0.0), Vec3::Y)
 }
 
-/// 鏡頭跟著行人；死亡時在 FALL_SECS 內往側邊倒下；開啟走路晃動時移動中上下晃。
-/// 標題畫面（含從標題進的設定畫面）改成在路口上空繞圈。
+/// 鏡頭跟著行人；死亡時在 FALL_SECS 內往側邊倒下；開啟走路晃動時有移動輸入就上下晃
+/// （看輸入不看位置：更新率比模擬快時，有些幀模擬沒走，晃動也不能歸零）。
+/// 標題畫面（含從標題進的設定畫面），以及行人還放在地圖外的選關、選章、開場、關於畫面，改成在路口上空繞圈。
 #[allow(clippy::too_many_arguments)]
 fn follow_ped(
     world: Res<SimWorld>,
@@ -109,22 +110,20 @@ fn follow_ped(
     death: Res<DeathTimer>,
     settings: Res<SettingsRes>,
     time: Res<Time>,
+    input: Res<PedInputRes>,
     mut bob: Local<HeadBob>,
-    mut last_pos: Local<Option<V2>>,
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
 ) {
-    if is_title_background(state.get(), &from) {
+    if is_title_background(state.get(), &from) || world.0.ped.pos == PARKED {
         let t = orbit_transform(TITLE_ORBIT_CENTER, time.elapsed_secs());
         for mut c in &mut cams {
             *c = t;
         }
-        *last_pos = None;
         return;
     }
     let ped = &world.0.ped;
     let playing = *state.get() == AppState::Playing;
-    let moving = playing && last_pos.is_some_and(|p| (ped.pos - p).len() > 1e-5);
-    *last_pos = Some(ped.pos);
+    let moving = playing && (input.0.forward != 0.0 || input.0.strafe != 0.0);
     let bob = bob.offset(settings.0.head_bob, moving, time.delta_secs());
     let (height, roll) = if *state.get() == AppState::Dead {
         let k = (death.0 / FALL_SECS).min(1.0);

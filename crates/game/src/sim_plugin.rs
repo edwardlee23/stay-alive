@@ -86,17 +86,12 @@ impl Plugin for SimPlugin {
                         .run_if(resource_changed::<SettingsRes>),
                 ),
             )
-            // 標題畫面不放行人；從死亡或過關畫面回標題時，背景換回第 1 關的新車流。
-            .add_systems(OnEnter(AppState::Title), park_pedestrian);
-        for from in [AppState::Dead, AppState::Cleared] {
-            app.add_systems(
-                OnTransition {
-                    exited: from,
-                    entered: AppState::Title,
-                },
-                start_title_world,
+            // 標題畫面不放行人；回標題時場景不是第 1 關或這一局已經結束（死亡、過關、劇情章末經選章回來），
+            // 背景換回第 1 關的新車流。
+            .add_systems(
+                OnEnter(AppState::Title),
+                (start_title_world, park_pedestrian).chain(),
             );
-        }
         // 從暫停回來沿用原本的世界，其他情況開新的一局。
         for from in [
             AppState::Title,
@@ -183,7 +178,8 @@ fn switch_level(
     }
 }
 
-/// 從死亡或過關畫面回標題：背景換成第 1 關的新車流（開局不同的種子），行人由 park_pedestrian 移走。
+/// 回標題時場景不是第 1 關、或這一局已經結束：背景換成第 1 關的新車流（開局不同的種子），
+/// 行人由 park_pedestrian 移走。開機第一次進標題不換（開機的世界就是第 1 關；測試也可能先放好別關）。
 fn start_title_world(
     mut commands: Commands,
     mut world: ResMut<SimWorld>,
@@ -191,7 +187,14 @@ fn start_title_world(
     settings: Res<SettingsRes>,
     mut loaded: ResMut<LoadedLevel>,
     scoped: Query<Entity, With<LevelScoped>>,
+    mut booted: Local<bool>,
 ) {
+    if !std::mem::replace(&mut *booted, true) {
+        return;
+    }
+    if loaded.0 == 0 && world.0.outcome == Outcome::Running {
+        return;
+    }
     switch_level(&mut commands, &mut loaded, &scoped, 0);
     world.0 = new_world(0, round.0);
     world.0.set_fov(settings.0.fov_rad());
