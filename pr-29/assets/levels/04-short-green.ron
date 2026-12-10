@@ -1,0 +1,142 @@
+// 第 4 關：大路口。座標為地面平面 (x, y)，y 朝北，單位公尺；地圖 (0,0)..(58,40)。
+// 南北向雙向八線道：西半 x 12–28 南下四線、中央 x 28–30（斑馬線處是安全島）、東半 x 30–46 北上四線，路面共 32 公尺。
+// 斑馬線被安全島分成兩段，各 16 公尺。行人綠燈（含閃爍）18 秒：以 1.4 公尺/秒只走得了 25.2 公尺，
+// 走得到安全島，走不完全程。
+// 台灣靠右行駛：南下在西半（機車 x 13.5、汽車 x 18、22、26），北上在東半（汽車 x 32、36、40、機車 x 44.5）。
+// 停止線都在斑馬線外 1 公尺（南下 y 23、北上 y 17，沿路線 s = 52）。
+// 車輛路線的起訖點放在地圖外 35 公尺，車才不會在畫面路面中憑空出現或消失。
+(
+    id: "04-short-green",
+    title: "第 4 關：大路口",
+    intro: "綠燈 18 秒，馬路 32 公尺。",
+    size: (x: 58, y: 40),
+    start: (x: 10.5, y: 20),
+    goal: (min: (x: 46.5, y: 18), max: (x: 49, y: 22)),
+    // 道路兩側的建築
+    blocked: [
+        (min: (x: 0, y: 0), max: (x: 9, y: 40)),
+        (min: (x: 49, y: 0), max: (x: 58, y: 40)),
+    ],
+    // 兩側人行道與中央安全島（安全島與兩段斑馬線都相鄰，畫面上畫成灰色平台）。
+    // 安全島是斑馬線中間的行人庇護島（y 15–25，斑馬線前後各多 3 公尺），不是整條分隔帶；
+    // 島的南北兩端之外，畫面上沿 x 29 畫雙黃線分隔南北向車流。
+    sidewalks: [
+        (min: (x: 9, y: 0), max: (x: 12, y: 40)),
+        (min: (x: 28, y: 15), max: (x: 30, y: 25)),
+        (min: (x: 46, y: 0), max: (x: 49, y: 40)),
+    ],
+    crosswalks: [
+        (min: (x: 12, y: 18), max: (x: 28, y: 22)),
+        (min: (x: 30, y: 18), max: (x: 46, y: 22)),
+    ],
+    occluders: [
+        (min: (x: 0, y: 0), max: (x: 9, y: 40)),
+        (min: (x: 49, y: 0), max: (x: 58, y: 40)),
+    ],
+    // 行人綠燈 0–18 秒（最後 8 秒閃爍）；全紅 2 秒後南北向車流綠燈 20–55 秒、黃燈 3 秒，全紅 2 秒。
+    signal: (
+        cycle: 60.0,
+        ped_green: (0.0, 18.0),
+        ped_flash_last: 8.0,
+        car_groups: [
+            (green: (20.0, 55.0), yellow: 3.0),
+        ],
+    ),
+    // 行人號誌桿：兩側人行道各一支，安全島兩端各一支（四支顯示同一個號誌）。
+    // 燈面朝向最近那段斑馬線的另一端。
+    ped_signal_posts: [
+        (x: 11.4, y: 17.6),
+        (x: 28.6, y: 22.4),
+        (x: 29.4, y: 17.6),
+        (x: 46.6, y: 22.4),
+    ],
+    // 行人紅燈時沒有路權，車流直行不禮讓；紅燈才踏上斑馬線被撞算闖紅燈，
+    // 綠燈踏上、紅燈時還在路上被撞，模擬判成綠燈秒數過短。
+    spawners: [
+        // 南下
+        (
+            kind: scooter,
+            route: [(x: 13.5, y: 75), (x: 13.5, y: -35)],
+            speed: 12,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        (
+            kind: car,
+            route: [(x: 18, y: 75), (x: 18, y: -35)],
+            speed: 13,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        (
+            kind: car,
+            route: [(x: 22, y: 75), (x: 22, y: -35)],
+            speed: 14,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        (
+            kind: car,
+            route: [(x: 26, y: 75), (x: 26, y: -35)],
+            speed: 15,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        // 北上
+        (
+            kind: car,
+            route: [(x: 32, y: -35), (x: 32, y: 75)],
+            speed: 15,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        (
+            kind: car,
+            route: [(x: 36, y: -35), (x: 36, y: 75)],
+            speed: 14,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        (
+            kind: car,
+            route: [(x: 40, y: -35), (x: 40, y: 75)],
+            speed: 13,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+        (
+            kind: scooter,
+            route: [(x: 44.5, y: -35), (x: 44.5, y: 75)],
+            speed: 12,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 52.0,
+            death: jaywalk,
+        ),
+    ],
+    seed: 1,
+    // 開局前先空跑 45 秒，落在行人紅燈（18–60 秒）裡：玩家一開局就看到紅燈與已經建立的車流。
+    warm_up: 45.0,
+)
