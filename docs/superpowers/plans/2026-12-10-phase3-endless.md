@@ -78,7 +78,7 @@
 - `#[derive(Resource)] pub struct ProgressRes(pub Progress);`
 - `#[derive(Resource, Clone, Debug)] pub enum SaveStore { File(PathBuf), LocalStorage, Memory(Arc<Mutex<Option<String>>>) }`；`Memory` 真的保存 `Progress::to_ron()` 的文字（`None` 是還沒寫過），clone 共用同一個 `Arc`。`SaveStore::default_for_platform() -> SaveStore`（規則見設計決定 8；wasm 回 `LocalStorage`；找不到位置回 `Memory(Default::default())`）。
 - `pub fn load(store: &SaveStore) -> Progress`、`pub fn save(store: &SaveStore, p: &Progress)`（失敗只 `warn!`，不 panic）。
-- 外掛：啟動時若沒有 `SaveStore` resource 才插入 `default_for_platform()`（測試可先插 `Memory(Default::default())`），再載入 `ProgressRes`。讀檔只有 `ErrorKind::NotFound` 當作沒有存檔；其他讀取錯誤 `warn!`，並把 store 換成 `Memory`，這次遊戲不寫回檔案，以免覆蓋舊進度。
+- 外掛：啟動時若沒有 `SaveStore` resource 才插入 `default_for_platform()`（測試可先插 `Memory(Default::default())`），再載入 `ProgressRes`。讀檔時 `ErrorKind::NotFound` 與 `InvalidData`（非 UTF-8 的壞內容）當作沒有存檔，照樣用檔案；其他讀取錯誤 `warn!`，並把 store 換成 `Memory`，這次遊戲不寫回檔案，以免覆蓋舊進度。
 - `OnEnter(AppState::Cleared)` 且目前是關卡模式時：`mark_cleared(當前關卡 id)`，回 true 就 `save`。（Task 5 之前只有關卡模式，先直接記。）
 - 新字串（`lib.rs` 的 `text`）：`ENDLESS_HINT = "E 無盡生存"`、`ENDLESS_LOCKED = "無盡生存：破完全部關卡後解鎖"`。標題依 `endless_unlocked()` 顯示其一。
 
@@ -90,9 +90,9 @@
   - `unreadable_file_is_default`：檔案內容是亂碼 → `load` 回 default。
   - `memory_store_keeps_progress_across_clones`：存進 clone 出來的 Memory，從原本的讀得回來。
   - `native_dir_rules`：假的環境變數閉包，依 `cfg!(windows)` 驗 `APPDATA`、`XDG_DATA_HOME`、`HOME/.local/share`、空字串當沒設、全無回 `None`。
-  - `read_error_falls_back_to_memory`：存檔路徑是資料夾（讀取錯誤但不是 NotFound）→ 進度是 default、store 換成 `Memory`；檔案不存在則照樣用檔案。
+  - `read_error_falls_back_to_memory`：存檔路徑是資料夾（讀取錯誤但不是 NotFound）→ 進度是 default、store 換成 `Memory`；檔案不存在、或不是 UTF-8 的檔案，照樣用檔案。
 - [ ] **Step 2**：跑上述測試 → 失敗。
-- [ ] **Step 3**：實作。原生路徑由 `std::env::var_os` 組；wasm 用 `web_sys::window()?.local_storage().ok()??`，任何一步失敗就當 Memory。
+- [ ] **Step 3**：實作。原生路徑由 `std::env::var_os` 組；wasm 用 `web_sys::window()?.local_storage().ok()??`，任何一步失敗就當作沒有存檔，寫入失敗只 `warn!`，進度只留在這次遊戲。
 - [ ] **Step 4**：測試全過；跑完整本機檢查四步。
 - [ ] **Step 5**：commit `feat(game): 存檔與標題的無盡生存解鎖提示`；AGENTS.md 的 Repository layout 加 `progress.rs`、`save.rs`，README 寫存檔位置。開 PR A。
 
