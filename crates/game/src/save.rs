@@ -71,6 +71,8 @@ fn read_raw(store: &SaveStore) -> std::io::Result<Option<String>> {
         SaveStore::File(path) => match std::fs::read_to_string(path) {
             Ok(s) => Ok(Some(s)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // 不是 UTF-8：壞內容，當作沒有存檔（設計決定 7），下次寫入時覆蓋。
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(Some(String::new())),
             Err(e) => Err(e),
         },
         SaveStore::LocalStorage => Ok(local_storage_get()),
@@ -306,6 +308,15 @@ mod tests {
         let (store, _) = open(SaveStore::File(missing.clone()));
         assert!(
             matches!(store, SaveStore::File(ref f) if *f == missing),
+            "{store:?}"
+        );
+        // 不是 UTF-8 的壞檔是壞內容，不是讀取錯誤：當作沒有存檔，照樣用檔案，下次寫入時覆蓋。
+        let garbled = root.join("garbled.ron");
+        std::fs::write(&garbled, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        let (store, p) = open(SaveStore::File(garbled.clone()));
+        assert_eq!(p, Progress::default());
+        assert!(
+            matches!(store, SaveStore::File(ref f) if *f == garbled),
             "{store:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
