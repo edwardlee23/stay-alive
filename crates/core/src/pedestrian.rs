@@ -82,7 +82,7 @@ impl Pedestrian {
         self.step_scaled(dt, input, size, blocked, 1.0);
     }
 
-    /// 同 `step`，但步速乘上 speed_scale（看手機時走得慢）；轉頭速度不變。
+    /// 同 `step`，但步速乘上 speed_scale（目前手機不減速，PHONE_SLOWDOWN = 1.0，保留供調整）；轉頭速度不變。
     pub fn step_scaled(
         &mut self,
         dt: f32,

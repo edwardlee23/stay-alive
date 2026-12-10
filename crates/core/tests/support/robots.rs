@@ -542,7 +542,7 @@ fn lane_clear(w: &World, leg: &RoadLeg) -> bool {
     let p = w.ped.profile;
     let radius = p.radius;
     let adult_like = p.walk_speed >= Profile::ADULT.walk_speed && radius <= R;
-    // 成年人看後方 BEHIND 公尺、到 d.y1 + 2R 為止；其他身材看整條車道、到回騎樓的 y 為止。
+    // 成年人看後方 BEHIND 公尺、到 d.y1 + 2R 為止；走得比成年人慢或身體比較寬的機器人看整條車道、到回騎樓的 y 為止。
     let (behind, end) = if adult_like {
         (BEHIND, d.y1 + 2.0 * radius)
     } else {
