@@ -1,7 +1,9 @@
 #[path = "support/robots.rs"]
 mod robots;
 
-use robots::{run_robot, tally, walk_on_green};
+use robots::{
+    ROBOT_SEEDS, assert_death_rate, assert_robot_clears, run_robot, tally, walk_on_green,
+};
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::geom::{Rect, V2, angle_diff};
 use stay_alive_core::level::{LEVEL4_RON, LevelDef, load_level};
@@ -58,7 +60,27 @@ fn level4_geometry_fits_design() {
     assert!(!w.vehicles.is_empty(), "開局應該已經有車流");
 }
 
-/// 綠燈第 0 秒起直走：一個綠燈走不完，紅燈時還在路上，被直行車撞。
+/// 安全島是斑馬線中間的行人庇護島，不是整條路的中央分隔帶：沿道路方向只比斑馬線各多出幾公尺，
+/// 不碰到地圖邊緣（畫面上不會往外延伸成全長的分隔島）。
+#[test]
+fn island_is_refuge_not_full_median() {
+    let lv = level4();
+    let isl = island(&lv);
+    let cw = lv.crosswalks[0];
+    assert!(
+        isl.min.y > 0.0 && isl.max.y < lv.size.y,
+        "安全島 {isl:?} 碰到地圖邊緣"
+    );
+    let extra = (isl.max.y - isl.min.y) - (cw.max.y - cw.min.y);
+    assert!(
+        (2.0..=8.0).contains(&extra),
+        "安全島比斑馬線長 {extra} 公尺"
+    );
+}
+
+/// 綠燈第 0 秒起直走：一個綠燈走不完，紅燈時還在路上，常被起步的車流撞。
+/// 本關的教學是結構性的，粗心玩法死亡率可以比其他關高（#9：上限 75%），但不該每局必死：
+/// 最外側機車道剛好沒車排隊時，走得過去。
 #[test]
 fn cannot_cross_in_one_green() {
     let t = tally(&level4(), 0..200, walk_on_green, 90.0);
@@ -70,7 +92,12 @@ fn cannot_cross_in_one_green() {
         t.deaths
     );
     assert!(n >= 100, "綠燈起直走 200 局只有 {n} 局綠燈太短撞死");
-    assert_eq!(t.cleared, 0, "綠燈起直走不該有局一次走完全程");
+    assert_eq!(
+        t.dead_other(&[DeathKind::ShortGreen]),
+        0,
+        "死因都該是綠燈太短"
+    );
+    assert_death_rate("第 4 關綠燈起直走", &t, 0.5, 0.75);
 }
 
 /// 站在安全島中央 120 秒，兩側車流來來去去也不會被撞。
@@ -144,14 +171,14 @@ impl IslandHopper {
 #[test]
 fn level4_is_winnable_for_many_seeds() {
     let lv = level4();
-    let mut failed = Vec::new();
-    for seed in 1..=50 {
-        let mut bot = IslandHopper::new(&lv);
-        let outcome = run_robot(&lv, seed, &mut |w| bot.input(w), WARMUP + LIMIT);
-        eprintln!("seed {seed}: {outcome:?}");
-        if !matches!(outcome, Outcome::Cleared { .. }) {
-            failed.push((seed, outcome));
-        }
-    }
-    assert!(failed.is_empty(), "全知機器人沒過關：{failed:?}");
+    let outcomes: Vec<(u64, Outcome)> = ROBOT_SEEDS
+        .map(|seed| {
+            let mut bot = IslandHopper::new(&lv);
+            (
+                seed,
+                run_robot(&lv, seed, &mut |w| bot.input(w), WARMUP + LIMIT),
+            )
+        })
+        .collect();
+    assert_robot_clears("第 4 關全知機器人", &outcomes);
 }

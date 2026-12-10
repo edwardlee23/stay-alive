@@ -161,6 +161,28 @@ pub fn obb_hits_rect(o: &Obb, r: &Rect) -> bool {
     })
 }
 
+/// 兩個 OBB 是否相交（分離軸法；相切算相交）。
+pub fn obb_hits_obb(a: &Obb, b: &Obb) -> bool {
+    let (ac, bc) = (a.corners(), b.corners());
+    let axes = [
+        V2::from_angle(a.angle),
+        V2::from_angle(a.angle + std::f32::consts::FRAC_PI_2),
+        V2::from_angle(b.angle),
+        V2::from_angle(b.angle + std::f32::consts::FRAC_PI_2),
+    ];
+    axes.iter().all(|&axis| {
+        let span = |pts: &[V2; 4]| {
+            pts.iter()
+                .map(|p| p.dot(axis))
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| {
+                    (lo.min(d), hi.max(d))
+                })
+        };
+        let ((a0, a1), (b0, b1)) = (span(&ac), span(&bc));
+        a0 <= b1 && b0 <= a1
+    })
+}
+
 /// 線段 a→b 是否與矩形相交（slab 法；端點在內也算）。
 pub fn segment_hits_rect(a: V2, b: V2, r: &Rect) -> bool {
     let d = b - a;
@@ -201,6 +223,30 @@ mod tests {
         assert_eq!(V2::default().norm(), V2::default());
         assert!((V2::from_angle(std::f32::consts::FRAC_PI_2) - V2::new(0.0, 1.0)).len() < 1e-6);
         assert_eq!((a + V2::new(1.0, 1.0)) * 2.0, V2::new(8.0, 10.0));
+    }
+
+    #[test]
+    fn obb_obb() {
+        let a = Obb {
+            center: V2::new(0.0, 0.0),
+            half: V2::new(2.0, 1.0),
+            angle: 0.0,
+        };
+        let at = |x: f32, y: f32, angle: f32| Obb {
+            center: V2::new(x, y),
+            half: V2::new(2.0, 1.0),
+            angle,
+        };
+        assert!(obb_hits_obb(&a, &at(3.9, 0.0, 0.0)));
+        assert!(!obb_hits_obb(&a, &at(4.1, 0.0, 0.0)));
+        // 轉 45° 的車角伸進來。
+        assert!(obb_hits_obb(&a, &at(4.0, 0.0, std::f32::consts::FRAC_PI_4)));
+        // 只看 a 的軸會誤判相交：斜放、角對角但沒碰到。
+        assert!(!obb_hits_obb(
+            &a,
+            &at(3.5, 2.6, std::f32::consts::FRAC_PI_4)
+        ));
+        assert!(obb_hits_obb(&a, &at(0.0, 2.0, std::f32::consts::FRAC_PI_2)));
     }
 
     #[test]

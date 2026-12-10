@@ -168,18 +168,228 @@ fn touches(s: &Rect, c: &Rect) -> bool {
         || (x_overlap && (near(s.max.y, c.min.y) || near(s.min.y, c.max.y)))
 }
 
+/// 畫面把碰到地圖邊緣的建築與人行道往地圖外延伸多遠（公尺），讓路看起來繼續延伸。
+/// 騎樓柱子從延伸後的起點排起，所以模擬（柱子擋路）也要用同一個值。
+pub const SCENE_EXTEND: f32 = 30.0;
+/// 騎樓最深幾公尺。
+const ARCADE_DEPTH: f32 = 3.0;
+/// 騎樓柱距（公尺）。
+const PILLAR_SPACING: f32 = 4.0;
+/// 騎樓柱子邊長（公尺）。
+pub const PILLAR: f32 = 0.4;
+/// 行人號誌桿的直徑（公尺）；擋路時當成這麼寬的正方形。
+pub const SIGNAL_POLE: f32 = 0.12;
+
+/// 碰到地圖邊緣的矩形往外延伸 SCENE_EXTEND。
+pub fn extend_to_outside(r: &Rect, size: V2) -> Rect {
+    let mut e = *r;
+    if r.min.x <= 0.0 {
+        e.min.x -= SCENE_EXTEND;
+    }
+    if r.min.y <= 0.0 {
+        e.min.y -= SCENE_EXTEND;
+    }
+    if r.max.x >= size.x {
+        e.max.x += SCENE_EXTEND;
+    }
+    if r.max.y >= size.y {
+        e.max.y += SCENE_EXTEND;
+    }
+    e
+}
+
+/// 建築 b 緊鄰人行道 s 的那一段騎樓：(騎樓範圍, 柱子那一側往騎樓外的方向)。
+fn arcade_strip(b: &Rect, s: &Rect) -> Option<(Rect, V2)> {
+    let overlap = |a0: f32, a1: f32, b0: f32, b1: f32| (a0.max(b0), a1.min(b1));
+    let (x0, x1) = overlap(b.min.x, b.max.x, s.min.x, s.max.x);
+    let (y0, y1) = overlap(b.min.y, b.max.y, s.min.y, s.max.y);
+    let depth = |w: f32| w.min(ARCADE_DEPTH);
+    let r = |min: V2, max: V2| Rect { min, max };
+    if s.min.x == b.max.x && y1 > y0 {
+        let d = depth(s.max.x - s.min.x);
+        Some((
+            r(V2::new(b.max.x, y0), V2::new(b.max.x + d, y1)),
+            V2::new(1.0, 0.0),
+        ))
+    } else if s.max.x == b.min.x && y1 > y0 {
+        let d = depth(s.max.x - s.min.x);
+        Some((
+            r(V2::new(b.min.x - d, y0), V2::new(b.min.x, y1)),
+            V2::new(-1.0, 0.0),
+        ))
+    } else if s.min.y == b.max.y && x1 > x0 {
+        let d = depth(s.max.y - s.min.y);
+        Some((
+            r(V2::new(x0, b.max.y), V2::new(x1, b.max.y + d)),
+            V2::new(0.0, 1.0),
+        ))
+    } else if s.max.y == b.min.y && x1 > x0 {
+        let d = depth(s.max.y - s.min.y);
+        Some((
+            r(V2::new(x0, b.min.y - d), V2::new(x1, b.min.y)),
+            V2::new(0.0, -1.0),
+        ))
+    } else {
+        None
+    }
+}
+
+/// 斑馬線 cw 上從 pos 那一端望向另一端的朝向（弧度）。
+fn facing_across(cw: &Rect, pos: V2) -> f32 {
+    let d = cw.max - cw.min;
+    let c = cw.center();
+    if d.x >= d.y {
+        if pos.x < c.x {
+            0.0
+        } else {
+            std::f32::consts::PI
+        }
+    } else if pos.y < c.y {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        -std::f32::consts::FRAC_PI_2
+    }
+}
+
+/// 點 p 到矩形 r 的距離（在裡面為 0）。
+fn dist_to_rect(p: V2, r: &Rect) -> f32 {
+    let nearest = V2::new(p.x.clamp(r.min.x, r.max.x), p.y.clamp(r.min.y, r.max.y));
+    (p - nearest).len()
+}
+
 impl LevelDef {
+    /// 關卡的每一段騎樓：(騎樓範圍, 柱子中心)。建築與人行道和畫面一樣先往地圖外延伸 SCENE_EXTEND，
+    /// 柱子排在騎樓外緣，沿騎樓長邊從延伸後的起點算起每 PILLAR_SPACING 一根，斑馬線前後不放。
+    pub fn arcades(&self) -> Vec<(Rect, Vec<V2>)> {
+        let lv = self;
+        let blocked: Vec<Rect> = lv
+            .blocked
+            .iter()
+            .map(|b| extend_to_outside(b, lv.size))
+            .collect();
+        let sidewalks: Vec<Rect> = lv
+            .sidewalks
+            .iter()
+            .map(|s| extend_to_outside(s, lv.size))
+            .collect();
+        let mut out = Vec::new();
+        for b in &blocked {
+            for s in &sidewalks {
+                let Some((strip, dir)) = arcade_strip(b, s) else {
+                    continue;
+                };
+                let along_x = dir.y != 0.0;
+                let (lo, hi) = if along_x {
+                    (strip.min.x, strip.max.x)
+                } else {
+                    (strip.min.y, strip.max.y)
+                };
+                let edge = if dir.x > 0.0 {
+                    strip.max.x - PILLAR
+                } else if dir.x < 0.0 {
+                    strip.min.x + PILLAR
+                } else if dir.y > 0.0 {
+                    strip.max.y - PILLAR
+                } else {
+                    strip.min.y + PILLAR
+                };
+                let mut pillars = Vec::new();
+                let mut a = lo + PILLAR_SPACING / 2.0;
+                while a < hi {
+                    let p = if along_x {
+                        V2::new(a, edge)
+                    } else {
+                        V2::new(edge, a)
+                    };
+                    if !lv.crosswalks.iter().any(|cw| cw.expand(1.0).contains(p)) {
+                        pillars.push(p);
+                    }
+                    a += PILLAR_SPACING;
+                }
+                out.push((strip, pillars));
+            }
+        }
+        out
+    }
+
+    /// 行人號誌桿的 (位置, 燈面朝向)：燈面朝向斑馬線另一端，給對面的行人看。
+    /// 關卡有給 ped_signal_posts 就照它放，朝向最近那條斑馬線的另一端；
+    /// 沒給就在每條斑馬線兩端的人行道上各放一支。沒有行人號誌的路口不放。
+    pub fn signal_posts(&self) -> Vec<(V2, f32)> {
+        let lv = self;
+        if !lv.signal.ped_signal {
+            return Vec::new();
+        }
+        if !lv.ped_signal_posts.is_empty() {
+            return lv
+                .ped_signal_posts
+                .iter()
+                .filter_map(|&p| {
+                    let cw = lv
+                        .crosswalks
+                        .iter()
+                        .min_by(|a, b| dist_to_rect(p, a).total_cmp(&dist_to_rect(p, b)))?;
+                    Some((p, facing_across(cw, p)))
+                })
+                .collect();
+        }
+        lv.crosswalks
+            .iter()
+            .flat_map(|cw| {
+                let d = cw.max - cw.min;
+                let ends = if d.x >= d.y {
+                    [
+                        V2::new(cw.min.x - 0.6, cw.min.y - 0.4),
+                        V2::new(cw.max.x + 0.6, cw.max.y + 0.4),
+                    ]
+                } else {
+                    [
+                        V2::new(cw.max.x + 0.4, cw.min.y - 0.6),
+                        V2::new(cw.min.x - 0.4, cw.max.y + 0.6),
+                    ]
+                };
+                ends.map(|p| (p, facing_across(cw, p)))
+            })
+            .collect()
+    }
+
     /// 人行道 s 是不是中央安全島：與兩條以上斑馬線都相鄰。
     pub fn is_island(&self, s: &Rect) -> bool {
         self.crosswalks.iter().filter(|c| touches(s, c)).count() >= 2
     }
 
-    /// 行人走不過去的範圍：blocked 加上所有道具。
+    /// 行人走不過去的範圍：blocked、所有道具、地圖內的騎樓柱子與行人號誌桿。
     pub fn walk_blocked(&self) -> Vec<Rect> {
+        let square = |p: V2, side: f32| {
+            let h = V2::new(side / 2.0, side / 2.0);
+            Rect {
+                min: p - h,
+                max: p + h,
+            }
+        };
+        let map = Rect {
+            min: V2::default(),
+            max: self.size,
+        };
+        let overlaps = |r: &Rect| {
+            r.min.x < map.max.x && map.min.x < r.max.x && r.min.y < map.max.y && map.min.y < r.max.y
+        };
+        let pillars = self
+            .arcades()
+            .into_iter()
+            .flat_map(|(_, ps)| ps)
+            .map(|p| square(p, PILLAR))
+            .filter(overlaps);
+        let poles = self
+            .signal_posts()
+            .into_iter()
+            .map(|(p, _)| square(p, SIGNAL_POLE));
         self.blocked
             .iter()
             .copied()
             .chain(self.props.iter().map(|p| p.rect))
+            .chain(pillars)
+            .chain(poles)
             .collect()
     }
 
@@ -511,6 +721,49 @@ mod tests {
             let lv = load_level(text).unwrap();
             assert!(!lv.sidewalks.iter().any(|s| lv.is_island(s)), "{}", lv.id);
         }
+    }
+
+    /// 騎樓柱子與行人號誌桿和畫面上一樣擋路：每根地圖內的柱子、每支號誌桿的中心都在 walk_blocked 裡。
+    #[test]
+    fn pillars_and_poles_block_walking() {
+        let mut pillars = 0;
+        let mut poles = 0;
+        for text in LEVELS {
+            let lv = load_level(text).unwrap();
+            let blocked = lv.walk_blocked();
+            let inside = |p: V2| p.x > 0.0 && p.x < lv.size.x && p.y > 0.0 && p.y < lv.size.y;
+            for p in lv
+                .arcades()
+                .into_iter()
+                .flat_map(|(_, ps)| ps)
+                .filter(|&p| inside(p))
+            {
+                assert!(
+                    blocked.iter().any(|r| r.contains(p)),
+                    "{}：柱子 {p:?} 不擋路",
+                    lv.id
+                );
+                pillars += 1;
+            }
+            for (p, _) in lv.signal_posts() {
+                assert!(
+                    blocked.iter().any(|r| r.contains(p)),
+                    "{}：號誌桿 {p:?} 不擋路",
+                    lv.id
+                );
+                poles += 1;
+            }
+            // 起點與終點中心不能被柱子或號誌桿蓋住。
+            let r = crate::pedestrian::Profile::ADULT.radius;
+            for q in [lv.start, lv.goal.center()] {
+                assert!(
+                    !blocked.iter().any(|b| b.expand(r).contains(q)),
+                    "{}：{q:?} 被擋住",
+                    lv.id
+                );
+            }
+        }
+        assert!(pillars > 0 && poles > 0, "柱子 {pillars}、號誌桿 {poles}");
     }
 
     #[test]
