@@ -25,7 +25,7 @@ pub const PHONE_INTERVAL: (f32, f32) = (6.0, 12.0);
 /// 拿著手機時步速的倍率。
 pub const PHONE_SLOWDOWN: f32 = 0.6;
 /// 手機亂數種子的混合常數（不是密碼學用途），和車流用不同的亂數，開手機不改變車流。
-const PHONE_MIX: u64 = 0x5048_4F4E_45;
+const PHONE_MIX: u64 = 0x0050_484F_4E45;
 
 /// 手機分心（劇情模式學生章節）：每隔一段時間響一次，響了就拿起來，按 F 才收起。
 #[derive(Clone, Debug)]

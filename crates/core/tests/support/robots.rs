@@ -60,16 +60,31 @@ pub fn steps(secs: f32) -> usize {
 /// 一個機器人策略：每步看世界、給輸入。
 pub type Policy = Box<dyn FnMut(&World) -> PedInput>;
 
-/// 用 seed 開一局 level，每步問 policy 要輸入，最多跑 max_secs 秒（開局暖機之後算起）。
+/// 用 seed 開一局 level，每步問 policy 要輸入，最多跑 max_secs 秒（開局暖機之後算起）。成年人、沒有手機。
 pub fn run_robot(
     level: &LevelDef,
     seed: u64,
     policy: &mut dyn FnMut(&World) -> PedInput,
     max_secs: f32,
 ) -> Outcome {
+    run_robot_as(level, seed, policy, max_secs, Profile::ADULT, false)
+}
+
+/// 同 run_robot，但行人用 profile，phone 為 true 時開手機分心（劇情模式）。
+pub fn run_robot_as(
+    level: &LevelDef,
+    seed: u64,
+    policy: &mut dyn FnMut(&World) -> PedInput,
+    max_secs: f32,
+    profile: Profile,
+    phone: bool,
+) -> Outcome {
     let mut lv = level.clone();
     lv.seed = seed;
-    let mut w = World::new(lv, Profile::ADULT);
+    let mut w = World::new(lv, profile);
+    if phone {
+        w = w.with_phone();
+    }
     for _ in 0..steps(max_secs) {
         let input = policy(&w);
         if *w.step(&input) != Outcome::Running {
@@ -107,17 +122,29 @@ impl Tally {
     }
 }
 
-/// 每個 seed 各用 make_policy() 做出的新策略跑一局，統計過關與各死因局數。
+/// 每個 seed 各用 make_policy() 做出的新策略跑一局，統計過關與各死因局數。成年人、沒有手機。
 pub fn tally(
     level: &LevelDef,
     seeds: Range<u64>,
     make_policy: impl Fn() -> Policy,
     max_secs: f32,
 ) -> Tally {
+    tally_as(level, seeds, make_policy, max_secs, Profile::ADULT, false)
+}
+
+/// 同 tally，但行人用 profile，phone 為 true 時開手機分心。
+pub fn tally_as(
+    level: &LevelDef,
+    seeds: Range<u64>,
+    make_policy: impl Fn() -> Policy,
+    max_secs: f32,
+    profile: Profile,
+    phone: bool,
+) -> Tally {
     let mut t = Tally::default();
     for seed in seeds {
         let mut policy = make_policy();
-        match run_robot(level, seed, &mut *policy, max_secs) {
+        match run_robot_as(level, seed, &mut *policy, max_secs, profile, phone) {
             Outcome::Cleared { .. } => t.cleared += 1,
             Outcome::Dead { kind, .. } => *t.deaths.entry(kind).or_default() += 1,
             Outcome::Running => {}
@@ -293,12 +320,17 @@ pub const OMNISCIENT_WARMUP: f32 = 15.0;
 
 /// 依關卡 id 回該關照安全提示玩的全知機器人（各關 level*.rs 的可過關測試用的同一個）。
 pub fn policy_for(level: &LevelDef) -> Policy {
+    policy_for_profile(level, Profile::ADULT)
+}
+
+/// 同 policy_for，但機器人照 profile 的身體大小規劃路線（第 3 關繞障礙要看身寬）。
+pub fn policy_for_profile(level: &LevelDef, profile: Profile) -> Policy {
     match level.id.as_str() {
         "01-right-turn" | "02-left-turn" => {
             let mut bot = Omniscient::new(level, OMNISCIENT_WARMUP);
             Box::new(move |w: &World| bot.input(w))
         }
-        "03-arcade" => Box::new(walker(level, true)),
+        "03-arcade" => Box::new(walker_for(level, true, profile.radius)),
         "04-short-green" => {
             let mut bot = IslandHopper::new(level);
             Box::new(move |w: &World| bot.input(w))
@@ -327,9 +359,34 @@ pub fn limit_for(level: &LevelDef) -> f32 {
 
 // ---- 第 3 關：騎樓被佔 ----
 
+/// 機器人拿起手機後幾秒收起（劇情模式學生章節）。
+pub const PHONE_REACTION: f32 = 0.5;
+
+/// 包住 policy：手機拿起來 PHONE_REACTION 秒後送 put_phone_away；其餘照 policy。
+pub fn put_phone_away_after(mut policy: Policy, secs: f32) -> Policy {
+    let mut held = 0.0;
+    Box::new(move |w: &World| {
+        let mut input = policy(w);
+        if w.phone_up() {
+            held += DT;
+            if held >= secs {
+                input.put_phone_away = true;
+                held = 0.0;
+            }
+        } else {
+            held = 0.0;
+        }
+        input
+    })
+}
+
 /// 全知機器人（第 3 關）出去繞之前，後方多遠內不能有車（公尺）。
 const BEHIND: f32 = 25.0;
-/// 行人半徑（公尺）。
+/// 非成年人身材的機器人預演繞行時，車身與行人之間至少留多少空隙（公尺）。
+const AHEAD_MARGIN: f32 = 0.5;
+/// 非成年人身材的機器人在等待點每隔幾步預演一次。
+const AHEAD_EVERY: usize = 15;
+/// 成年人的半徑（公尺）；walker、detours 預設用它。
 const R: f32 = Profile::ADULT.radius;
 
 /// 起點所在的人行道（騎樓）。
@@ -351,22 +408,27 @@ pub struct Detour {
 }
 
 /// 沿騎樓中線（起點的 x）往北會撞到的道具，前後相距不到一個身寬的併成一段，
-/// 每段從最靠路緣的道具外側再留 0.05 公尺繞過去。
+/// 每段從最靠路緣的道具外側再留 0.05 公尺繞過去。成年人的身寬。
 pub fn detours(lv: &LevelDef) -> Vec<Detour> {
+    detours_for(lv, R)
+}
+
+/// 同 detours，身體半徑 radius。
+pub fn detours_for(lv: &LevelDef, radius: f32) -> Vec<Detour> {
     let a = arcade(lv);
     let cx = lv.start.x;
     let mut hits: Vec<Rect> = lv
         .props
         .iter()
         .map(|p| p.rect)
-        .filter(|r| a.contains(r.center()) && r.min.x < cx + R && r.max.x > cx - R)
+        .filter(|r| a.contains(r.center()) && r.min.x < cx + radius && r.max.x > cx - radius)
         .collect();
     hits.sort_by(|p, q| p.min.y.total_cmp(&q.min.y));
     let mut out: Vec<Detour> = Vec::new();
     for h in hits {
-        let x = h.min.x - R - 0.05;
+        let x = h.min.x - radius - 0.05;
         match out.last_mut() {
-            Some(d) if h.min.y < d.y1 + 2.0 * R => {
+            Some(d) if h.min.y < d.y1 + 2.0 * radius => {
                 d.y1 = d.y1.max(h.max.y);
                 d.x = d.x.min(x);
             }
@@ -382,41 +444,81 @@ pub fn detours(lv: &LevelDef) -> Vec<Detour> {
         // 繞行時連同 y 範圍內所有道具（不只擋到中線的）都要避開。
         for p in &lv.props {
             let r = p.rect;
-            if a.contains(r.center()) && r.min.y < d.y1 + R && r.max.y > d.y0 - R {
-                d.x = d.x.min(r.min.x - R - 0.05);
+            if a.contains(r.center()) && r.min.y < d.y1 + radius && r.max.y > d.y0 - radius {
+                d.x = d.x.min(r.min.x - radius - 0.05);
             }
         }
-        d.road = d.x - R < a.min.x;
+        d.road = d.x - radius < a.min.x;
     }
     out
 }
 
-/// 一個路徑點：走到 pos；wait 為 true 時，全知機器人在這裡等後方沒車再走下一段。
+/// 要走到車道上的一段繞行：繞的障礙、這段在車道上要走多遠（公尺）、回到騎樓的 y。
+#[derive(Clone, Copy, Debug)]
+struct RoadLeg {
+    detour: Detour,
+    /// 在車道上要走多遠（公尺）。
+    len: f32,
+    /// 回到騎樓的 y。
+    after: f32,
+}
+
+/// 一個路徑點：走到 pos；wait 有值時，全知機器人在這裡等後方沒車再走下一段。
 #[derive(Clone, Copy, Debug)]
 struct Waypoint {
     pos: V2,
-    wait: Option<Detour>,
+    wait: Option<RoadLeg>,
 }
 
 /// 沿騎樓中線往北，遇到障礙就往路緣外側繞，繞過就回中線，最後走到終點中心。
 /// 要繞到車道上的那幾段，先在騎樓路緣邊（車道外）停一個等待點。
-fn route(lv: &LevelDef) -> Vec<Waypoint> {
+fn route(lv: &LevelDef, radius: f32) -> Vec<Waypoint> {
     let a = arcade(lv);
     let cx = lv.start.x;
-    let edge = a.min.x + R + 0.05;
+    let edge = a.min.x + radius + 0.05;
     let wp = |x: f32, y: f32| Waypoint {
         pos: V2::new(x, y),
         wait: None,
     };
+    let blocked = lv.walk_blocked();
+    // 在 y 這條線上從中線橫移到繞行線，身體會不會碰到障礙（騎樓柱子等）。
+    let sideways_clear = |y: f32, x1: f32| {
+        let (lo, hi) = (cx.min(x1), cx.max(x1));
+        let mut x = lo;
+        while x <= hi + 1e-3 {
+            let c = V2::new(x, y);
+            let hit = blocked.iter().any(|b| {
+                let n = V2::new(c.x.clamp(b.min.x, b.max.x), c.y.clamp(b.min.y, b.max.y));
+                (c - n).len() < radius
+            });
+            if hit {
+                return false;
+            }
+            x += 0.05;
+        }
+        true
+    };
     let mut out = Vec::new();
-    for d in detours(lv) {
-        let before = d.y0 - R - 0.05;
-        let after = d.y1 + R + 0.05;
+    for d in detours_for(lv, radius) {
+        // 橫移的那條線碰到柱子（身體大，柱子和道具之間的縫擠不過去）就提早出去、晚一點回來。
+        let mut before = d.y0 - radius - 0.05;
+        while !sideways_clear(before, d.x) && before > d.y0 - 4.0 {
+            before -= 0.05;
+        }
+        let mut after = d.y1 + radius + 0.05;
+        while !sideways_clear(after, d.x) && after < d.y1 + 4.0 {
+            after += 0.05;
+        }
         out.push(wp(cx, before - 0.6));
         if d.road {
+            let len = 2.0 * (edge - d.x) + (after - before);
             out.push(Waypoint {
                 pos: V2::new(edge, before),
-                wait: Some(d),
+                wait: Some(RoadLeg {
+                    detour: d,
+                    len,
+                    after,
+                }),
             });
         }
         out.push(wp(d.x, before));
@@ -440,14 +542,16 @@ fn walk_to(w: &World, target: V2) -> PedInput {
         turn: angle_diff(FRAC_PI_2, w.ped.yaw),
         forward: d.y * k,
         strafe: d.x * k,
+        ..PedInput::default()
     }
 }
 
 /// 繞行段 d 的車道上，後方 BEHIND 公尺內或旁邊有沒有北上的車。
 /// 只看車身橫向會碰到繞行路線的車；車尾已經過了繞行段終點的不算。
 fn lane_clear(w: &World, d: &Detour) -> bool {
+    let radius = w.ped.profile.radius;
     let a = arcade(w.level());
-    let (lo, hi) = (d.x - R, a.min.x);
+    let (lo, hi) = (d.x - radius, a.min.x);
     !w.vehicles.iter().any(|v| {
         let north = v.route[v.route.len() - 1].y > v.route[0].y;
         let (c, _) = v.pose();
@@ -457,23 +561,45 @@ fn lane_clear(w: &World, d: &Detour) -> bool {
         }
         let front = point_at(&v.route, v.s).0.y;
         let back = point_at(&v.route, v.back_s()).0.y;
-        front > w.ped.pos.y - BEHIND && back < d.y1 + 2.0 * R
+        front > w.ped.pos.y - BEHIND && back < d.y1 + 2.0 * radius
     })
 }
 
-/// 沿路徑點走的機器人；look 為 true 時在等待點等後方沒車才出去繞。
+/// 沿路徑點走的機器人；look 為 true 時在等待點等後方沒車才出去繞。成年人的身寬。
 pub fn walker(lv: &LevelDef, look: bool) -> impl FnMut(&World) -> PedInput + 'static {
-    let points = route(lv);
+    walker_for(lv, look, R)
+}
+
+/// 同 walker，照身體半徑 radius 規劃繞行路線。
+///
+/// 成年人身材的機器人在等待點只看後方 BEHIND 公尺（lane_clear，第 3 關的數字不變）。
+/// 走得比較慢或身體比較寬的（推嬰兒車會壓到機車道、在車道上待得久），連還沒開進畫面的車都躲不掉，
+/// 所以另外用世界的複本照同一條路線預演這段繞行（模擬可重現，預演就是實際會發生的事），
+/// 途中車身離行人都超過 AHEAD_MARGIN 才出去。
+pub fn walker_for(
+    lv: &LevelDef,
+    look: bool,
+    radius: f32,
+) -> impl FnMut(&World) -> PedInput + 'static {
+    let points = route(lv, radius);
     let mut next = 0;
+    let mut tick = 0;
     move |w: &World| {
         while next < points.len() && (points[next].pos - w.ped.pos).len() < 0.05 {
-            if let (true, Some(d)) = (look, points[next].wait)
-                && !lane_clear(w, &d)
-            {
-                return PedInput {
-                    turn: angle_diff(FRAC_PI_2, w.ped.yaw),
-                    ..PedInput::default()
-                };
+            if let (true, Some(leg)) = (look, points[next].wait) {
+                let p = w.ped.profile;
+                let adult_like = p.walk_speed >= Profile::ADULT.walk_speed && p.radius <= R;
+                let clear = lane_clear(w, &leg.detour)
+                    && (adult_like || {
+                        tick += 1;
+                        tick % AHEAD_EVERY == 0 && rehearse(w, &points, next, &leg)
+                    });
+                if !clear {
+                    return PedInput {
+                        turn: angle_diff(FRAC_PI_2, w.ped.yaw),
+                        ..PedInput::default()
+                    };
+                }
             }
             next += 1;
         }
@@ -482,6 +608,40 @@ pub fn walker(lv: &LevelDef, look: bool) -> impl FnMut(&World) -> PedInput + 'st
             None => PedInput::default(),
         }
     }
+}
+
+/// 從等待點 points[at] 出發，用世界的複本照路線預演 leg 這段繞行，直到回到騎樓：
+/// 途中沒被撞、車身離行人都超過 AHEAD_MARGIN 才回 true。
+fn rehearse(w: &World, points: &[Waypoint], at: usize, leg: &RoadLeg) -> bool {
+    let mut sim = w.clone();
+    let a = arcade(w.level());
+    let radius = sim.ped.profile.radius;
+    let mut next = at + 1;
+    let horizon = leg.len / sim.ped.profile.walk_speed + 2.0;
+    for _ in 0..steps(horizon) {
+        while next < points.len() && (points[next].pos - sim.ped.pos).len() < 0.05 {
+            next += 1;
+        }
+        let input = points
+            .get(next)
+            .map(|p| walk_to(&sim, p.pos))
+            .unwrap_or_default();
+        if *sim.step(&input) != Outcome::Running {
+            return matches!(sim.outcome, Outcome::Cleared { .. });
+        }
+        let pos = sim.ped.pos;
+        if sim
+            .vehicles
+            .iter()
+            .any(|v| circle_hits_obb(pos, radius + AHEAD_MARGIN, &v.obb()))
+        {
+            return false;
+        }
+        if pos.y >= leg.after - 0.01 && pos.x - radius >= a.min.x {
+            return true;
+        }
+    }
+    true
 }
 
 // ---- 第 4 關：綠燈秒數過短 ----
