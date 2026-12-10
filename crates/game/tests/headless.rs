@@ -2139,6 +2139,28 @@ fn cleared_r_clicks() {
 }
 
 #[test]
+fn esc_and_cursor_unlock_together_click_once() {
+    // 網頁版：Esc 送到頁面（這一幀要暫停），瀏覽器也同時解除了滑鼠鎖定；下一幀轉換前不能再響一次。
+    let mut app = ui_app();
+    enter_playing(&mut app);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    app.update();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::Escape);
+    }
+    app.world_mut().resource_mut::<CursorLocked>().0 = false;
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    assert_eq!(sfx_count(&mut app, SoundKind::UiMove), 1, "只能響一次");
+}
+
+#[test]
 fn esc_pause_and_esc_back_both_click() {
     let mut app = ui_app();
     enter_playing(&mut app);

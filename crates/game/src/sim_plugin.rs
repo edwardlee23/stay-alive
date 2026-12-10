@@ -254,7 +254,10 @@ fn pause_on_cursor_unlock(
     mut next: ResMut<NextState<AppState>>,
 ) {
     if !locked.0 {
-        ui.write(UiSound::Move);
+        // 同一次 Esc 已經由遊玩中的按鍵處理要求暫停（還沒轉換）時不再響第二次。
+        if !matches!(*next, NextState::Pending(_)) {
+            ui.write(UiSound::Move);
+        }
         next.set(AppState::Paused);
     }
 }
