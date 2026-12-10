@@ -2,6 +2,7 @@
 
 use crate::UiFont;
 use crate::camera::{PlayerCamera, ground_to_world};
+use crate::endless::{GameMode, hud_title};
 use crate::levels::{LevelScoped, LoadedLevel};
 use crate::sim_plugin::{Facts, Round, SimStep, SimWorld};
 use crate::state::AppState;
@@ -26,6 +27,10 @@ struct HudRoot;
 /// HUD 右上的關卡標題，跟 HudRoot 一起顯示或隱藏。
 #[derive(Component)]
 struct LevelTitle;
+
+/// HUD 右上關卡標題的文字。
+#[derive(Component)]
+struct LevelTitleText;
 
 /// HUD 顯示或隱藏時一起切換的實體。
 type HudParts = Or<(With<HudRoot>, With<LevelTitle>)>;
@@ -75,14 +80,37 @@ pub(crate) fn plugin(app: &mut App) {
 pub(crate) fn level_plugin(app: &mut App) {
     app.add_systems(
         Update,
-        spawn_level_title
-            .run_if(resource_changed::<LoadedLevel>)
+        (
+            spawn_level_title.run_if(resource_changed::<LoadedLevel>),
+            // 關卡沒換也要更新：無盡生存的天數與去回程每一段都變，換模式時同一關的標題也不同。
+            refresh_level_title.run_if(resource_changed::<Round>),
+        )
+            .chain()
             .before(show_hud),
     );
 }
 
+/// 開新一局時把關卡標題換成目前模式與關卡的文字。
+fn refresh_level_title(
+    world: Res<SimWorld>,
+    mode: Res<GameMode>,
+    mut titles: Query<&mut Text, With<LevelTitleText>>,
+) {
+    let s = hud_title(&mode, &world.0);
+    for mut t in &mut titles {
+        if t.0 != s {
+            t.0.clone_from(&s);
+        }
+    }
+}
+
 /// 右上的關卡標題：依目前關卡產生，換關時重建。
-fn spawn_level_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWorld>) {
+fn spawn_level_title(
+    mut commands: Commands,
+    font: Res<UiFont>,
+    world: Res<SimWorld>,
+    mode: Res<GameMode>,
+) {
     commands
         .spawn((
             LevelScoped,
@@ -98,7 +126,8 @@ fn spawn_level_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWo
             Visibility::Hidden,
         ))
         .with_child((
-            Text::new(world.0.level().title.clone()),
+            LevelTitleText,
+            Text::new(hud_title(&mode, &world.0)),
             font.at(22.0),
             TextColor(Color::WHITE),
         ));

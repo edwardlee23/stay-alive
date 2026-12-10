@@ -5,7 +5,7 @@
 
 在台灣過馬路求生的 3D 第一人稱遊戲。用真實的事故型態與統計數據推廣交通安全，也諷刺「行人地獄」的現況。以 Rust 與 [Bevy](https://bevy.org) 開發。
 
-> 開發中。目前有關卡模式第 1–6 關；無盡生存與劇情模式在後續階段。
+> 開發中。目前有關卡模式第 1–6 關與無盡生存；劇情模式在後續階段。
 
 ## 遊戲內容
 
@@ -36,8 +36,9 @@
 | WASD | 移動 |
 | 滑鼠、Q／E | 轉頭（網頁版先點畫面鎖定游標） |
 | Esc | 暫停 |
-| Enter | 標題畫面進選關、開始；過關後進下一關，死亡後重玩 |
+| Enter | 標題畫面進選關、開始；過關後進下一關，死亡後重玩；無盡生存過關後走下一段，死亡後從第 1 天重來 |
 | R | 過關後重玩同一關 |
+| E | 標題畫面開始無盡生存（破完全部關卡後解鎖） |
 | 數字鍵 | 選關畫面直接開該編號的關卡 |
 | I | 標題畫面開「關於數據」，列出遊戲用到的每筆數據與來源 |
 
@@ -53,7 +54,7 @@
 
 Windows、Linux 執行檔：到 [Releases](https://github.com/edwardlee23/stay-alive/releases) 下載最新版的 `stay-alive-v<版號>-windows-x64.zip` 或 `stay-alive-v<版號>-linux-x64.tar.gz`，解開後執行資料夾裡的 `stay-alive.exe`（Windows）或 `stay-alive`（Linux）。執行檔要和同資料夾的 `assets/` 放在一起，3D 模型從那裡讀。這個平台依賴圖中每個 Rust crate（含建置期依賴）的授權列在同資料夾的 `THIRD_PARTY_LICENSES.txt`。Linux 版在 Ubuntu 24.04 建置，需要 glibc 2.39 以上（Ubuntu 24.04、Debian 13、Fedora 40 以後），以及 ALSA、udev、Wayland 或 X11 的執行函式庫（一般桌面發行版都有）。
 
-進度（過過的關卡、無盡生存最佳紀錄）存在本機：Windows 是 `%APPDATA%\stay-alive\progress.ron`，其他平台是 `$XDG_DATA_HOME/stay-alive/progress.ron`（沒設 `XDG_DATA_HOME` 時是 `~/.local/share/stay-alive/progress.ron`）；網頁版存在瀏覽器的 localStorage（鍵 `stay-alive.progress`），隱私模式下關掉所有隱私視窗後就沒了。破完全部關卡後，標題畫面會顯示無盡生存的入口。
+進度（過過的關卡、無盡生存最佳紀錄）存在本機：Windows 是 `%APPDATA%\stay-alive\progress.ron`，其他平台是 `$XDG_DATA_HOME/stay-alive/progress.ron`（沒設 `XDG_DATA_HOME` 時是 `~/.local/share/stay-alive/progress.ron`）；網頁版存在瀏覽器的 localStorage（鍵 `stay-alive.progress`），隱私模式下關掉所有隱私視窗後就沒了。破完全部關卡後，在標題畫面按 E 開始無盡生存：每天從家走到便利商店（去程）再走回家（回程），每段是一個關卡的路口；前幾天車流一天比一天密、快、不讓人，第 9 天起封頂；被撞時結算你平安到家了幾天，最佳紀錄也存在本機。
 
 ## 開發
 

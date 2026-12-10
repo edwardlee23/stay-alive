@@ -86,6 +86,7 @@ crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
 crates/game/src/save.rs         SaveStore、ProgressRes：存檔讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
+crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死亡按鍵、最佳紀錄、HUD 與畫面文字
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
 crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
@@ -121,4 +122,5 @@ web/index.html                  wasm 載入頁
 
 - 第 1 階段：PR #1 骨架完成。PR #2 核心與第 1 關「右轉車不停讓」完成。
 - 第 2 階段完成：PR #3、#4、#5 已合併（第 2–6 關、選關、關於數據）。
-- 第 3–5 階段：未開始。
+- 第 3 階段完成：PR #36（存檔與解鎖）、#37（無盡生存 core）、#39（無盡生存遊玩）已合併。
+- 第 4–5 階段：未開始。

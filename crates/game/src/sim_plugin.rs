@@ -1,5 +1,6 @@
 //! 模擬層：持有 core 的 World，依 Bevy 的時間推進，切換死亡、過關與暫停。只放邏輯，不碰渲染。
 
+use crate::endless::GameMode;
 use crate::levels::{self, CurrentLevel, LevelScoped, LoadedLevel};
 use crate::state::AppState;
 use bevy::prelude::*;
@@ -54,7 +55,12 @@ impl Plugin for SimPlugin {
             .init_resource::<Round>()
             .insert_resource(SimWorld(new_world(0, 0)))
             .insert_resource(Facts(book))
-            .add_plugins((levels::plugin, crate::about::plugin, crate::save::plugin))
+            .add_plugins((
+                levels::plugin,
+                crate::about::plugin,
+                crate::save::plugin,
+                crate::endless::plugin,
+            ))
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(
                 PreUpdate,
@@ -94,22 +100,29 @@ pub fn new_world(level: usize, attempt: u64) -> World {
 }
 
 /// 開新的一局；關卡換了就移除舊關卡的實體，畫面層看到 LoadedLevel 改變會依新關卡重建。
+/// 關卡模式玩選的那一關；無盡生存玩這一段的關卡，套上當天難度。
+#[allow(clippy::too_many_arguments)]
 fn start_new_round(
     mut commands: Commands,
     mut world: ResMut<SimWorld>,
     mut input: ResMut<PedInputRes>,
     mut round: ResMut<Round>,
     current: Res<CurrentLevel>,
+    mode: Res<GameMode>,
     mut loaded: ResMut<LoadedLevel>,
     scoped: Query<Entity, With<LevelScoped>>,
 ) {
-    if loaded.0 != current.0 {
+    let (index, new) = match *mode {
+        GameMode::Levels => (current.0, new_world(current.0, round.0)),
+        GameMode::Endless(run) => (run.level_index(), run.world()),
+    };
+    if loaded.0 != index {
         for e in &scoped {
             commands.entity(e).despawn();
         }
-        loaded.0 = current.0;
+        loaded.0 = index;
     }
-    world.0 = new_world(current.0, round.0);
+    world.0 = new;
     round.0 += 1;
     input.0 = PedInput::default();
 }

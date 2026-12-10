@@ -1,5 +1,6 @@
 //! 關卡切換：目前選的關卡、選關畫面與結束畫面的按鍵，以及換關時要重建的關卡實體。只放邏輯，不碰渲染。
 
+use crate::endless::is_levels;
 use crate::state::AppState;
 use bevy::prelude::*;
 use stay_alive_core::level::{level_count, level_index_for_number};
@@ -38,8 +39,11 @@ pub(crate) fn plugin(app: &mut App) {
             (
                 title_keys.run_if(in_state(AppState::Title)),
                 select_keys.run_if(in_state(AppState::LevelSelect)),
-                dead_keys.run_if(in_state(AppState::Dead)),
-                cleared_keys.run_if(in_state(AppState::Cleared)),
+                // 無盡生存的死亡與過關按鍵在 endless 外掛。
+                dead_keys.run_if(in_state(AppState::Dead)).run_if(is_levels),
+                cleared_keys
+                    .run_if(in_state(AppState::Cleared))
+                    .run_if(is_levels),
             ),
         );
 }
@@ -49,11 +53,11 @@ pub fn has_next_level(current: usize) -> bool {
     current + 1 < level_count()
 }
 
-fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
+pub(crate) fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
 }
 
-fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
+pub(crate) fn title_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
     if enter_pressed(&keys) {
         next.set(AppState::LevelSelect);
     }
