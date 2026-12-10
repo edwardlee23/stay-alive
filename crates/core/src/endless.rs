@@ -78,11 +78,11 @@ pub struct Run {
 }
 
 /// 把這一輪的種子、天數與段混成一個 64 位元值（splitmix64 的收尾），同樣輸入永遠同樣輸出。
-fn mix(seed: u64, day: u32, leg: Leg, salt: u64) -> u64 {
+fn mix(seed: u64, day: u32, leg: Leg, constant: u64) -> u64 {
     let mut z = seed
         ^ (day as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (leg.bit() + 1).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-        ^ salt;
+        ^ constant;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
