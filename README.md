@@ -51,7 +51,7 @@
 
 網頁版：https://edwardlee23.github.io/stay-alive/ （每個 PR 的預覽在 `pr-<編號>/`）。
 
-Windows、Linux 執行檔：到 [Releases](https://github.com/edwardlee23/stay-alive/releases) 下載最新版的 `stay-alive-v<版號>-windows-x64.zip` 或 `stay-alive-v<版號>-linux-x64.tar.gz`，解開後執行資料夾裡的 `stay-alive.exe`（Windows）或 `stay-alive`（Linux）。執行檔要和同資料夾的 `assets/` 放在一起，3D 模型從那裡讀。執行檔用到的第三方 Rust crate 授權列在同資料夾的 `THIRD_PARTY_LICENSES.txt`。Linux 版在 Ubuntu 24.04 建置，需要 glibc 2.39 以上（Ubuntu 24.04、Debian 13、Fedora 40 以後），以及 ALSA、udev、Wayland 或 X11 的執行函式庫（一般桌面發行版都有）。
+Windows、Linux 執行檔：到 [Releases](https://github.com/edwardlee23/stay-alive/releases) 下載最新版的 `stay-alive-v<版號>-windows-x64.zip` 或 `stay-alive-v<版號>-linux-x64.tar.gz`，解開後執行資料夾裡的 `stay-alive.exe`（Windows）或 `stay-alive`（Linux）。執行檔要和同資料夾的 `assets/` 放在一起，3D 模型從那裡讀。這個平台依賴圖中每個 Rust crate（含建置期依賴）的授權列在同資料夾的 `THIRD_PARTY_LICENSES.txt`。Linux 版在 Ubuntu 24.04 建置，需要 glibc 2.39 以上（Ubuntu 24.04、Debian 13、Fedora 40 以後），以及 ALSA、udev、Wayland 或 X11 的執行函式庫（一般桌面發行版都有）。
 
 ## 開發
 
