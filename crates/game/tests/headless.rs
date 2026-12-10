@@ -6,8 +6,8 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, LevelScenePlugin, LevelScoped,
-    LoadedLevel, PedInputRes, PedSignalPost, Round, SimPlugin, SimWorld, VehicleTag, about_pages,
-    vehicles_plugin, yaw_to_rotation,
+    LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin, SimWorld,
+    VehicleTag, about_pages, screens_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, level_number_at, load_level_at};
@@ -16,6 +16,8 @@ use std::time::Duration;
 
 fn app() -> App {
     let mut app = App::new();
+    // 測試不碰玩家真正的存檔。
+    app.insert_resource(SaveStore::Memory);
     app.add_plugins((MinimalPlugins, StatesPlugin, SimPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
             DT,
@@ -212,6 +214,75 @@ fn clearing_advances_to_next_level() {
     assert_eq!(app.world().resource::<SimWorld>().0.level().id, id);
 }
 
+/// 把行人放進終點，幾步內進入過關狀態。
+fn clear_current(app: &mut App) {
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let goal = world.0.level().goal.center();
+        world.0.ped.pos = goal;
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(app), AppState::Cleared);
+}
+
+#[test]
+fn clearing_level_records_progress() {
+    let mut app = app();
+    assert!(app.world().resource::<ProgressRes>().0.cleared.is_empty());
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    let progress = &app.world().resource::<ProgressRes>().0;
+    assert!(
+        progress.cleared.contains("01-right-turn"),
+        "{:?}",
+        progress.cleared
+    );
+}
+
+/// 標題畫面的無盡生存提示要跟著解鎖狀態變。
+#[test]
+fn title_shows_lock_state() {
+    const LOCKED: &str = "無盡生存：破完全部關卡後解鎖";
+    const HINT: &str = "E 無盡生存";
+    let mut app = scene_app();
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    // 外掛加在第一次狀態轉換之後：重進一次標題，讓標題畫面重建。
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == LOCKED), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == HINT), "{texts:?}");
+
+    // 全部關卡都過過之後重進標題。
+    {
+        let mut progress = app.world_mut().resource_mut::<ProgressRes>();
+        for i in 0..level_count() {
+            progress.0.mark_cleared(&load_level_at(i).unwrap().id);
+        }
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == HINT), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == LOCKED), "{texts:?}");
+}
+
+fn all_texts(app: &mut App) -> Vec<String> {
+    let w = app.world_mut();
+    w.query::<&Text>().iter(w).map(|t| t.0.clone()).collect()
+}
+
 #[test]
 fn death_enter_retries_same_level() {
     let mut app = app();
@@ -259,6 +330,7 @@ fn scene_app() -> App {
 /// 帶場景的無頭 App；給 Some(i) 時開機就直接建第 i 個關卡，不經過換關。
 fn scene_app_at(level: Option<usize>) -> App {
     let mut app = App::new();
+    app.insert_resource(SaveStore::Memory);
     app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
