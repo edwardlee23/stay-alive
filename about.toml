@@ -1,0 +1,17 @@
+# cargo-about 設定：產生發佈壓縮檔裡的 THIRD_PARTY_LICENSES（見 AGENTS.md 的發佈步驟）。
+# accepted 是允許的授權清單；依賴的授權表達式無法只用這些授權滿足時，cargo-about 失敗，發佈也跟著失敗。
+# 只列目前依賴真的用到的授權，新依賴帶來新授權時先確認能接受再加進來。
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# 只算原生發佈的兩個平台；release.yml 再用 --target 只取該平台實際編進的依賴。
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+# dev-dependencies 不編進執行檔。
+ignore-dev-dependencies = true
