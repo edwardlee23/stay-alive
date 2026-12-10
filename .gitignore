@@ -30,6 +30,9 @@ rustc-ice-*.txt
 .env
 .dev.vars
 
+# 發佈時由 cargo-about 產生的第三方授權聲明
+/THIRD_PARTY_LICENSES.txt
+
 # 網頁版建置產物
 /web/pkg/
 /dist/

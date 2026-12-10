@@ -1,13 +1,13 @@
 name: Release
 
 # 推 v* tag：完整本機檢查 → 建 Windows、Linux 執行檔 → 用 GITHUB_TOKEN 建 GitHub Release。
-# 改到這個檔案的 PR：同樣檢查與建置、上傳 artifact（保留 1 天）驗證打包，不發佈。
+# 改到這個檔案或 about.toml、about.hbs 的 PR：同樣檢查與建置、上傳 artifact（保留 1 天）驗證打包，不發佈。
 # （workflow_dispatch 要等檔案進了 main 才能從分支觸發，所以 PR 用 paths 過濾來跑。）
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "about.toml", "about.hbs"]
 
 concurrency:
   group: release-${{ github.ref }}
@@ -57,8 +57,10 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
+            target: x86_64-pc-windows-msvc
           - os: ubuntu-24.04
             platform: linux-x64
+            target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     # release 建置沒有快取時比 dev 久，留足空間。
     timeout-minutes: 90
@@ -72,6 +74,15 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked -p stay-alive
+      # 第三方 crate 授權聲明：cargo-about 依 Cargo.lock 與 about.toml 的允許清單，
+      # 只取這個平台執行檔編進的依賴（不含 dev-dependencies）。授權不在允許清單就失敗，不打包也不發佈。
+      - name: 安裝 cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - name: 產生 THIRD_PARTY_LICENSES.txt
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo about generate -m crates/game/Cargo.toml --locked --fail --target "$TARGET" -o THIRD_PARTY_LICENSES.txt about.hbs
       # 字型、關卡、數據已編進執行檔，但 Kenney 模型由 Bevy 的 AssetServer 在執行時讀
       # 執行檔旁的 assets/，所以整個 assets/（含各素材的授權檔）一起打包。
       - name: 打包
@@ -82,7 +93,7 @@ jobs:
         run: |
           name="stay-alive-$LABEL-$PLATFORM"
           mkdir -p "pkg/$name" out
-          cp -R assets LICENSE ASSETS.md README.md "pkg/$name/"
+          cp -R assets LICENSE ASSETS.md README.md THIRD_PARTY_LICENSES.txt "pkg/$name/"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp target/release/stay-alive.exe "pkg/$name/"
             (cd pkg && 7z a -tzip "../out/$name.zip" "$name")
