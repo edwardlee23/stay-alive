@@ -70,7 +70,8 @@ crates/core/src/vision.rs       視野錐與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭
 crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
-crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、run_robot、tally（各測試以 #[path] 引入）
+crates/core/src/endless.rs      無盡生存：逐日難度（只調車流）、每天去程與回程挑關
+crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、各關全知機器人與 policy_for、run_robot、tally（各測試以 #[path] 引入）
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/core/tests/level2.rs     第 2 關（左轉車）整合測試
 crates/core/tests/level3.rs     第 3 關（騎樓被佔）整合測試
@@ -78,6 +79,7 @@ crates/core/tests/level4.rs     第 4 關（綠燈秒數過短）整合測試
 crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/level6.rs     第 6 關（大車轉彎：內輪差與死角）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
+crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數

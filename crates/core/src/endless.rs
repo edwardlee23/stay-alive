@@ -10,16 +10,16 @@ use crate::sim::World;
 
 /// 車流間隔倍率每天減少多少。
 const INTERVAL_STEP: f32 = 0.05;
-/// 車流間隔倍率的下限（封頂）。
-pub const INTERVAL_CAP: f32 = 0.6;
+/// 車流間隔倍率的下限（封頂，第 5 天起）。計畫原訂 0.6，封頂難度下全知機器人過不了，放寬到 0.8。
+pub const INTERVAL_CAP: f32 = 0.8;
 /// 禮讓機率倍率每天減少多少。
 const YIELD_STEP: f32 = 0.05;
-/// 禮讓機率倍率的下限（封頂）。
-pub const YIELD_CAP: f32 = 0.5;
+/// 禮讓機率倍率的下限（封頂，第 7 天起）。計畫原訂 0.5，放寬到 0.7。
+pub const YIELD_CAP: f32 = 0.7;
 /// 車速倍率每天增加多少。
 const SPEED_STEP: f32 = 0.02;
-/// 車速倍率的上限（封頂）。
-pub const SPEED_CAP: f32 = 1.2;
+/// 車速倍率的上限（封頂，第 9 天起）。計畫原訂 1.2，放寬到 1.15。
+pub const SPEED_CAP: f32 = 1.15;
 
 /// 一天的難度，三個欄位都是乘在關卡原值上的倍率。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,21 +184,26 @@ mod tests {
             assert!(b.speed >= a.speed, "第 {day} 天之後車速變慢");
         }
         assert!(
-            (difficulty(9).interval - 0.6).abs() < EPS,
+            (difficulty(5).interval - 0.8).abs() < EPS,
+            "{:?}",
+            difficulty(5)
+        );
+        assert!(
+            (difficulty(7).yield_chance - 0.7).abs() < EPS,
+            "{:?}",
+            difficulty(7)
+        );
+        assert!(
+            (difficulty(9).speed - 1.15).abs() < EPS,
             "{:?}",
             difficulty(9)
         );
         assert!(
-            (difficulty(11).yield_chance - 0.5).abs() < EPS,
-            "{:?}",
-            difficulty(11)
+            (difficulty(8).speed - 1.14).abs() < EPS,
+            "封頂前照公式：{:?}",
+            difficulty(8)
         );
-        assert!(
-            (difficulty(11).speed - 1.2).abs() < EPS,
-            "{:?}",
-            difficulty(11)
-        );
-        assert!(close(difficulty(40), difficulty(11)), "第 11 天起封頂");
+        assert!(close(difficulty(40), difficulty(9)), "第 9 天起封頂");
     }
 
     #[test]

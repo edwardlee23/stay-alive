@@ -2,14 +2,14 @@
 mod robots;
 
 use robots::{
-    ROBOT_SEEDS, assert_death_rate, assert_robot_clears, forward_only, run_robot, steps, tally,
-    walk_on_green,
+    BusWaiter, ROBOT_SEEDS, assert_death_rate, assert_robot_clears, behind_curb, forward_only,
+    run_robot, steps, tally, walk_on_green,
 };
 use stay_alive_core::death::DeathKind;
-use stay_alive_core::geom::{Rect, V2, angle_diff, obb_hits_rect};
+use stay_alive_core::geom::{Rect, V2, obb_hits_rect};
 use stay_alive_core::level::{LEVEL6_RON, LevelDef, VehicleKind, load_level};
 use stay_alive_core::pedestrian::{PedInput, Profile};
-use stay_alive_core::signal::{CarLight, PedLight};
+use stay_alive_core::signal::CarLight;
 use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::{Vehicle, VehicleCtx, point_at, route_len};
 
@@ -23,11 +23,6 @@ fn se_sidewalk(lv: &LevelDef) -> Rect {
         .iter()
         .find(|s| s.contains(lv.start))
         .expect("起點應該在人行道上")
-}
-
-/// 起點正北方、離斑馬線那側路緣 d 公尺的人行道上一點。
-fn behind_curb(lv: &LevelDef, d: f32) -> V2 {
-    V2::new(lv.start.x, lv.crosswalks[0].min.y - d)
 }
 
 /// 行人一開局就站在 pos 不動，最多 secs 秒。
@@ -192,8 +187,6 @@ fn standing_back_is_safe() {
     }
 }
 
-/// 等候點：起點正北方、離路緣 2 公尺。
-const WAIT_BACK: f32 = 2.0;
 /// 暖機後的過關時限（秒）。
 const LIMIT: f32 = 300.0;
 
@@ -204,62 +197,14 @@ struct Run {
     waited_for_bus: bool,
 }
 
-/// 全知機器人：先走到等候點；行人燈是綠燈（不閃），而且同路線的右轉車
-/// （大客車、汽車、機車）都已經完全通過斑馬線或還沒出現，才往北走到終點中心。
+/// 全知機器人（見 robots::BusWaiter）玩一局第 6 關。
 fn robot_plays(seed: u64) -> Run {
     let lv = level6();
-    let cw = lv.crosswalks[0];
-    let turn_route = lv
-        .spawners
-        .iter()
-        .find(|sp| sp.kind == VehicleKind::Bus)
-        .unwrap()
-        .route
-        .clone();
-    // 右轉路線離開斑馬線（含外擴 1 公尺）的位置。
-    let zone = cw.expand(1.0);
-    let len = route_len(&turn_route);
-    let mut exit = 0.0;
-    let mut s = 0.0;
-    while s <= len {
-        if zone.contains(point_at(&turn_route, s).0) {
-            exit = s;
-        }
-        s += 0.25;
-    }
-    let wait = behind_curb(&lv, WAIT_BACK);
-    let goal = lv.goal.center();
-    let mut started = false;
-    let mut waited_for_bus = false;
-    let mut policy = |w: &World| {
-        let target = if started { goal } else { wait };
-        let mut input = PedInput::default();
-        let at_wait = (w.ped.pos - wait).len() < 0.1;
-        if !started && at_wait {
-            // 只在綠燈（不閃）時出發。
-            let green = w.ped_light() == PedLight::Green;
-            let pending: Vec<&Vehicle> = w
-                .vehicles
-                .iter()
-                .filter(|v| v.route == turn_route && v.back_s() < exit)
-                .collect();
-            if green && !pending.is_empty() && pending.iter().any(|v| v.kind == VehicleKind::Bus) {
-                waited_for_bus = true;
-            }
-            started = green && pending.is_empty();
-            return input;
-        }
-        let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
-        input.turn = turn;
-        if turn.abs() < 0.05 && (started || !at_wait) {
-            input.forward = 1.0;
-        }
-        input
-    };
-    let outcome = run_robot(&lv, seed, &mut policy, LIMIT);
+    let mut bot = BusWaiter::new(&lv);
+    let outcome = run_robot(&lv, seed, &mut |w| bot.input(w), LIMIT);
     Run {
         outcome,
-        waited_for_bus,
+        waited_for_bus: bot.waited_for_bus,
     }
 }
 

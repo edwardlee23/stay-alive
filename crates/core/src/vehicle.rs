@@ -8,8 +8,10 @@ use crate::signal::CarLight;
 const ACCEL: f32 = 3.0;
 /// 最大減速度（公尺/秒²）。
 pub const MAX_DECEL: f32 = 6.0;
-/// 號誌：離停止線多近才開始考慮停（公尺）。
+/// 號誌：離停止線多近才開始考慮停（公尺）；車速快到煞車距離更長時，改看煞車距離加 SIGNAL_MARGIN。
 const SIGNAL_LOOKAHEAD: f32 = 20.0;
+/// 號誌：快車的考慮距離比煞車距離多留多少（公尺）。15 m/s 以下的車仍是 SIGNAL_LOOKAHEAD。
+const SIGNAL_MARGIN: f32 = 1.0;
 /// 黃燈：已經在煞車的車，判斷「停不住」時多給的容差（公尺），避免先煞再加速。
 const YELLOW_HYSTERESIS: f32 = 0.5;
 /// 禮讓：往前看多遠有沒有進入斑馬線（公尺）。
@@ -212,13 +214,15 @@ impl Vehicle {
     fn signal_stop(&self, light: CarLight) -> Option<f32> {
         // gap = 0 表示已停在線上，仍要等。
         let gap = self.stop_line - self.s;
-        if light == CarLight::Green || !(0.0..SIGNAL_LOOKAHEAD).contains(&gap) {
+        let stopping = self.speed * self.speed / (2.0 * MAX_DECEL);
+        let lookahead = SIGNAL_LOOKAHEAD.max(stopping + SIGNAL_MARGIN);
+        if light == CarLight::Green || !(0.0..lookahead).contains(&gap) {
             return None;
         }
         if light == CarLight::Yellow {
             // 以最大減速度也停不住就通過；已在煞車的車放寬一點，才不會先煞再加速。
             let slack = if self.braking { YELLOW_HYSTERESIS } else { 0.0 };
-            if self.speed * self.speed / (2.0 * MAX_DECEL) > gap + slack {
+            if stopping > gap + slack {
                 return None;
             }
         }
@@ -418,6 +422,26 @@ mod tests {
         let mut v = car(true, 25.0);
         run(&mut v, 10.0, &ctx, |_| {});
         assert!((24.8..=25.1).contains(&v.s), "s = {}", v.s);
+    }
+
+    /// 車速快到煞車距離超過 SIGNAL_LOOKAHEAD（18 m/s 要 27 公尺）時，紅燈也要提早煞、停在停止線上，
+    /// 不能衝過停止線再加速闖紅燈（無盡生存加快車速後的回歸）。
+    #[test]
+    fn fast_car_stops_at_red() {
+        let ctx = VehicleCtx {
+            light: CarLight::Red,
+            ped_pos: V2::new(500.0, 500.0),
+            ped_has_right_of_way: true,
+            crosswalks: &[],
+            leader_back: None,
+        };
+        let mut v = car(true, 50.0);
+        v.cruise = 18.0;
+        v.speed = 18.0;
+        run(&mut v, 10.0, &ctx, |v| {
+            assert!(v.s <= 50.1, "衝過停止線：s = {}", v.s);
+        });
+        assert!((49.8..=50.1).contains(&v.s), "s = {}", v.s);
     }
 
     #[test]
