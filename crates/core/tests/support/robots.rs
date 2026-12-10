@@ -449,7 +449,7 @@ pub fn detours_for(lv: &LevelDef, radius: f32) -> Vec<Detour> {
     out
 }
 
-/// 要走到車道上的一段繞行：繞的障礙、這段在車道上要走多遠（公尺）、回到騎樓的 y。
+/// 要走到車道上的一段繞行：繞的障礙與回到騎樓的 y。
 #[derive(Clone, Copy, Debug)]
 struct RoadLeg {
     detour: Detour,
@@ -535,7 +535,7 @@ fn walk_to(w: &World, target: V2) -> PedInput {
     }
 }
 
-/// 繞行段 d 的車道上，後方 BEHIND 公尺內或旁邊有沒有北上的車。
+/// 繞行段的車道上有沒有會撞到的北上車：成年人身材看後方 BEHIND 公尺；走得較慢或較寬的看整條車道上看得見的北上車，到回騎樓的 y 為止。
 /// 只看車身橫向會碰到繞行路線的車；車尾已經過了繞行段終點的不算。
 fn lane_clear(w: &World, leg: &RoadLeg) -> bool {
     let d = &leg.detour;
