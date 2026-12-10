@@ -865,3 +865,31 @@ fn first_run_seed_depends_on_time() {
         "開機後第一輪不該永遠同一套"
     );
 }
+
+/// 在死亡畫面就按著 E、按 Esc 回標題後才放開：不是在標題按的 E，不能開始無盡生存。
+#[test]
+fn e_held_from_death_screen_does_not_start_endless() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    die_under_car(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyE);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyE);
+    for _ in 0..3 {
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+    }
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(mode(&app), GameMode::Levels);
+}

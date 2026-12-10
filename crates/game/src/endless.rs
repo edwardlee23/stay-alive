@@ -22,7 +22,9 @@ pub enum GameMode {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<GameMode>()
+        .init_resource::<TitleEPressed>()
         .add_systems(OnEnter(AppState::Title), back_to_levels)
+        .add_systems(OnExit(AppState::Title), forget_title_e)
         .add_systems(OnEnter(AppState::Dead), record_death.run_if(is_endless))
         .add_systems(OnEnter(AppState::Cleared), finish_leg.run_if(is_endless))
         .add_systems(
@@ -55,10 +57,9 @@ fn run_seed(round: &Round, time: &Time<Real>) -> u64 {
     new_seed(round.0 ^ (time.elapsed().as_nanos() as u64).rotate_left(32))
 }
 
-/// splitmix64 的收尾，讓相近的輸入得到差很多的種子。
-fn new_seed(round: u64) -> u64 {
-    // splitmix64 的收尾，讓相鄰的局數得到差很多的種子。
-    let mut z = round.wrapping_add(0x9E37_79B9_7F4A_7C15);
+/// splitmix64 的收尾，讓相近的輸入得到差很多的種子。input 是 run_seed 把 Round 與時間混好的值。
+fn new_seed(input: u64) -> u64 {
+    let mut z = input.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
@@ -69,17 +70,33 @@ fn back_to_levels(mut mode: ResMut<GameMode>) {
     mode.set_if_neq(GameMode::Levels);
 }
 
+/// E 是不是在標題畫面按下的；離開標題時清掉。
+#[derive(Resource, Default)]
+struct TitleEPressed(bool);
+
+fn forget_title_e(mut pressed: ResMut<TitleEPressed>) {
+    pressed.0 = false;
+}
+
 /// 標題畫面放開 E：解鎖了才開新的一輪，從第 1 天去程開始；沒解鎖沒反應。
 /// E 在遊戲中是右轉頭，按下就開始的話，還按著的 E 會讓開局就轉向，所以等放開才開始。
+/// 只認在標題畫面按下的 E：在死亡或過關畫面就按著、回標題後才放開的不算。
 fn title_endless_key(
     keys: Res<ButtonInput<KeyCode>>,
+    mut pressed: ResMut<TitleEPressed>,
     progress: Res<ProgressRes>,
     round: Res<Round>,
     time: Res<Time<Real>>,
     mut mode: ResMut<GameMode>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if keys.just_released(KeyCode::KeyE) && progress.0.endless_unlocked() {
+    if keys.just_pressed(KeyCode::KeyE) {
+        pressed.0 = true;
+    }
+    if keys.just_released(KeyCode::KeyE)
+        && std::mem::take(&mut pressed.0)
+        && progress.0.endless_unlocked()
+    {
         *mode = GameMode::Endless(Run::new(run_seed(&round, &time)));
         next.set(AppState::Playing);
     }
