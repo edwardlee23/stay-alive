@@ -10,15 +10,15 @@ use crate::sim::World;
 
 /// 車流間隔倍率每天減少多少。
 const INTERVAL_STEP: f32 = 0.05;
-/// 車流間隔倍率的下限（封頂，第 5 天起）。計畫原訂 0.6，封頂難度下全知機器人過不了，放寬到 0.8。
+/// 車流間隔倍率的下限（封頂，第 5 天起）。計畫初稿 0.6，封頂難度下全知機器人過不了，放寬到 0.8。
 pub const INTERVAL_CAP: f32 = 0.8;
 /// 禮讓機率倍率每天減少多少。
 const YIELD_STEP: f32 = 0.05;
-/// 禮讓機率倍率的下限（封頂，第 7 天起）。計畫原訂 0.5，放寬到 0.7。
+/// 禮讓機率倍率的下限（封頂，第 7 天起）。計畫初稿 0.5，放寬到 0.7。
 pub const YIELD_CAP: f32 = 0.7;
 /// 車速倍率每天增加多少。
 const SPEED_STEP: f32 = 0.02;
-/// 車速倍率的上限（封頂，第 9 天起）。計畫原訂 1.2，放寬到 1.15。
+/// 車速倍率的上限（封頂，第 9 天起）。計畫初稿 1.2，放寬到 1.15。
 pub const SPEED_CAP: f32 = 1.15;
 
 /// 一天的難度，三個欄位都是乘在關卡原值上的倍率。
@@ -78,20 +78,20 @@ pub struct Run {
 }
 
 /// 把這一輪的種子、天數與段混成一個 64 位元值（splitmix64 的收尾），同樣輸入永遠同樣輸出。
-fn mix(seed: u64, day: u32, leg: Leg, salt: u64) -> u64 {
+fn mix(seed: u64, day: u32, leg: Leg, constant: u64) -> u64 {
     let mut z = seed
         ^ (day as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (leg.bit() + 1).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-        ^ salt;
+        ^ constant;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
 
-/// 挑關卡用的鹽。
-const PICK_SALT: u64 = 0x5049_434B;
-/// 關卡亂數種子用的鹽。
-const WORLD_SALT: u64 = 0x0057_4F52_4C44;
+/// 挑關卡的混合常數（不是密碼學用途）。
+const PICK_MIX: u64 = 0x5049_434B;
+/// 關卡亂數種子的混合常數（不是密碼學用途）。
+const WORLD_MIX: u64 = 0x0057_4F52_4C44;
 
 impl Run {
     /// 新的一輪：第 1 天去程。
@@ -113,7 +113,7 @@ impl Run {
         for d in 1..=day {
             for leg in [Leg::Outbound, Leg::Return] {
                 let mut i =
-                    (Rng::new(mix(self.seed, d, leg, PICK_SALT)).next_u64() % n as u64) as usize;
+                    (Rng::new(mix(self.seed, d, leg, PICK_MIX)).next_u64() % n as u64) as usize;
                 if prev == Some(i) {
                     i = (i + 1) % n;
                 }
@@ -129,7 +129,7 @@ impl Run {
     /// 這一段的世界：載入 level_index 那一關，亂數種子混入這一段，套上當天難度。
     pub fn world(&self) -> World {
         let mut level = load_level_at(self.level_index()).expect("內建關卡應該都能載入");
-        level.seed ^= mix(self.seed, self.day, self.leg, WORLD_SALT);
+        level.seed ^= mix(self.seed, self.day, self.leg, WORLD_MIX);
         apply(&mut level, difficulty(self.day));
         World::new(level, Profile::ADULT)
     }
