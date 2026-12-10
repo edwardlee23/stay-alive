@@ -1,7 +1,7 @@
 #[path = "support/robots.rs"]
 mod robots;
 
-use robots::{Policy, run_robot, tally};
+use robots::{Policy, ROBOT_SEEDS, assert_death_rate, assert_robot_clears, run_robot, tally};
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::geom::{Rect, V2, angle_diff};
 use stay_alive_core::level::{LEVEL3_RON, LevelDef, load_level};
@@ -199,16 +199,10 @@ fn arcade_has_road_detours() {
 #[test]
 fn level3_is_winnable_for_many_seeds() {
     let lv = level3();
-    let mut failed = Vec::new();
-    for seed in 1..=100 {
-        let mut bot = walker(&lv, true);
-        let outcome = run_robot(&lv, seed, &mut bot, LIMIT);
-        eprintln!("seed {seed}: {outcome:?}");
-        if !matches!(outcome, Outcome::Cleared { .. }) {
-            failed.push((seed, outcome));
-        }
-    }
-    assert!(failed.is_empty(), "全知機器人沒過關：{failed:?}");
+    let outcomes: Vec<(u64, Outcome)> = ROBOT_SEEDS
+        .map(|seed| (seed, run_robot(&lv, seed, &mut walker(&lv, true), LIMIT)))
+        .collect();
+    assert_robot_clears("第 3 關全知機器人", &outcomes);
 }
 
 /// 沿騎樓中線往北、遇障礙就往外繞，從不回頭看後方：常常被擦撞。
@@ -224,6 +218,7 @@ fn stepping_out_without_looking_dies() {
         t.dead_other(&[DeathKind::ArcadeBlocked])
     );
     assert!(n >= 40, "不看後方 200 局只有 {n} 局被撞死");
+    assert_death_rate("第 3 關不看後方", &t, 0.3, 0.6);
 }
 
 /// 只在人行道上、身體（半徑 R 的圓）不碰任何 walk_blocked，0.5 公尺格點能不能從起點走到終點。

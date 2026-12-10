@@ -1,7 +1,10 @@
 #[path = "support/robots.rs"]
 mod robots;
 
-use robots::{Omniscient, forward_only, run_robot, tally, walk_on_green};
+use robots::{
+    Omniscient, ROBOT_SEEDS, assert_death_rate, assert_robot_clears, forward_only, run_robot,
+    tally, walk_on_green,
+};
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::geom::segment_hits_rect;
 use stay_alive_core::level::{LEVEL2_RON, LevelDef, load_level};
@@ -48,16 +51,16 @@ fn level2_starts_on_red_with_traffic() {
 #[test]
 fn level2_is_winnable_for_many_seeds() {
     let lv = level2();
-    let mut failed = Vec::new();
-    for seed in 1..=20 {
-        let mut bot = Omniscient::new(&lv, WARMUP);
-        let outcome = run_robot(&lv, seed, &mut |w| bot.input(w), WARMUP + LIMIT);
-        eprintln!("seed {seed}: {outcome:?}，等候 {:.2} 秒", bot.waited);
-        if !matches!(outcome, Outcome::Cleared { .. }) {
-            failed.push((seed, outcome));
-        }
-    }
-    assert!(failed.is_empty(), "全知機器人沒過關：{failed:?}");
+    let outcomes: Vec<(u64, Outcome)> = ROBOT_SEEDS
+        .map(|seed| {
+            let mut bot = Omniscient::new(&lv, WARMUP);
+            (
+                seed,
+                run_robot(&lv, seed, &mut |w| bot.input(w), WARMUP + LIMIT),
+            )
+        })
+        .collect();
+    assert_robot_clears("第 2 關全知機器人", &outcomes);
 }
 
 /// 第 2 關的核心情境：綠燈一亮就走，對向停等的左轉車也同時起步切過斑馬線。
@@ -81,6 +84,7 @@ fn walking_on_green_meets_left_turn_cars() {
         left > right,
         "第 2 關的主要死因應該是左轉車：左轉 {left}、右轉 {right}"
     );
+    assert_death_rate("第 2 關綠燈才走", &t, 0.3, 0.6);
 }
 
 #[test]
