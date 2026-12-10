@@ -97,6 +97,71 @@ source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno
 period = "2026-12-09 查閱的現行條文"
 verified_on = "2026-12-09"
 
+[[facts]]
+id = "ped-walk-speed-rule"
+text = "行人綠燈的閃爍秒數（讓已走上斑馬線的人走完全程或走到安全島的時間），依法以每秒 1 公尺計算；學童眾多的地點用每秒 0.8 公尺。"
+source_name = "全國法規資料庫：道路交通標誌標線號誌設置規則第 231 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040014&flno=231"
+period = "2026-12-10 查閱的現行條文"
+verified_on = "2026-12-10"
+# 原文：「V：行走速率，一般使用一公尺/秒；學童眾多地點使用零點八公尺/秒；視覺功能障礙語音號誌處使用零點五公尺/秒。」
+# 條文沒有「高齡」字樣；高齡者用 0.8 m/s 是地方政府自行放寬（見下一筆）。
+
+[[facts]]
+id = "kaohsiung-elderly-walk-speed"
+text = "高雄市在長者常通行或長者事故率高的 630 處路口，把行人秒數改以每秒 0.8 公尺計算。"
+source_name = "中央社（2023-04-30，引高雄市交通局）"
+source_url = "https://www.cna.com.tw/news/aloc/202304300091.aspx"
+period = "2023-04-30 報導時的累計"
+verified_on = "2026-12-10"
+# 原文：「在年長者常通行或年長者事故率高的地點，檢討調整630處路口秒數，將行人通行秒數調整為0.8公尺／秒計算。」
+
+[[facts]]
+id = "sidewalk-coverage-2023"
+text = "2023 年底，全國市區道路設有人行道的比例只有 38.04%，兩年只多 1.36 個百分點。"
+source_name = "立法院預算中心：內政部所屬 114 年度預算評估報告"
+source_url = "https://www.ly.gov.tw/Pages/Detail.aspx?nodeid=55725&pid=244791"
+period = "2021 年底至 2023 年底"
+verified_on = "2026-12-10"
+# 原文：「全國市區人行道普及率由110年底36.68%，微幅增加至112年底之38.04%，2年僅增加1.36個百分點，成長幅度偏低。」
+
+[[facts]]
+id = "arcade-unevenness-taichung"
+text = "臺中市都發局指出，騎樓高低不平，推娃娃車不便、推輪椅困難，老人走路容易跌倒。"
+source_name = "臺中市政府都市發展局：騎樓整平與性別友善之促進（性別分析，2021-08）"
+source_url = "https://www.ud.taichung.gov.tw/media/1337293/110%E5%B9%B4%E8%87%BA%E4%B8%AD%E5%B8%82%E6%94%BF%E5%BA%9C%E9%83%BD%E5%B8%82%E7%99%BC%E5%B1%95%E5%B1%80-%E9%A8%8E%E6%A8%93%E6%95%B4%E5%B9%B3%E8%88%87%E6%80%A7%E5%88%A5%E5%8F%8B%E5%96%84%E4%B9%8B%E4%BF%83%E9%80%B2.pdf"
+period = "2021 年 8 月報告"
+verified_on = "2026-12-10"
+# 原文：「高低不平不便於推娃娃車及菜籃車、女性穿著高跟鞋行走不便、身心障礙者及其照顧者難以推行輪椅及老年人行走易跌倒等等」
+
+[[facts]]
+id = "mobility-aid-sidewalk-exemption"
+text = "法律寫明：坐輪椅等行動輔具的人，因人行道有障礙物而不走人行道，不罰。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 78 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=78"
+period = "2026-12-10 查閱的現行條文"
+verified_on = "2026-12-10"
+# 原文：「使用行動輔具者，因人行道有障礙物致違反前項第二款規定者，不予處罰。」
+
+[[facts]]
+id = "child-ped-casualties-2024"
+text = "2024 年 14 歲以下的行人事故死傷 1,233 人；靖娟基金會分析，67% 的肇因在車輛，以未停讓行人為主。"
+source_name = "中時新聞網（2025-01-14，引靖娟兒童安全文教基金會），Yahoo 新聞轉載"
+source_url = "https://tw.news.yahoo.com/%E6%B2%92%E5%81%9C%E8%AE%93-2024%E5%85%92%E5%B0%91%E8%A1%8C%E4%BA%BA%E6%AD%BB%E5%82%B7%E7%A0%B4%E5%8D%83-201000534.html"
+period = "2024 年全年"
+verified_on = "2026-12-10"
+# 原文：「靖娟基金會分析2024年14歲以下兒少行人事故，發現死傷達1233人，數字居高不下，主要肇因67％為車輛、33％為行人，車輛以未停讓行人為主」
+# 民間團體分析（非官方），只有死傷合計。
+
+[[facts]]
+id = "walking-phone-survey-2019"
+text = "國發會 2019 年的手機使用調查：每 100 人中有 37 人次會邊走路邊滑手機。"
+source_name = "中央社（2020-02-15，引國家發展委員會調查）"
+source_url = "https://www.cna.com.tw/news/ahel/202002150050.aspx"
+period = "2019-07-01 至 07-05 電話訪問，有效樣本 1,517 份"
+verified_on = "2026-12-10"
+# 原文：「每百人有73人次跟家人朋友吃飯時滑手機，……37人次邊走路邊滑手機，22人次開車騎車時滑手機。」
+
 [[deaths]]
 kind = "right_turn_no_yield"
 headlines = [

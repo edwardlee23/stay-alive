@@ -20,6 +20,44 @@ const SPAWN_CLEARANCE: f32 = 2.0;
 /// 速度低於此值（公尺/秒）視為停下，可以和駕駛對上眼。
 const STOPPED_SPEED: f32 = 0.5;
 
+/// 手機兩次響之間隔幾秒（開啟或收起後重新計時，在這個範圍內依種子決定）。
+pub const PHONE_INTERVAL: (f32, f32) = (6.0, 12.0);
+/// 拿著手機時步速的倍率。1.0：手機的代價只在畫面（被訊息蓋住）與眼神接觸，不減速。
+pub const PHONE_SLOWDOWN: f32 = 1.0;
+/// 手機亂數種子的混合常數（不是密碼學用途），和車流用不同的亂數，開手機不改變車流。
+const PHONE_MIX: u64 = 0x0050_484F_4E45;
+
+/// 手機分心（劇情模式學生章節）：每隔一段時間響一次，響了就拿起來，按 F 才收起。
+#[derive(Clone, Debug)]
+struct Phone {
+    rng: Rng,
+    /// 下一次響的模擬時間。
+    next_ring: f32,
+    /// 現在拿著手機。
+    up: bool,
+    /// 響過幾次；拿著的是第 rings - 1 則訊息。
+    rings: usize,
+}
+
+impl Phone {
+    fn schedule(&mut self, now: f32) {
+        self.next_ring = now + self.rng.range(PHONE_INTERVAL.0, PHONE_INTERVAL.1);
+    }
+
+    /// 這一步開始時：拿著就看要不要收起（收起後重新計時），沒拿著就看響了沒。
+    fn update(&mut self, now: f32, put_away: bool) {
+        if self.up {
+            if put_away {
+                self.up = false;
+                self.schedule(now);
+            }
+        } else if now >= self.next_ring {
+            self.up = true;
+            self.rings += 1;
+        }
+    }
+}
+
 /// 一局的結果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
@@ -56,6 +94,8 @@ pub struct World {
     /// 這次穿越是不是在行人綠燈（含閃爍）時踏上斑馬線：None 表示還沒踏上；
     /// 踏上任一斑馬線時記下，回到人行道（含安全島）時清掉。
     crossing_on_green: Option<bool>,
+    /// 手機分心；None（預設）表示沒有手機。
+    phone: Option<Phone>,
 }
 
 impl World {
@@ -99,9 +139,34 @@ impl World {
             next_vehicle_id: 0,
             acc: 0.0,
             crossing_on_green: None,
+            phone: None,
         };
         world.warm_up();
         world
+    }
+
+    /// 開啟手機分心（劇情模式學生章節）：從現在起 PHONE_INTERVAL 秒內響第一次。
+    /// 手機用自己的亂數（由關卡種子混出），車流和不開手機時完全相同。
+    pub fn with_phone(mut self) -> World {
+        let mut phone = Phone {
+            rng: Rng::new(self.level.seed ^ PHONE_MIX),
+            next_ring: 0.0,
+            up: false,
+            rings: 0,
+        };
+        phone.schedule(self.time);
+        self.phone = Some(phone);
+        self
+    }
+
+    /// 現在是不是拿著手機。
+    pub fn phone_up(&self) -> bool {
+        self.phone.as_ref().is_some_and(|p| p.up)
+    }
+
+    /// 拿著手機時，正在看第幾則訊息（0 起算，每響一次加一；game 對訊息清單取餘數）。
+    pub fn phone_message(&self) -> Option<usize> {
+        self.phone.as_ref().filter(|p| p.up).map(|p| p.rings - 1)
     }
 
     /// 開局前空跑 level.warm_up 秒：號誌、生車與車輛行駛照常推進，行人不移動、不碰撞、
@@ -122,8 +187,13 @@ impl World {
         if self.outcome != Outcome::Running {
             return &self.outcome;
         }
+        if let Some(phone) = &mut self.phone {
+            phone.update(self.time, input.put_phone_away);
+        }
+        let scale = if self.phone_up() { PHONE_SLOWDOWN } else { 1.0 };
         let lv = &self.level;
-        self.ped.step(DT, input, lv.size, &self.walk_blocked);
+        self.ped
+            .step_scaled(DT, input, lv.size, &self.walk_blocked, scale);
         self.track_crossing();
         self.spawn();
         self.drive(true);
@@ -213,9 +283,11 @@ impl World {
     }
 
     /// 看得到第 i 台車、它正在煞車或已停下，且你不在駕駛死角裡：駕駛看見你了。
+    /// 低頭看手機時一律對不上眼。
     pub fn eye_contact(&self, i: usize) -> bool {
         let v = &self.vehicles[i];
-        self.vehicle_visible(i)
+        !self.phone_up()
+            && self.vehicle_visible(i)
             && (v.braking || v.speed < STOPPED_SPEED)
             && v.driver_sees(self.ped.pos)
     }
@@ -351,6 +423,7 @@ mod tests {
         forward: 1.0,
         strafe: 0.0,
         turn: 0.0,
+        put_phone_away: false,
     };
 
     fn secs(s: f32) -> usize {
@@ -925,5 +998,160 @@ mod tests {
         w.advance(3.5 * DT, &input);
         let turned = crate::geom::angle_diff(w.ped.yaw, before);
         assert!((turned + 3.0 * max_step).abs() < 1e-5, "轉了 {turned}");
+    }
+
+    // ---- 手機分心 ----
+
+    /// 沒有車的空地，行人站 (10, 10) 面向東。
+    fn empty_world() -> World {
+        World::new(level(vec![], far_goal()), Profile::ADULT)
+    }
+
+    /// 一直給 input，直到手機響（回 true）或過了 max 秒（回 false）。
+    fn until_phone(w: &mut World, input: &PedInput, max: f32) -> bool {
+        for _ in 0..secs(max) {
+            if w.phone_up() {
+                return true;
+            }
+            w.step(input);
+        }
+        w.phone_up()
+    }
+
+    const AWAY: PedInput = PedInput {
+        forward: 0.0,
+        strafe: 0.0,
+        turn: 0.0,
+        put_phone_away: true,
+    };
+
+    #[test]
+    fn phone_off_by_default() {
+        let mut w = World::new(level(vec![lane(0.5)], far_goal()), Profile::ADULT);
+        for _ in 0..secs(60.0) {
+            w.step(&PedInput::default());
+            assert!(!w.phone_up(), "沒開手機卻響了");
+            assert_eq!(w.phone_message(), None);
+        }
+    }
+
+    #[test]
+    fn phone_rings_within_interval() {
+        for seed in 1..=50 {
+            let mut lv = level(vec![], far_goal());
+            lv.seed = seed;
+            let mut w = World::new(lv, Profile::ADULT).with_phone();
+            let t0 = w.time;
+            assert!(!w.phone_up(), "seed {seed}：一開局就響");
+            assert!(
+                until_phone(&mut w, &PedInput::default(), PHONE_INTERVAL.1 + DT),
+                "seed {seed}：{} 秒內沒響",
+                PHONE_INTERVAL.1
+            );
+            let dt = w.time - t0;
+            assert!(
+                dt >= PHONE_INTERVAL.0 - DT,
+                "seed {seed}：{dt} 秒就響，比 {} 秒早",
+                PHONE_INTERVAL.0
+            );
+            assert_eq!(w.phone_message(), Some(0), "第一則訊息");
+        }
+    }
+
+    #[test]
+    fn phone_keeps_walk_speed() {
+        // 手機的代價只在畫面與眼神接觸，不減速。
+        let mut w = empty_world().with_phone();
+        assert!(until_phone(&mut w, &PedInput::default(), 13.0));
+        let x0 = w.ped.pos.x;
+        for _ in 0..secs(1.0) {
+            w.step(&FWD);
+        }
+        assert!(w.phone_up(), "沒收手機就一直拿著");
+        let moved = w.ped.pos.x - x0;
+        let want = Profile::ADULT.walk_speed;
+        assert!((moved - want).abs() < 0.02, "一秒走了 {moved}，應約 {want}");
+    }
+
+    #[test]
+    fn phone_blocks_eye_contact() {
+        // 同 no_eye_contact_from_blind_spot：大客車紅燈停在停止線（紅燈到 30 秒），行人在左側面向東。
+        let mut w = one_bus_world(
+            vec![V2::new(17.0, -20.0), V2::new(17.0, 50.0)],
+            20.0,
+            (30.0, 60.0),
+        )
+        .with_phone();
+        w.ped.pos = V2::new(14.5, -3.0);
+        w.ped.yaw = 0.0;
+        assert!(until_phone(&mut w, &PedInput::default(), 13.0));
+        // 手機最早 6 秒響，再等到 8 秒大客車一定已停下。
+        while w.time < 8.0 {
+            w.step(&PedInput::default());
+        }
+        assert!(w.phone_up());
+        assert!(w.vehicles[0].speed < STOPPED_SPEED, "大客車應已停下");
+        assert!(w.vehicle_visible(0), "行人應看得到車");
+        assert!(!w.eye_contact(0), "低頭看手機，對不上眼");
+        w.step(&AWAY);
+        assert!(!w.phone_up());
+        assert!(w.eye_contact(0), "收起手機就對得上眼");
+    }
+
+    #[test]
+    fn put_away_resets() {
+        let mut w = empty_world().with_phone();
+        assert!(until_phone(&mut w, &PedInput::default(), 13.0));
+        w.step(&AWAY);
+        assert!(!w.phone_up(), "按 F 就收起");
+        assert_eq!(w.phone_message(), None);
+        let t0 = w.time;
+        assert!(
+            until_phone(&mut w, &PedInput::default(), 13.0),
+            "收起後還會再響"
+        );
+        assert!(
+            w.time - t0 >= PHONE_INTERVAL.0 - DT,
+            "收起後 {} 秒就又響",
+            w.time - t0
+        );
+        assert_eq!(w.phone_message(), Some(1), "第二次響是下一則訊息");
+        // 沒拿起手機時按 F 沒有作用，也不會讓計時重來。
+        let mut v = empty_world().with_phone();
+        let mut u = empty_world().with_phone();
+        for _ in 0..secs(3.0) {
+            v.step(&AWAY);
+            u.step(&PedInput::default());
+        }
+        assert!(until_phone(&mut v, &PedInput::default(), 13.0));
+        assert!(until_phone(&mut u, &PedInput::default(), 13.0));
+        assert_eq!(v.time, u.time);
+    }
+
+    #[test]
+    fn phone_is_reproducible() {
+        let ring_times = || {
+            let mut w = World::new(level(vec![lane(0.5)], far_goal()), Profile::ADULT).with_phone();
+            let mut out = Vec::new();
+            for _ in 0..3 {
+                assert!(until_phone(&mut w, &PedInput::default(), 13.0));
+                out.push(w.time);
+                w.step(&AWAY);
+            }
+            (out, w.vehicles.iter().map(|v| v.s).collect::<Vec<_>>())
+        };
+        let (a, va) = ring_times();
+        let (b, vb) = ring_times();
+        assert_eq!(a, b);
+        assert_eq!(va, vb);
+        // 開手機不改變車流：同一關不開手機，同樣時間的車輛位置相同。
+        let mut plain = World::new(level(vec![lane(0.5)], far_goal()), Profile::ADULT);
+        let mut phone = World::new(level(vec![lane(0.5)], far_goal()), Profile::ADULT).with_phone();
+        for _ in 0..secs(30.0) {
+            plain.step(&PedInput::default());
+            phone.step(&PedInput::default());
+        }
+        let s = |w: &World| w.vehicles.iter().map(|v| v.s).collect::<Vec<_>>();
+        assert_eq!(s(&plain), s(&phone));
     }
 }

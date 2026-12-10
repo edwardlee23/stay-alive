@@ -10,5 +10,6 @@ pub mod progress;
 pub mod rng;
 pub mod signal;
 pub mod sim;
+pub mod story;
 pub mod vehicle;
 pub mod vision;

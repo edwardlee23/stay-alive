@@ -7,6 +7,7 @@ use crate::level::{LevelDef, level_count, load_level_at};
 use crate::pedestrian::Profile;
 use crate::rng::Rng;
 use crate::sim::World;
+use serde::Deserialize;
 
 /// 車流間隔倍率每天減少多少。
 const INTERVAL_STEP: f32 = 0.05;
@@ -21,8 +22,8 @@ const SPEED_STEP: f32 = 0.02;
 /// 車速倍率的上限（封頂，第 9 天起）。計畫初稿 1.2，放寬到 1.15。
 pub const SPEED_CAP: f32 = 1.15;
 
-/// 一天的難度，三個欄位都是乘在關卡原值上的倍率。
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// 一天的難度，三個欄位都是乘在關卡原值上的倍率。劇情模式的章節檔也用它調整某一段的車流。
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct Difficulty {
     /// 車流間隔倍率（越小車越密）。
     pub interval: f32,

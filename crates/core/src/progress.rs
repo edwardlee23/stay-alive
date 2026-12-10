@@ -1,6 +1,7 @@
-//! 進度存檔：過過的關卡、無盡生存最佳天數，以及無盡生存的解鎖規則。
+//! 進度存檔：過過的關卡、無盡生存最佳天數、玩完的劇情章節，以及無盡生存的解鎖規則。
 //!
-//! 存檔是 RON：`(version: 1, cleared: ["01-right-turn", ...], best_days: 3)`。
+//! 存檔是 RON：`(version: 1, cleared: ["01-right-turn", ...], best_days: 3, story_done: ["elder-market"])`。
+//! `story_done` 是第 4 階段加的，舊存檔沒有這個欄位時當作空的，版本號維持 1。
 //! 讀到空的、壞的或版本不認得的存檔一律當作沒有存檔，不 panic。
 
 use crate::level::{level_count, load_level_at};
@@ -17,6 +18,9 @@ pub struct Progress {
     pub cleared: BTreeSet<String>,
     /// 無盡生存最佳紀錄（平安到家的天數）。
     pub best_days: u32,
+    /// 玩完的劇情章節 id；劇情模式的過關不算進 cleared。
+    #[serde(default)]
+    pub story_done: BTreeSet<String>,
 }
 
 /// 存檔檔案的外層：多一個版本號。
@@ -25,6 +29,8 @@ struct SaveFile {
     version: u32,
     cleared: BTreeSet<String>,
     best_days: u32,
+    #[serde(default)]
+    story_done: BTreeSet<String>,
 }
 
 impl Progress {
@@ -34,6 +40,7 @@ impl Progress {
             Ok(f) if f.version == PROGRESS_VERSION => Progress {
                 cleared: f.cleared,
                 best_days: f.best_days,
+                story_done: f.story_done,
             },
             _ => Progress::default(),
         }
@@ -45,6 +52,7 @@ impl Progress {
             version: PROGRESS_VERSION,
             cleared: self.cleared.clone(),
             best_days: self.best_days,
+            story_done: self.story_done.clone(),
         };
         ron::to_string(&f).expect("進度應該能序列化成 RON")
     }
@@ -52,6 +60,11 @@ impl Progress {
     /// 記下過過這一關；第一次過才回 true。
     pub fn mark_cleared(&mut self, level_id: &str) -> bool {
         self.cleared.insert(level_id.to_string())
+    }
+
+    /// 記下玩完這一章；第一次玩完才回 true。
+    pub fn mark_story_done(&mut self, chapter_id: &str) -> bool {
+        self.story_done.insert(chapter_id.to_string())
     }
 
     /// 無盡生存是否已解鎖：目前每一關都過過。後來新增的關卡沒過就重新鎖上。
@@ -149,6 +162,29 @@ mod tests {
         assert_eq!(p.best_days, 3);
         assert!(p.record_days(5));
         assert_eq!(p.best_days, 5);
+    }
+
+    #[test]
+    fn old_save_without_story_loads() {
+        let p = Progress::from_ron(r#"(version: 1, cleared: ["01-right-turn"], best_days: 2)"#);
+        assert!(p.cleared.contains("01-right-turn"));
+        assert_eq!(p.best_days, 2);
+        assert!(p.story_done.is_empty());
+    }
+
+    #[test]
+    fn story_done_roundtrip() {
+        let mut p = Progress::default();
+        assert!(p.mark_story_done("elder-market"));
+        assert!(!p.mark_story_done("elder-market"), "第二次不是新的");
+        p.mark_cleared("01-right-turn");
+        let back = Progress::from_ron(&p.to_ron());
+        assert_eq!(back, p);
+        assert!(back.story_done.contains("elder-market"));
+        assert!(
+            !back.cleared.contains("elder-market"),
+            "劇情進度不算關卡過關"
+        );
     }
 
     #[test]

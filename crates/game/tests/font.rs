@@ -2,6 +2,7 @@
 
 use stay_alive_core::facts::{FACTS_TOML, load_factbook};
 use stay_alive_core::level::{level_count, load_level_at};
+use stay_alive_core::story::load_story;
 use std::collections::BTreeSet;
 
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
@@ -41,6 +42,9 @@ fn font_covers_all_game_text() {
         texts.push(level.intro.clone());
     }
     texts.extend(stay_alive::ui_strings().iter().map(|s| s.to_string()));
+    // 劇情模式：章名、開場、串場、章末、手機訊息與角色名。
+    let story = load_story().expect("chapters.ron 應該能載入");
+    texts.extend(story.all_strings().into_iter().map(String::from));
 
     let missing = missing_glyphs(&face(), &texts);
     assert!(
