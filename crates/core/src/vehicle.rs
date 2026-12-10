@@ -82,9 +82,9 @@ pub struct Vehicle {
     pub stop_line: f32,
     pub death: DeathKind,
     pub braking: bool,
-    /// 後軸點（地面座標）。只有有軸距的車會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
-    /// 轉彎時因此切到彎道內側。沒有軸距的車不使用這個欄位。
-    pub rear: V2,
+    /// 後軸點（地面座標）。只有有軸距的車（Some）會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
+    /// 轉彎時因此切到彎道內側。沒有軸距的車是 None。用 `rear()` 讀、`set_s()` 改位置。
+    rear: Option<V2>,
 }
 
 impl Vehicle {
@@ -101,13 +101,30 @@ impl Vehicle {
             stop_line: sp.stop_line,
             death: sp.death,
             braking: false,
-            rear: V2::default(),
+            rear: None,
         };
-        // 生車時後軸放在前軸沿路線往後一個軸距處。
-        if let Some(wb) = v.kind.wheelbase() {
-            v.rear = point_at(&v.route, v.s - v.front_overhang(wb) - wb).0;
-        }
+        v.reset_rear();
         v
+    }
+
+    /// 後軸點（地面座標）；沒有軸距的車回 None。
+    pub fn rear(&self) -> Option<V2> {
+        self.rear
+    }
+
+    /// 直接指定前保險桿沿路線的距離，並把後軸放回前軸沿路線往後一個軸距處（車身拉直）。
+    /// 一般行駛由 `step` 推進；要跳到某個位置（生車、測試）用這個，才不會讓後軸過時。
+    pub fn set_s(&mut self, s: f32) {
+        self.s = s;
+        self.reset_rear();
+    }
+
+    /// 後軸放在前軸沿路線往後一個軸距處。
+    fn reset_rear(&mut self) {
+        self.rear = self
+            .kind
+            .wheelbase()
+            .map(|wb| point_at(&self.route, self.s - self.front_overhang(wb) - wb).0);
     }
 
     /// 前懸：前保險桿到前軸的距離。
@@ -126,13 +143,15 @@ impl Vehicle {
     /// 其他車：中心沿路線、方向取路線切線。
     pub fn pose(&self) -> (V2, f32) {
         let half = self.kind.half_extents();
-        let (Some(wb), Some(front)) = (self.kind.wheelbase(), self.front_axle()) else {
+        let (Some(wb), Some(front), Some(rear)) =
+            (self.kind.wheelbase(), self.front_axle(), self.rear)
+        else {
             return point_at(&self.route, self.s - half.x);
         };
-        let dir = (front - self.rear).norm();
+        let dir = (front - rear).norm();
         let front_oh = self.front_overhang(wb);
         let rear_oh = 2.0 * half.x - wb - front_oh;
-        let center = (front + self.rear) * 0.5 + dir * ((front_oh - rear_oh) / 2.0);
+        let center = (front + rear) * 0.5 + dir * ((front_oh - rear_oh) / 2.0);
         (center, dir.angle())
     }
 
@@ -146,10 +165,10 @@ impl Vehicle {
     }
 
     /// 駕駛死角（地面座標的 OBB，跟著車身轉）。大客車有兩塊：右側整個車身長、往外 2.5 m，
-    /// 與車頭前方 0–2.0 m、車寬；其他車沒有死角，回空。
-    pub fn blind_spots(&self) -> Vec<Obb> {
+    /// 與車頭前方 0–2.0 m、車寬；其他車沒有死角，回 None。
+    pub fn blind_spots(&self) -> Option<[Obb; 2]> {
         if self.kind != VehicleKind::Bus {
-            return Vec::new();
+            return None;
         }
         let body = self.obb();
         let fwd = V2::from_angle(body.angle);
@@ -161,7 +180,7 @@ impl Vehicle {
             half,
             angle: body.angle,
         };
-        vec![
+        Some([
             at(
                 V2::new(0.0, -(half.y + RIGHT_BLIND / 2.0)),
                 V2::new(half.x, RIGHT_BLIND / 2.0),
@@ -170,15 +189,14 @@ impl Vehicle {
                 V2::new(half.x + FRONT_BLIND / 2.0, 0.0),
                 V2::new(FRONT_BLIND / 2.0, half.y),
             ),
-        ]
+        ])
     }
 
     /// 駕駛看不看得到地面上的點 p：不在任何死角內就看得到。
     pub fn driver_sees(&self, p: V2) -> bool {
         !self
             .blind_spots()
-            .iter()
-            .any(|o| circle_hits_obb(p, 0.0, o))
+            .is_some_and(|spots| spots.iter().any(|o| circle_hits_obb(p, 0.0, o)))
     }
 
     /// 車尾沿路線的距離。
@@ -285,10 +303,12 @@ impl Vehicle {
             _ => self.s = next,
         }
         // 後軸朝新的前軸點拉近，保持軸距。
-        if let (Some(wb), Some(front)) = (self.kind.wheelbase(), self.front_axle()) {
-            let d = front - self.rear;
+        if let (Some(wb), Some(front), Some(rear)) =
+            (self.kind.wheelbase(), self.front_axle(), self.rear)
+        {
+            let d = front - rear;
             if d.len() > 0.0 {
-                self.rear = front - d.norm() * wb;
+                self.rear = Some(front - d.norm() * wb);
             }
         }
     }
@@ -541,15 +561,23 @@ mod tests {
             v.step(DT, &ctx);
             let front = v.front_axle().expect("Bus 有軸距");
             front_min = front_min.min((front - center).len());
-            rear_min = rear_min.min((v.rear - center).len());
+            let rear = v.rear().expect("Bus 有後軸");
+            rear_min = rear_min.min((rear - center).len());
             // 兩軸距離維持軸距。
-            assert!(((front - v.rear).len() - 7.0).abs() < 1e-3);
+            assert!(((front - rear).len() - 7.0).abs() < 1e-3);
             steps += 1;
             assert!(steps < 100_000, "沒開完路線");
         }
+        eprintln!("front_min = {front_min}, rear_min = {rear_min}");
+        // 內輪差要貼近幾何值：前軸走半徑 R 的圓弧，後軸（軸距 L）走半徑 sqrt(R² - L²) 的圓，
+        // 差 R - sqrt(R² - L²)。R = 10、L = 7 時約 2.86 公尺。
+        // 後軸是追著前軸走的曳線，90 度彎還沒走到穩態，實測約 2.2，所以容差放 0.8 公尺。
+        let (radius, wheelbase) = (10.0_f32, 7.0_f32);
+        let expected = radius - (radius * radius - wheelbase * wheelbase).sqrt();
+        let offtrack = front_min - rear_min;
         assert!(
-            rear_min < front_min - 2.0,
-            "front_min = {front_min}, rear_min = {rear_min}"
+            (offtrack - expected).abs() < 0.8,
+            "內輪差 {offtrack}，幾何值 {expected}（front_min = {front_min}, rear_min = {rear_min}）"
         );
     }
 
@@ -560,7 +588,8 @@ mod tests {
         while !v.finished() {
             v.step(DT, &ctx);
             let front = v.front_axle().expect("Bus 有軸距");
-            assert!((v.rear.y - front.y).abs() < 0.01, "rear = {:?}", v.rear);
+            let rear = v.rear().expect("Bus 有後軸");
+            assert!((rear.y - front.y).abs() < 0.01, "rear = {rear:?}");
             let obb = v.obb();
             assert!(obb.angle.abs() < 1e-3, "angle = {}", obb.angle);
         }
@@ -591,19 +620,34 @@ mod tests {
     fn bus_at(s: f32) -> Vehicle {
         let mut v = vehicle_on(VehicleKind::Bus, route());
         v.speed = 0.0;
-        v.s = s;
-        let ctx = green_ctx();
-        // 原地重算後軸：速度 0 時 step 只更新後軸。
-        v.cruise = 0.0;
-        v.step(DT, &ctx);
+        v.set_s(s);
         v
+    }
+
+    #[test]
+    fn set_s_moves_rear_axle_along_route() {
+        let mut v = bus_at(20.0);
+        let front = v.front_axle().expect("Bus 有軸距");
+        let rear = v.rear().expect("Bus 有後軸");
+        assert!((front - rear).len() - 7.0 < 1e-3);
+        assert!(((front - rear).len() - 7.0).abs() < 1e-3);
+        assert!(rear.y.abs() < 1e-3);
+        // 往前跳 10 m，後軸跟著走 10 m。
+        v.set_s(30.0);
+        let rear2 = v.rear().expect("Bus 有後軸");
+        assert!(
+            (rear2.x - rear.x - 10.0).abs() < 1e-3,
+            "{rear:?} -> {rear2:?}"
+        );
+        // 沒有軸距的車沒有後軸。
+        assert!(car(true, 100.0).rear().is_none());
     }
 
     #[test]
     fn bus_cannot_see_right_side() {
         // 往東開、車頭在 x = 20：車身 x 8–20，右側是南方。
         let v = bus_at(20.0);
-        assert_eq!(v.blind_spots().len(), 2);
+        assert_eq!(v.blind_spots().map(|s| s.len()), Some(2));
         // 右側緊貼車身、車身中段與車尾旁。
         for p in [V2::new(14.0, -2.0), V2::new(9.0, -3.5), V2::new(19.5, -1.5)] {
             assert!(!v.driver_sees(p), "右側 {p:?} 應在死角內");
@@ -629,7 +673,7 @@ mod tests {
     fn car_has_no_blind_spot() {
         let mut v = car(true, 100.0);
         v.s = 20.0;
-        assert!(v.blind_spots().is_empty());
+        assert!(v.blind_spots().is_none());
         for p in [V2::new(17.0, -1.5), V2::new(20.5, 0.0), V2::new(17.0, 1.5)] {
             assert!(v.driver_sees(p), "{p:?}");
         }

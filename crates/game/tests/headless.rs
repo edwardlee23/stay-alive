@@ -10,7 +10,7 @@ use stay_alive::{
     vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::geom::{V2, angle_diff};
-use stay_alive_core::level::{level_count, load_level_at};
+use stay_alive_core::level::{level_count, level_number_at, load_level_at};
 use stay_alive_core::sim::{DT, Outcome};
 use std::time::Duration;
 
@@ -81,7 +81,7 @@ fn retry_after_death_starts_a_new_world() {
     let mut app = app();
     enter_playing(&mut app);
     die(&mut app);
-    let warm_up = app.world().resource::<SimWorld>().0.level.warm_up;
+    let warm_up = app.world().resource::<SimWorld>().0.level().warm_up;
     let died_at = sim_time(&app);
     assert!(died_at - warm_up > 1.0, "time = {died_at}");
     let round = app.world().resource::<Round>().0;
@@ -161,9 +161,9 @@ fn other_level() -> (KeyCode, usize) {
     }
 }
 
-/// 關卡 id 開頭的兩位數編號。
+/// 關卡 id 開頭的數字編號（與遊戲同一套解析）。
 fn number_of(index: usize) -> u32 {
-    load_level_at(index).unwrap().id[..2].parse().unwrap()
+    level_number_at(index).unwrap()
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn select_second_level_starts_it() {
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(current_level(&app), index);
     let expected = load_level_at(index).unwrap().id;
-    assert_eq!(app.world().resource::<SimWorld>().0.level.id, expected);
+    assert_eq!(app.world().resource::<SimWorld>().0.level().id, expected);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn clearing_advances_to_next_level() {
     // 把行人放進終點，下一步模擬就過關。
     {
         let mut world = app.world_mut().resource_mut::<SimWorld>();
-        let goal = world.0.level.goal.center();
+        let goal = world.0.level().goal.center();
         world.0.ped.pos = goal;
     }
     for _ in 0..5 {
@@ -209,7 +209,7 @@ fn clearing_advances_to_next_level() {
     let expected = if level_count() >= 2 { 1 } else { 0 };
     assert_eq!(current_level(&app), expected);
     let id = load_level_at(expected).unwrap().id;
-    assert_eq!(app.world().resource::<SimWorld>().0.level.id, id);
+    assert_eq!(app.world().resource::<SimWorld>().0.level().id, id);
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn digit_matches_level_number() {
     assert_eq!(state(&app), AppState::LevelSelect);
     press(&mut app, KeyCode::Digit5);
     assert_eq!(state(&app), AppState::Playing);
-    let id = app.world().resource::<SimWorld>().0.level.id.clone();
+    let id = app.world().resource::<SimWorld>().0.level().id.clone();
     assert_eq!(id, "05-no-signal");
 }
 
@@ -395,7 +395,7 @@ const BUS_TURN_LEVEL: &str = r#"(
             interval: (3.0, 3.0),
             yield_chance: 0.0,
             signal_group: 0,
-            stop_line: 1000.0,
+            stop_line: 100.0,
             death: jaywalk,
         ),
     ],
@@ -427,9 +427,13 @@ fn bus_mesh_follows_obb() {
             .iter()
             .map(|v| (v.id, v.obb()))
             .collect();
-        let mut q = app.world_mut().query::<(&VehicleTag, &Transform)>();
-        for (tag, tf) in q.iter(app.world()) {
-            let Some((_, obb)) = bodies.iter().find(|(id, _)| *id == tag.0) else {
+        let mut q = app.world_mut().query::<(Entity, &VehicleTag, &Transform)>();
+        let tagged: Vec<(Entity, u64, Transform)> = q
+            .iter(app.world())
+            .map(|(e, tag, tf)| (e, tag.id(), *tf))
+            .collect();
+        for (entity, id, tf) in tagged {
+            let Some((_, obb)) = bodies.iter().find(|(bid, _)| *bid == id) else {
                 continue;
             };
             // 車身轉到一半：朝向在東（0）與北（π/2）之間。
@@ -443,6 +447,27 @@ fn bus_mesh_follows_obb() {
                 obb.center
             );
             assert!(tf.rotation.angle_between(yaw_to_rotation(obb.angle)) < 0.001);
+            // 大客車子網格：抬高 1.6 m、依車寬車長縮放，不能偏離車身中心。
+            let half = stay_alive_core::level::VehicleKind::Bus.half_extents();
+            let children = app.world().get::<Children>(entity).expect("車要有子物件");
+            let mesh = children
+                .iter()
+                .find_map(|c| {
+                    let w = app.world();
+                    w.get::<Mesh3d>(c).and(w.get::<Transform>(c))
+                })
+                .expect("大客車要有車身網格");
+            assert_eq!(mesh.translation, Vec3::new(0.0, 1.6, 0.0));
+            assert!(
+                (mesh.scale.x - 2.0 * half.y / 2.5).abs() < 1e-4,
+                "{:?}",
+                mesh.scale
+            );
+            assert!(
+                (mesh.scale.z - 2.0 * half.x / 12.0).abs() < 1e-4,
+                "{:?}",
+                mesh.scale
+            );
             checked += 1;
         }
     }

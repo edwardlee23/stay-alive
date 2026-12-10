@@ -98,7 +98,7 @@ fn spawn_level_title(mut commands: Commands, font: Res<UiFont>, world: Res<SimWo
             Visibility::Hidden,
         ))
         .with_child((
-            Text::new(world.0.level.title.clone()),
+            Text::new(world.0.level().title.clone()),
             font.at(22.0),
             TextColor(Color::WHITE),
         ));
@@ -289,7 +289,7 @@ fn bubble(vehicle: u64) -> impl Bundle {
 
 /// 行人在不在會被罵的地方：只罵站在斑馬線或車道上的人，人行道上的不罵。
 fn swear_allowed(w: &World) -> bool {
-    !w.level.sidewalks.iter().any(|r| r.contains(w.ped.pos))
+    !w.level().sidewalks.iter().any(|r| r.contains(w.ped.pos))
 }
 
 /// 隨機挑一句。
@@ -301,12 +301,21 @@ pub(crate) fn pick(items: &[String], seed: u64) -> Option<&str> {
     Some(&items[i])
 }
 
+/// 車頂在視窗中的位置（邏輯像素）換成對話框的 left、top。
+/// UI 的 px 會再乘上 UiScale（矮視窗縮小時小於 1）：先把車頂換成 UI 座標，再減 UI 單位的偏移，
+/// 對話框與偏移才會一起縮放，不會往左上偏。
+fn bubble_position(p: Vec2, ui_scale: f32) -> (f32, f32) {
+    let s = if ui_scale > 0.0 { ui_scale } else { 1.0 };
+    (p.x / s - 120.0, (p.y / s - 70.0).max(8.0))
+}
+
 /// 對話框跟著那台車（車頂上方），時間到就移除。倒數用虛擬時間，只在遊玩中進行。
 fn move_bubbles(
     mut commands: Commands,
     time: Res<Time>,
     world: Res<SimWorld>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    ui_scale: Res<UiScale>,
     mut bubbles: Query<(Entity, &mut SwearBubble, &mut Node)>,
 ) {
     let cam = camera.single().ok();
@@ -324,8 +333,9 @@ fn move_bubbles(
         };
         let (center, _) = v.pose();
         if let Ok(p) = camera.world_to_viewport(gt, ground_to_world(center, 2.6)) {
-            node.left = px(p.x - 120.0);
-            node.top = px((p.y - 70.0).max(8.0));
+            let (x, y) = bubble_position(p, ui_scale.0);
+            node.left = px(x);
+            node.top = px(y);
         }
     }
 }
@@ -352,6 +362,19 @@ mod tests {
         assert!(swear_allowed(&w));
         w.ped.pos = V2::new(16.5, 26.0);
         assert!(swear_allowed(&w));
+    }
+
+    #[test]
+    fn bubble_position_undoes_ui_scale() {
+        // 矮視窗 UiScale = 0.5：對話框跟偏移一起縮小，畫面上的位置 = 車頂 - (120, 70) * 0.5。
+        let (x, y) = bubble_position(Vec2::new(620.0, 270.0), 0.5);
+        assert_eq!((x * 0.5, y * 0.5), (560.0, 235.0));
+        assert_eq!(
+            bubble_position(Vec2::new(620.0, 270.0), 1.0),
+            (500.0, 200.0)
+        );
+        // 貼著上緣時留 8 px。
+        assert_eq!(bubble_position(Vec2::new(300.0, 10.0), 1.0).1, 8.0);
     }
 
     #[test]
