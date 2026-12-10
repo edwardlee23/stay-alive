@@ -21,14 +21,14 @@ pub enum CarLight {
 }
 
 /// 一個車流方向的時相：綠燈區間 [start, end)，之後黃燈 `yellow` 秒，其餘紅燈。
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct CarPhase {
     pub green: (f32, f32),
     pub yellow: f32,
 }
 
 /// 一個路口的號誌計畫，時間單位為秒。
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct SignalPlan {
     /// 循環總長。
     pub cycle: f32,
