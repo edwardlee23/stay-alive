@@ -1,5 +1,5 @@
 //! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角；暫停畫面的按鍵；游標鎖定。
-//! 標題、選關、死亡與過關畫面的按鍵在 levels.rs 與 endless.rs（無頭測試也會跑）。
+//! 標題、選關、選章、死亡與過關畫面的按鍵在 levels.rs、endless.rs 與 story.rs（無頭測試也會跑）。
 
 use crate::camera::CameraPitch;
 use crate::sim_plugin::{PedInputRes, SimStep, SimWorld};
@@ -87,6 +87,10 @@ fn walk_and_look(
         - mouse.delta.x * MOUSE_SENSITIVITY;
     // 仰角只轉鏡頭，不進模擬。
     pitch.0 = (pitch.0 - mouse.delta.y * MOUSE_SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    // F 收起手機：記到模擬真的走了一步才清掉，畫面比模擬快時也不會漏掉。
+    if keys.just_pressed(KeyCode::KeyF) {
+        input.0.put_phone_away = true;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         next.set(AppState::Paused);
     }

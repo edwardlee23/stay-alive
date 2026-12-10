@@ -7,12 +7,15 @@ use crate::levels::{CurrentLevel, has_next_level};
 use crate::save::ProgressRes;
 use crate::sim_plugin::{Facts, SimWorld};
 use crate::state::AppState;
+use crate::story::{chapter, finished, story};
 use crate::text;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use stay_alive_core::death::DeathKind;
+use stay_alive_core::facts::FactBook;
 use stay_alive_core::level::{level_count, load_level_at};
 use stay_alive_core::sim::Outcome;
+use stay_alive_core::story::Chapter;
 
 /// 死亡時鏡頭倒下並淡出成黑的秒數。
 pub(crate) const FALL_SECS: f32 = 0.6;
@@ -38,6 +41,8 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<DeathTimer>()
         .add_systems(OnEnter(AppState::Title), spawn_title)
         .add_systems(OnEnter(AppState::LevelSelect), spawn_level_select)
+        .add_systems(OnEnter(AppState::StorySelect), spawn_story_select)
+        .add_systems(OnEnter(AppState::StoryIntro), spawn_story_intro)
         .add_systems(
             Update,
             highlight_level
@@ -46,7 +51,12 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(OnEnter(AppState::Paused), spawn_paused)
         .add_systems(OnEnter(AppState::Dead), start_death)
-        .add_systems(OnEnter(AppState::Cleared), spawn_cleared.after(finish_leg))
+        .add_systems(
+            OnEnter(AppState::Cleared),
+            spawn_cleared
+                .after(finish_leg)
+                .after(crate::story::finish_leg),
+        )
         .add_systems(Update, fit_ui_to_window)
         .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)));
 }
@@ -129,6 +139,7 @@ fn spawn_title(mut commands: Commands, font: Res<UiFont>, progress: Res<Progress
                 30.0,
                 Color::srgb(1.0, 0.85, 0.3),
             ));
+            p.spawn(line(&font, text::STORY_HINT, 20.0, DIM));
             p.spawn(line(&font, endless, 20.0, DIM));
             p.spawn(line(&font, text::ABOUT_HINT, 20.0, DIM));
         });
@@ -200,6 +211,83 @@ fn highlight_level(current: Res<CurrentLevel>, mut rows: Query<(&LevelRow, &mut 
             UNSELECTED
         }));
     }
+}
+
+const KEYS_COLOR: Color = Color::srgb(1.0, 0.85, 0.3);
+
+/// 選章畫面：列出每章的數字鍵、章名與角色，玩完的章節標「已完成」。
+fn spawn_story_select(mut commands: Commands, font: Res<UiFont>, progress: Res<ProgressRes>) {
+    commands
+        .spawn((DespawnOnExit(AppState::StorySelect), overlay(0.7)))
+        .with_children(|p| {
+            p.spawn(line(&font, text::STORY_SELECT_TITLE, 44.0, Color::WHITE));
+            for (i, c) in story().chapters.iter().enumerate() {
+                let mut row = text::fill(
+                    text::STORY_ROW,
+                    &[&(i + 1).to_string(), &c.title, c.role.name()],
+                );
+                let done = progress.0.story_done.contains(&c.id);
+                if done {
+                    row = format!("{row}　{}", text::STORY_DONE);
+                }
+                let color = if done { DIM } else { Color::WHITE };
+                p.spawn(line(&font, row, 28.0, color));
+            }
+            p.spawn(line(&font, text::STORY_SELECT_KEYS, 20.0, KEYS_COLOR));
+        });
+}
+
+/// 一章的開場：章名、角色、開場文字與第 1 段的串場文字。
+fn spawn_story_intro(mut commands: Commands, font: Res<UiFont>, mode: Res<GameMode>) {
+    let GameMode::Story { chapter: c, .. } = *mode else {
+        return;
+    };
+    let c = chapter(c);
+    commands
+        .spawn((DespawnOnExit(AppState::StoryIntro), overlay(0.8)))
+        .with_children(|p| {
+            p.spawn(line(&font, c.title.clone(), 48.0, Color::WHITE));
+            p.spawn(line(&font, c.role.name(), 22.0, DIM));
+            p.spawn(line(&font, c.intro.clone(), 28.0, Color::WHITE));
+            p.spawn(line(&font, c.legs[0].before.clone(), 24.0, DIM));
+            p.spawn(line(&font, text::STORY_NEXT_KEYS, 22.0, KEYS_COLOR));
+        });
+}
+
+/// 章末：反思一句、真實數據與來源，Enter 回選章。
+fn spawn_story_ending(commands: &mut Commands, font: &UiFont, book: &FactBook, c: &Chapter) {
+    let (mut node, bg) = overlay(0.85);
+    node.row_gap = px(10);
+    commands
+        .spawn((DespawnOnExit(AppState::Cleared), node, bg))
+        .with_children(|p| {
+            p.spawn(line(font, c.title.clone(), 40.0, Color::WHITE));
+            p.spawn(line(
+                font,
+                c.ending.clone(),
+                30.0,
+                Color::srgb(0.5, 1.0, 0.5),
+            ));
+            p.spawn(line(font, text::FACTS_HEADING, 24.0, Color::WHITE));
+            for f in c.fact_ids.iter().filter_map(|id| book.fact(id)) {
+                p.spawn(line(font, f.text.clone(), 22.0, Color::WHITE));
+                p.spawn(line(
+                    font,
+                    text::fill(text::SOURCE, &[&f.source_name, &f.period, &f.verified_on]),
+                    16.0,
+                    DIM,
+                ));
+                // 網址不折行：在斜線處斷開會看不出是同一個網址。
+                p.spawn(line_with(
+                    font,
+                    f.display_url(),
+                    14.0,
+                    DIM,
+                    LineBreak::NoWrap,
+                ));
+            }
+            p.spawn(line(font, text::STORY_END_KEYS, 22.0, KEYS_COLOR));
+        });
 }
 
 fn spawn_paused(mut commands: Commands, font: Res<UiFont>) {
@@ -306,6 +394,7 @@ fn death_sequence(
             }
             let keys = match *mode {
                 GameMode::Levels => text::DEAD_KEYS,
+                GameMode::Story { .. } => text::STORY_DEAD_KEYS,
                 GameMode::Endless(run) => {
                     p.spawn(line(
                         &font,
@@ -333,11 +422,22 @@ fn spawn_cleared(
     world: Res<SimWorld>,
     current: Res<CurrentLevel>,
     mode: Res<GameMode>,
+    facts: Res<Facts>,
 ) {
+    // 劇情模式：最後一段過完是章末；其他段顯示下一段的串場文字，Enter 繼續。
+    if let GameMode::Story { chapter: c, leg } = *mode
+        && finished(c, leg)
+    {
+        spawn_story_ending(&mut commands, &font, &facts.0, chapter(c));
+        return;
+    }
     // 無盡生存：到便利商店或平安到家，Enter 走下一段。
     // 關卡模式：還有下一關時 Enter 進下一關；最後一關 Enter 重玩，並換成全破的文案。
     let (sub, keys) = match *mode {
         GameMode::Endless(run) => (cleared_line(&run), text::ENDLESS_NEXT_KEYS),
+        GameMode::Story { chapter: c, leg } => {
+            (chapter(c).legs[leg].before.clone(), text::STORY_NEXT_KEYS)
+        }
         GameMode::Levels if has_next_level(current.0) => {
             (text::CLEARED_SUB.to_string(), text::CLEARED_KEYS_NEXT)
         }

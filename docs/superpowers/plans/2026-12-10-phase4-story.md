@@ -142,11 +142,15 @@
 - 死亡、過關、章末依設計決定 5、6；章末 `mark_story_done` 並寫存檔。
 - [ ] 測試先寫（Task 6），看失敗，再實作。
 
+**PR B 實作**：開場用新狀態 `AppState::StoryIntro`（章名、角色、開場文字、第 1 段的串場文字，`STORY_NEXT_KEYS`，Enter 開始、Esc 回標題）；之後每段的串場文字放在上一段的過關畫面（沿用 Cleared）。`GameMode::Story { chapter, leg }` 在進過關畫面時推進 leg，最後一段過完 leg 等於段數，過關畫面改顯示章末（章名、反思、數據與來源、「Enter 回劇情選單」；Esc 也回標題，畫面不列）。進選章畫面時模式回 `Levels`。標題 T 排在 E 之後，進選章時模式重設，所以同一幀放開 T、E 或按 Enter 時狀態與模式一致。選章畫面每列用新字串 `STORY_ROW="{}　{}（{}）"`（數字鍵、章名、角色名），玩完的加「已完成」。
+
 ### Task 5：手機畫面與 HUD
 
 **Files:** Modify `crates/game/src/hud.rs`、`input.rs`（F → `put_phone_away`，只在 Playing）。
 - phone_up 時畫面下方約 60% 被手機蓋住（深色圓角框、訊息文字、底部「F 收起手機」）；收起就消失。
 - HUD 標題在劇情模式顯示 `STORY_HUD`（章名、段數），並在右上角顯示角色名。
+
+**PR B 實作**：角色名放在右上標題框的第二行（同一個框，不另開），劇情模式的標題不列關卡名。F 在遊玩中記到模擬真的走了一步才清掉（和滑鼠轉頭量一樣），畫面比模擬快時也不會漏掉。手機畫面在遊玩與暫停中顯示，訊息依 `phone_message()` 對 `phone_messages` 取餘數。
 
 ### Task 6：無頭測試與文件
 
@@ -154,4 +158,6 @@
 - 測試：`title_t_opens_story_select`、`story_chapter_uses_role_profile`（第一章開始後 World 的 profile 是 ELDER）、`story_phone_only_for_student`（第一、二章沒有 phone；第三章有）、`story_death_retries_same_leg`、`story_clear_advances_leg`、`story_end_marks_done_and_saves`、`story_esc_returns_to_levels_mode`（回標題後 GameMode::Levels、再進關卡模式 profile 是 ADULT、沒手機）、`story_clear_does_not_mark_levels`。
 - README 加劇情模式段落；AGENTS.md 更新 layout 與「第 4 階段完成」。
 - 截圖：選章、第三章手機畫面、章末反思（debug 環境變數可比照 `STAY_ALIVE_DEBUG_ENDLESS` 加 `STAY_ALIVE_DEBUG_STORY=章,段`）。
+
+**PR B 實作**：`STAY_ALIVE_DEBUG_STORY` 另接受 `select`（直接開選章畫面）。除了上列 8 個測試，另加 `title_shows_story_hint`、`story_f_puts_phone_away`、`story_leg_applies_traffic`、`t_held_from_death_screen_does_not_open_story`、`story_intro_esc_returns_to_title`。
 - 開 PR B（`Closes #7`）。

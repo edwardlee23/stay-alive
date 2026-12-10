@@ -11,6 +11,7 @@ mod scene;
 mod screens;
 pub mod sim_plugin;
 pub mod state;
+mod story;
 mod vehicles;
 
 use bevy::prelude::*;
@@ -45,6 +46,17 @@ pub(crate) mod text {
     pub const ENDLESS_HUD: &str = "無盡生存　第 {} 天　{}";
     pub const ENDLESS_OUTBOUND: &str = "去程";
     pub const ENDLESS_RETURN: &str = "回程";
+    pub const STORY_HINT: &str = "T 劇情模式";
+    pub const STORY_SELECT_TITLE: &str = "劇情模式";
+    pub const STORY_SELECT_KEYS: &str = "1–3 選章　　Esc 回標題";
+    /// 選章畫面的一列：數字鍵、章名、角色名。
+    pub const STORY_ROW: &str = "{}　{}（{}）";
+    pub const STORY_DONE: &str = "已完成";
+    pub const STORY_HUD: &str = "{}　{}／{}";
+    pub const STORY_NEXT_KEYS: &str = "Enter 繼續　　Esc 回標題";
+    pub const STORY_END_KEYS: &str = "Enter 回劇情選單";
+    pub const STORY_DEAD_KEYS: &str = "Enter 重走這一段　　Esc 回標題";
+    pub const PHONE_HINT: &str = "F 收起手機";
     pub const ABOUT_TITLE: &str = "關於數據";
     pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
     pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
@@ -110,6 +122,16 @@ pub fn ui_strings() -> &'static [&'static str] {
         ENDLESS_HUD,
         ENDLESS_OUTBOUND,
         ENDLESS_RETURN,
+        STORY_HINT,
+        STORY_SELECT_TITLE,
+        STORY_SELECT_KEYS,
+        STORY_ROW,
+        STORY_DONE,
+        STORY_HUD,
+        STORY_NEXT_KEYS,
+        STORY_END_KEYS,
+        STORY_DEAD_KEYS,
+        PHONE_HINT,
         ABOUT_TITLE,
         ABOUT_NOTE,
         ABOUT_PAGE,

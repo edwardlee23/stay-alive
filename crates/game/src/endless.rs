@@ -18,6 +18,11 @@ pub enum GameMode {
     #[default]
     Levels,
     Endless(Run),
+    /// 劇情模式：第幾章、第幾段（都 0 起算）。最後一段過完時 leg 等於段數（章末）。
+    Story {
+        chapter: usize,
+        leg: usize,
+    },
 }
 
 pub(crate) fn plugin(app: &mut App) {
@@ -71,13 +76,13 @@ fn new_seed(input: u64) -> u64 {
 }
 
 /// 回標題時這一輪就結束了，模式回到關卡模式。
-fn back_to_levels(mut mode: ResMut<GameMode>) {
+pub(crate) fn back_to_levels(mut mode: ResMut<GameMode>) {
     mode.set_if_neq(GameMode::Levels);
 }
 
 /// E 是不是在標題畫面按下的；離開標題時清掉。
 #[derive(Resource, Default)]
-struct TitleEPressed(bool);
+pub(crate) struct TitleEPressed(bool);
 
 fn forget_title_e(mut pressed: ResMut<TitleEPressed>) {
     pressed.0 = false;
@@ -86,7 +91,7 @@ fn forget_title_e(mut pressed: ResMut<TitleEPressed>) {
 /// 標題畫面放開 E：解鎖了才開新的一輪，從第 1 天去程開始；沒解鎖沒反應。
 /// E 在遊戲中是右轉頭，按下就開始的話，還按著的 E 會讓開局就轉向，所以等放開才開始。
 /// 只認在標題畫面按下的 E：在死亡或過關畫面就按著、回標題後才放開的不算。
-fn title_endless_key(
+pub(crate) fn title_endless_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut pressed: ResMut<TitleEPressed>,
     progress: Res<ProgressRes>,
@@ -174,6 +179,7 @@ pub(crate) fn hud_title(mode: &GameMode, world: &World) -> String {
             let head = text::fill(text::ENDLESS_HUD, &[&run.day.to_string(), leg]);
             format!("{head}　{title}")
         }
+        GameMode::Story { chapter, leg } => crate::story::hud_title(*chapter, *leg),
     }
 }
 

@@ -60,6 +60,7 @@ impl Plugin for SimPlugin {
                 crate::about::plugin,
                 crate::save::plugin,
                 crate::endless::plugin,
+                crate::story::plugin,
             ))
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(
@@ -78,6 +79,7 @@ impl Plugin for SimPlugin {
         for from in [
             AppState::Title,
             AppState::LevelSelect,
+            AppState::StoryIntro,
             AppState::Dead,
             AppState::Cleared,
         ] {
@@ -100,7 +102,7 @@ pub fn new_world(level: usize, attempt: u64) -> World {
 }
 
 /// 開新的一局；關卡換了就移除舊關卡的實體，畫面層看到 LoadedLevel 改變會依新關卡重建。
-/// 關卡模式玩選的那一關；無盡生存玩這一段的關卡，套上當天難度。
+/// 關卡模式玩選的那一關；無盡生存玩這一段的關卡，套上當天難度；劇情模式玩這一段的關卡，用該章的角色。
 #[allow(clippy::too_many_arguments)]
 fn start_new_round(
     mut commands: Commands,
@@ -115,6 +117,7 @@ fn start_new_round(
     let (index, new) = match *mode {
         GameMode::Levels => (current.0, new_world(current.0, round.0)),
         GameMode::Endless(run) => (run.level_index(), run.world()),
+        GameMode::Story { chapter, leg } => crate::story::world_for(chapter, leg, round.0),
     };
     if loaded.0 != index {
         for e in &scoped {
@@ -135,9 +138,10 @@ fn advance_world(
 ) {
     let before = world.0.time;
     let outcome = *world.0.advance(time.delta_secs(), &input.0);
-    // 這一幀真的走了模擬步才把轉頭量用掉；畫面比模擬快時，滑鼠移動留到下一幀。
+    // 這一幀真的走了模擬步才把轉頭量與收起手機用掉；畫面比模擬快時，留到下一幀。
     if world.0.time != before {
         input.0.turn = 0.0;
+        input.0.put_phone_away = false;
     }
     match outcome {
         Outcome::Running => {}
