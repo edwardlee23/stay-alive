@@ -99,7 +99,7 @@ verified_on = "2026-12-09"
 
 [[facts]]
 id = "ped-walk-speed-rule"
-text = "行人綠燈的閃爍秒數（讓人走完全程的時間）依法以每秒 1 公尺計算；學童眾多的地點才放慢到每秒 0.8 公尺。"
+text = "行人綠燈的閃爍秒數（讓已走上斑馬線的人走完全程或走到安全島的時間），依法以每秒 1 公尺計算；學童眾多的地點用每秒 0.8 公尺。"
 source_name = "全國法規資料庫：道路交通標誌標線號誌設置規則第 231 條"
 source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040014&flno=231"
 period = "2026-12-10 查閱的現行條文"

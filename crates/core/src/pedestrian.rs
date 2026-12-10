@@ -21,7 +21,7 @@ impl Profile {
         radius: 0.3,
     };
 
-    /// 長輩（劇情第一章）：號誌秒數依法以每秒 1 公尺算，長輩走不到；高雄對長者路口改用 0.8。
+    /// 長輩（劇情第一章）：閃爍秒數依法以每秒 1 公尺算，長輩走不到；高雄對長者路口改用 0.8。
     pub const ELDER: Profile = Profile {
         walk_speed: 0.8,
         turn_speed: 1.5,
