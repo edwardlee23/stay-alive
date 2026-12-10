@@ -57,7 +57,7 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             platform: linux-x64
     runs-on: ${{ matrix.os }}
     # release 建置沒有快取時比 dev 久，留足空間。

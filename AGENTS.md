@@ -47,7 +47,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 每個 PR 都部署網頁版預覽供試玩（第 1 階段 PR #2 起）；合併不等使用者試玩，自我審查與 `check` 通過就合併（使用者 2026-12-09 決定）。
 - Dependabot 每週檢查 cargo 與 GitHub Actions；minor 與 patch 在 CI 通過後自動合併，major 由人審。0.x 版本的 minor 號與 0.0.x 的任何升級都是破壞性改版，也由人審；Bevy 的 minor 升級不由 Dependabot 提議，當成計畫中的遷移來做。
 - Dependabot 的 PR 由 `GITHUB_TOKEN` 自動合併，這種 push 不會在 `main` 觸發 CI。這些 commit 只有 PR 上的 `check` 驗證過。
-- 發佈：`crates/core` 與 `crates/game` 的 `version` 改成新版號（例如 `0.2.0`），經 PR 合併後在 `main` 推 tag `v<版號>`（`git tag v0.2.0 origin/main && git push origin v0.2.0`）。`release.yml` 先檢查 tag 與 `crates/game/Cargo.toml` 的 version 相同、跑完整本機檢查那四步，再在 `windows-latest`、`ubuntu-latest` 用 `--release` 建執行檔，打包成 `stay-alive-v<版號>-windows-x64.zip` 與 `stay-alive-v<版號>-linux-x64.tar.gz`（執行檔、`assets/`、LICENSE、ASSETS.md、README.md），用 `GITHUB_TOKEN` 的 `gh release create` 發到 https://github.com/edwardlee23/stay-alive/releases 。任何一步失敗就不發佈。
+- 發佈：`crates/core` 與 `crates/game` 的 `version` 改成新版號（例如 `0.2.0`），經 PR 合併後在 `main` 推 tag `v<版號>`（`git tag v0.2.0 origin/main && git push origin v0.2.0`）。`release.yml` 先檢查 tag 與 `crates/game/Cargo.toml` 的 version 相同、跑完整本機檢查那四步，再在 `windows-latest`、`ubuntu-24.04` 用 `--release` 建執行檔（Linux 釘 24.04：`ubuntu-latest` 的 glibc 太新，舊發行版跑不起來），打包成 `stay-alive-v<版號>-windows-x64.zip` 與 `stay-alive-v<版號>-linux-x64.tar.gz`（執行檔、`assets/`、LICENSE、ASSETS.md、README.md），用 `GITHUB_TOKEN` 的 `gh release create` 發到 https://github.com/edwardlee23/stay-alive/releases 。任何一步失敗就不發佈。
 - Kenney 模型由 Bevy 的 AssetServer 在執行時從執行檔旁的 `assets/` 讀（`cargo run` 時靠 `.cargo/config.toml` 的 `BEVY_ASSET_ROOT` 指到 repo 根目錄），所以發佈檔要帶 `assets/`，解開後執行檔與 `assets/` 留在同一個資料夾。
 - 改到 `release.yml` 的 PR 也會跑同樣的檢查與建置，壓縮檔上傳成 artifact（保留 1 天）供下載驗證，不發佈。
 

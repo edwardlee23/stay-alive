@@ -1,5 +1,8 @@
 //! Stay Alive：台灣過馬路。3D 第一人稱遊戲層，負責輸入、畫面與狀態切換。
 
+// Windows 的 release 版不開主控台視窗；debug 建置保留，方便看 log。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
