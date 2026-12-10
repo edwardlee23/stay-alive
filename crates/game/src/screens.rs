@@ -3,6 +3,7 @@
 use crate::UiFont;
 use crate::hud::pick;
 use crate::levels::{CurrentLevel, has_next_level};
+use crate::save::ProgressRes;
 use crate::sim_plugin::{Facts, SimWorld};
 use crate::state::AppState;
 use crate::text;
@@ -32,7 +33,7 @@ const PAPER: Color = Color::srgb(0.95, 0.92, 0.84);
 const INK: Color = Color::srgb(0.1, 0.1, 0.1);
 pub(crate) const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
 
-pub(crate) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     app.init_resource::<DeathTimer>()
         .add_systems(OnEnter(AppState::Title), spawn_title)
         .add_systems(OnEnter(AppState::LevelSelect), spawn_level_select)
@@ -109,7 +110,13 @@ pub(crate) fn line_with(
     )
 }
 
-fn spawn_title(mut commands: Commands, font: Res<UiFont>) {
+fn spawn_title(mut commands: Commands, font: Res<UiFont>, progress: Res<ProgressRes>) {
+    // 無盡生存破完全部關卡才解鎖；未解鎖時說明怎麼解鎖。
+    let endless = if progress.0.endless_unlocked() {
+        text::ENDLESS_HINT
+    } else {
+        text::ENDLESS_LOCKED
+    };
     commands
         .spawn((DespawnOnExit(AppState::Title), overlay(0.55)))
         .with_children(|p| {
@@ -121,6 +128,7 @@ fn spawn_title(mut commands: Commands, font: Res<UiFont>) {
                 30.0,
                 Color::srgb(1.0, 0.85, 0.3),
             ));
+            p.spawn(line(&font, endless, 20.0, DIM));
             p.spawn(line(&font, text::ABOUT_HINT, 20.0, DIM));
         });
 }

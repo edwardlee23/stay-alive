@@ -5,6 +5,7 @@ pub mod camera;
 mod hud;
 mod input;
 pub mod levels;
+pub mod save;
 mod scene;
 mod screens;
 pub mod sim_plugin;
@@ -16,7 +17,9 @@ use bevy::prelude::*;
 pub use about::{ABOUT_PER_PAGE, AboutPage, about_pages};
 pub use camera::{ground_to_world, vertical_fov, yaw_to_rotation};
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
+pub use save::{ProgressRes, SaveStore};
 pub use scene::PedSignalPost;
+pub use screens::plugin as screens_plugin;
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
 pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
@@ -28,6 +31,8 @@ pub(crate) mod text {
     pub const CONTROLS: &str = "W A S D 移動　滑鼠或 Q E 轉頭　Esc 暫停";
     pub const PRESS_START: &str = "按 Enter 開始";
     pub const ABOUT_HINT: &str = "I 關於數據";
+    pub const ENDLESS_HINT: &str = "E 無盡生存";
+    pub const ENDLESS_LOCKED: &str = "無盡生存：破完全部關卡後解鎖";
     pub const ABOUT_TITLE: &str = "關於數據";
     pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
     pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
@@ -82,6 +87,8 @@ pub fn ui_strings() -> &'static [&'static str] {
         CONTROLS,
         PRESS_START,
         ABOUT_HINT,
+        ENDLESS_HINT,
+        ENDLESS_LOCKED,
         ABOUT_TITLE,
         ABOUT_NOTE,
         ABOUT_PAGE,

@@ -54,7 +54,7 @@ impl Plugin for SimPlugin {
             .init_resource::<Round>()
             .insert_resource(SimWorld(new_world(0, 0)))
             .insert_resource(Facts(book))
-            .add_plugins((levels::plugin, crate::about::plugin))
+            .add_plugins((levels::plugin, crate::about::plugin, crate::save::plugin))
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(
                 PreUpdate,

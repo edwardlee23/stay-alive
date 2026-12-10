@@ -53,6 +53,8 @@
 
 Windows、Linux 執行檔：到 [Releases](https://github.com/edwardlee23/stay-alive/releases) 下載最新版的 `stay-alive-v<版號>-windows-x64.zip` 或 `stay-alive-v<版號>-linux-x64.tar.gz`，解開後執行資料夾裡的 `stay-alive.exe`（Windows）或 `stay-alive`（Linux）。執行檔要和同資料夾的 `assets/` 放在一起，3D 模型從那裡讀。這個平台依賴圖中每個 Rust crate（含建置期依賴）的授權列在同資料夾的 `THIRD_PARTY_LICENSES.txt`。Linux 版在 Ubuntu 24.04 建置，需要 glibc 2.39 以上（Ubuntu 24.04、Debian 13、Fedora 40 以後），以及 ALSA、udev、Wayland 或 X11 的執行函式庫（一般桌面發行版都有）。
 
+進度（過過的關卡、無盡生存最佳紀錄）存在本機：Windows 是 `%APPDATA%\stay-alive\progress.ron`，其他平台是 `$XDG_DATA_HOME/stay-alive/progress.ron`（沒設 `XDG_DATA_HOME` 時是 `~/.local/share/stay-alive/progress.ron`）；網頁版存在瀏覽器的 localStorage（鍵 `stay-alive.progress`），隱私模式下關掉所有隱私視窗後就沒了。破完全部關卡後，標題畫面會顯示無盡生存的入口。
+
 ## 開發
 
 需要 [rustup](https://rustup.rs/)；Rust 版本由 `rust-toolchain.toml` 釘在 1.100。Linux 另需 Bevy 的系統依賴：`sudo apt-get install libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`（Debian／Ubuntu）。

@@ -68,6 +68,7 @@ crates/core/src/level.rs        LevelDef（RON）與驗證
 crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
 crates/core/src/vision.rs       視野錐與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭
+crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無盡生存解鎖規則
 crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、run_robot、tally（各測試以 #[path] 引入）
@@ -82,6 +83,7 @@ crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
+crates/game/src/save.rs         SaveStore、ProgressRes：存檔讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關
 crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）

@@ -5,6 +5,7 @@ pub mod facts;
 pub mod geom;
 pub mod level;
 pub mod pedestrian;
+pub mod progress;
 pub mod rng;
 pub mod signal;
 pub mod sim;
