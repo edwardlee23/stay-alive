@@ -44,12 +44,18 @@ pub(crate) struct PlayerCamera;
 pub struct WheelchairHands;
 
 /// 手輪圈的中心（鏡頭座標，-Z 朝前）：左右各一，只有上緣露在畫面下緣。
-const RIM_CENTER: Vec3 = Vec3::new(0.38, -0.5, -0.45);
+/// 視野角最窄 70°、視窗最寬 21:9 時，手仍整個在畫面內（見 wheelchair_hands_on_screen）。
+const RIM_CENTER: Vec3 = Vec3::new(0.27, -0.43, -0.6);
 /// 手輪圈的半徑與管徑（公尺）。
 const RIM_RADIUS: f32 = 0.3;
 const RIM_TUBE: f32 = 0.012;
 /// 握在手輪圈上緣的手（半徑，公尺）。
 const HAND_RADIUS: f32 = 0.045;
+
+/// 左右兩隻手的中心（鏡頭座標）：手輪圈的上緣。
+pub(crate) fn hand_centers() -> [Vec3; 2] {
+    [-1.0, 1.0].map(|side| RIM_CENTER * Vec3::new(side, 1.0, 1.0) + Vec3::Y * RIM_RADIUS)
+}
 
 /// 鏡頭外掛；死亡計時自己初始化，無頭測試不加畫面外掛也能用。
 pub fn plugin(app: &mut App) {
@@ -117,10 +123,12 @@ fn build_hands(
                     Transform::from_translation(c)
                         .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
                 ));
+            }
+            for h in hand_centers() {
                 p.spawn((
                     Mesh3d(hand.clone()),
                     MeshMaterial3d(skin.clone()),
-                    Transform::from_translation(c + Vec3::Y * RIM_RADIUS),
+                    Transform::from_translation(h),
                 ));
             }
         });
@@ -354,6 +362,31 @@ mod tests {
         // 10 秒、每秒 1.8 次：約 18 次由下往上。
         assert!((17..=19).contains(&ups), "{ups} 次");
         assert_eq!(bob.offset(true, false, 1.0 / 60.0), 0.0);
+    }
+
+    /// 輪椅的手整個落在畫面內（下半部）：設定的視野角最窄 70° 到最寬 100°，16:9 與 21:9 的視窗都看得到。
+    #[test]
+    fn wheelchair_hands_on_screen() {
+        for h_deg in [70.0f32, 85.0, 100.0] {
+            for aspect in [16.0 / 9.0, 21.0 / 9.0] {
+                let h = h_deg.to_radians();
+                let tan_x = (h / 2.0).tan();
+                let tan_y = (vertical_fov(h, aspect) / 2.0).tan();
+                for c in hand_centers() {
+                    let d = -c.z;
+                    assert!(d > 0.0, "手要在鏡頭前方：{c}");
+                    let x = (c.x.abs() + HAND_RADIUS) / d;
+                    let y_top = (c.y + HAND_RADIUS) / d;
+                    let y_bottom = (c.y - HAND_RADIUS) / d;
+                    assert!(x < tan_x, "{h_deg}°、比例 {aspect}：手 {c} 超出左右邊");
+                    assert!(
+                        y_bottom > -tan_y,
+                        "{h_deg}°、比例 {aspect}：手 {c} 超出下緣"
+                    );
+                    assert!(y_top < 0.0, "手應在畫面下半部：{c}");
+                }
+            }
+        }
     }
 
     #[test]
