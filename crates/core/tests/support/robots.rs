@@ -330,7 +330,7 @@ pub fn policy_for_profile(level: &LevelDef, profile: Profile) -> Policy {
             let mut bot = Omniscient::new(level, OMNISCIENT_WARMUP);
             Box::new(move |w: &World| bot.input(w))
         }
-        "03-arcade" => Box::new(walker_for(level, true, profile.radius)),
+        "03-arcade" => Box::new(walker_as(level, true, profile)),
         "04-short-green" => {
             let mut bot = IslandHopper::new(level);
             Box::new(move |w: &World| bot.input(w))
@@ -393,6 +393,8 @@ pub fn put_phone_away_after(mut policy: Policy, secs: f32) -> Policy {
     })
 }
 
+/// 繞行前後找得到橫移線（避開柱子、輪椅找斜坡）的最遠距離（公尺）。
+const SIDEWAYS_SEARCH: f32 = 8.0;
 /// 全知機器人（第 3 關）出去繞之前，後方多遠內不能有車（公尺）。
 const BEHIND: f32 = 25.0;
 /// 成年人的半徑（公尺）；walker、detours 預設用它。
@@ -479,7 +481,8 @@ struct Waypoint {
 
 /// 沿騎樓中線往北，遇到障礙就往路緣外側繞，繞過就回中線，最後走到終點中心。
 /// 要繞到車道上的那幾段，先在騎樓路緣邊（車道外）停一個等待點。
-fn route(lv: &LevelDef, radius: f32) -> Vec<Waypoint> {
+fn route(lv: &LevelDef, profile: Profile) -> Vec<Waypoint> {
+    let radius = profile.radius;
     let a = arcade(lv);
     let cx = lv.start.x;
     let edge = a.min.x + radius + 0.05;
@@ -487,7 +490,8 @@ fn route(lv: &LevelDef, radius: f32) -> Vec<Waypoint> {
         pos: V2::new(x, y),
         wait: None,
     };
-    let blocked = lv.walk_blocked();
+    // 輪椅另把高低差當牆：橫移那條線要落在斜坡上。
+    let blocked = lv.walk_blocked_for(&profile);
     // 在 y 這條線上從中線橫移到繞行線，身體會不會碰到障礙（騎樓柱子等）。
     let sideways_clear = |y: f32, x1: f32| {
         let (lo, hi) = (cx.min(x1), cx.max(x1));
@@ -507,13 +511,14 @@ fn route(lv: &LevelDef, radius: f32) -> Vec<Waypoint> {
     };
     let mut out = Vec::new();
     for d in detours_for(lv, radius) {
-        // 橫移的那條線碰到柱子（身體大，柱子和道具之間的縫擠不過去）就提早出去、晚一點回來。
+        // 橫移的那條線碰到柱子（身體大，柱子和道具之間的縫擠不過去）或高低差（輪椅找斜坡）
+        // 就提早出去、晚一點回來，最多找 SIDEWAYS_SEARCH 公尺。
         let mut before = d.y0 - radius - 0.05;
-        while !sideways_clear(before, d.x) && before > d.y0 - 4.0 {
+        while !sideways_clear(before, d.x) && before > d.y0 - SIDEWAYS_SEARCH {
             before -= 0.05;
         }
         let mut after = d.y1 + radius + 0.05;
-        while !sideways_clear(after, d.x) && after < d.y1 + 4.0 {
+        while !sideways_clear(after, d.x) && after < d.y1 + SIDEWAYS_SEARCH {
             after += 0.05;
         }
         out.push(wp(cx, before - 0.6));
@@ -581,6 +586,15 @@ pub fn walker(lv: &LevelDef, look: bool) -> impl FnMut(&World) -> PedInput + 'st
     walker_for(lv, look, R)
 }
 
+/// 同 walker_for，照 profile 規劃：身體半徑之外，要斜坡的（輪椅）只從沒有高低差的地方進出騎樓。
+pub fn walker_as(
+    lv: &LevelDef,
+    look: bool,
+    profile: Profile,
+) -> impl FnMut(&World) -> PedInput + 'static {
+    walk_route(route(lv, profile), look)
+}
+
 /// 同 walker，照身體半徑 radius 規劃繞行路線。
 ///
 /// 成年人身材的機器人在等待點只看後方 BEHIND 公尺（第 3 關的數字不變）。走得比較慢或身體比較寬的
@@ -591,7 +605,20 @@ pub fn walker_for(
     look: bool,
     radius: f32,
 ) -> impl FnMut(&World) -> PedInput + 'static {
-    let points = route(lv, radius);
+    walk_route(
+        route(
+            lv,
+            Profile {
+                radius,
+                ..Profile::ADULT
+            },
+        ),
+        look,
+    )
+}
+
+/// 沿 points 走；look 為 true 時在等待點等車道沒車才出去繞。
+fn walk_route(points: Vec<Waypoint>, look: bool) -> impl FnMut(&World) -> PedInput + 'static {
     let mut next = 0;
     move |w: &World| {
         while next < points.len() && (points[next].pos - w.ped.pos).len() < 0.05 {

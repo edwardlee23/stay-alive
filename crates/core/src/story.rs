@@ -22,15 +22,18 @@ pub enum Role {
     Parent,
     /// 學生。
     Student,
+    /// 輪椅使用者。
+    Wheelchair,
 }
 
 impl Role {
-    /// 這個角色的步速、轉頭速度與身體大小。
+    /// 這個角色的步速、轉頭速度、身體大小、眼睛高度與能不能上下高低差。
     pub fn profile(self) -> Profile {
         match self {
             Role::Elder => Profile::ELDER,
             Role::Parent => Profile::PARENT,
             Role::Student => Profile::STUDENT,
+            Role::Wheelchair => Profile::WHEELCHAIR,
         }
     }
 
@@ -45,6 +48,7 @@ impl Role {
             Role::Elder => "長輩",
             Role::Parent => "推嬰兒車的家長",
             Role::Student => "學生",
+            Role::Wheelchair => "輪椅使用者",
         }
     }
 }
@@ -192,6 +196,7 @@ impl Story {
             Role::Elder.name(),
             Role::Parent.name(),
             Role::Student.name(),
+            Role::Wheelchair.name(),
         ];
         for c in &self.chapters {
             all.extend([c.title.as_str(), &c.intro, &c.ending]);
@@ -285,6 +290,11 @@ mod tests {
                     Role::Student,
                     vec!["01-right-turn", "02-left-turn"]
                 ),
+                (
+                    "wheelchair-rehab",
+                    Role::Wheelchair,
+                    vec!["03-arcade", "06-big-vehicle"]
+                ),
             ]
         );
         assert_eq!(s.phone_messages.len(), 5);
@@ -360,8 +370,21 @@ mod tests {
             (s.walk_speed, s.turn_speed, s.radius),
             (a.walk_speed, a.turn_speed, a.radius)
         );
+        let w = Role::Wheelchair.profile();
+        assert_eq!(
+            (w.walk_speed, w.turn_speed, w.radius, w.eye_height),
+            (1.0, 2.0, 0.45, 1.2)
+        );
+        assert!(w.needs_ramp, "輪椅上下不了沒有斜坡的高低差");
+        assert!(w.radius > p.radius, "輪椅比嬰兒車寬");
+        for r in [Role::Elder, Role::Parent, Role::Student] {
+            assert!(!r.profile().needs_ramp, "{r:?} 走得上路緣");
+            assert_eq!(r.profile().eye_height, 1.6);
+        }
         assert!(Role::Student.has_phone());
         assert!(!Role::Elder.has_phone() && !Role::Parent.has_phone());
+        assert!(!Role::Wheelchair.has_phone());
+        assert_eq!(Role::Wheelchair.name(), "輪椅使用者");
         assert_eq!(Role::Elder.name(), "長輩");
         assert_eq!(Role::Parent.name(), "推嬰兒車的家長");
         assert_eq!(Role::Student.name(), "學生");
@@ -382,7 +405,7 @@ mod tests {
         for m in &s.phone_messages {
             assert!(all.contains(&m.as_str()));
         }
-        for r in [Role::Elder, Role::Parent, Role::Student] {
+        for r in [Role::Elder, Role::Parent, Role::Student, Role::Wheelchair] {
             assert!(all.contains(&r.name()));
         }
     }

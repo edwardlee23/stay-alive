@@ -1,12 +1,12 @@
 //! 劇情模式每章每段的難度測試：照角色的步速、轉頭與身體大小（學生另開手機），
-//! 照安全提示玩的全知機器人每段仍過得去（設計決定 4）；粗心玩法下長輩與家長每一段都不比成年人安全太多（至少成年人死亡數的九成）。
+//! 照安全提示玩的全知機器人每段仍過得去（設計決定 4）；粗心玩法下長輩、家長與輪椅使用者每一段都不比成年人安全太多（至少成年人死亡數的九成）。
 
 #[path = "support/robots.rs"]
 mod robots;
 
 use robots::{
     PHONE_REACTION, Policy, forward_only, limit_for, policy_for_profile, put_phone_away_after,
-    run_robot_as, tally_as, walk_on_green, walker_for,
+    run_robot_as, tally_as, walk_on_green, walker_as,
 };
 use stay_alive_core::endless::apply;
 use stay_alive_core::level::{LevelDef, level_count, load_level_at};
@@ -75,14 +75,14 @@ fn every_story_leg_is_winnable() {
 }
 
 /// 該關的粗心玩法與時限（同 endless.rs）：第 5 關只按前進；第 3 關不看後方就往外繞
-/// （照身體半徑規劃路線）；其他關綠燈就走。粗心玩法不收手機。
+/// （照身體半徑規劃路線，輪椅只從斜坡進出騎樓）；其他關綠燈就走。粗心玩法不收手機。
 fn careless(lv: &LevelDef, profile: Profile) -> (Box<dyn Fn() -> Policy>, f32) {
     match lv.id.as_str() {
         "05-no-signal" => (Box::new(forward_only), 60.0),
         "03-arcade" => {
             let lv = lv.clone();
             (
-                Box::new(move || -> Policy { Box::new(walker_for(&lv, false, profile.radius)) }),
+                Box::new(move || -> Policy { Box::new(walker_as(&lv, false, profile)) }),
                 180.0,
             )
         }
@@ -99,7 +99,7 @@ fn careless_deaths(lv: &LevelDef, profile: Profile) -> u32 {
 /// 粗心玩法下角色死亡數至少要有成年人的幾成（同一段、同樣 600 局）。
 const ROLE_MIN_RATIO: f32 = 0.9;
 
-/// 粗心玩法下，長輩與推嬰兒車的家長每一段的死亡局數至少是成年人走同一段的 ROLE_MIN_RATIO 倍。
+/// 粗心玩法下，長輩、推嬰兒車的家長與輪椅使用者每一段的死亡局數至少是成年人走同一段的 ROLE_MIN_RATIO 倍。
 /// 學生和成年人同速同身材，手機只影響畫面與眼神接觸（粗心機器人本來就不看駕駛），所以不比；
 /// 手機的效果由 sim 的單元測試涵蓋。
 #[test]

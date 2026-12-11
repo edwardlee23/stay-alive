@@ -25,14 +25,15 @@ pub use audio::{
     DriverShout, ENGINE_VOICES, EngineSlot, Sfx, SoundKind, UiSound, plugin as audio_plugin,
 };
 pub use camera::{
-    TITLE_ORBIT_CENTER, ground_to_world, plugin as camera_plugin, vertical_fov, yaw_to_rotation,
+    TITLE_ORBIT_CENTER, WheelchairHands, ground_to_world, plugin as camera_plugin, vertical_fov,
+    yaw_to_rotation,
 };
 pub use endless::GameMode;
 pub use input::plugin as input_plugin;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use props::{Decor, Mat, Prim, PropAssets, vehicle_parts};
 pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
-pub use scene::PedSignalPost;
+pub use scene::{CurbStone, PedSignalPost, RampBand};
 pub use screens::{design_height, plugin as screens_plugin, select_layout};
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
@@ -65,7 +66,7 @@ pub(crate) mod text {
     pub const ENDLESS_RETURN: &str = "回程";
     pub const STORY_HINT: &str = "T 劇情模式";
     pub const STORY_SELECT_TITLE: &str = "劇情模式";
-    pub const STORY_SELECT_KEYS: &str = "1–3 選章　　Esc 回標題";
+    pub const STORY_SELECT_KEYS: &str = "1–4 選章　　Esc 回標題";
     /// 選章畫面的一列：數字鍵、章名、角色名。
     pub const STORY_ROW: &str = "{}　{}（{}）";
     pub const STORY_DONE: &str = "已完成";
