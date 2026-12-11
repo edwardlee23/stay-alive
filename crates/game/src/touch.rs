@@ -15,6 +15,7 @@ use crate::state::AppState;
 use crate::story::{finished, story};
 use crate::text;
 use bevy::input::InputSystems;
+use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -23,6 +24,9 @@ use stay_alive_core::level::{level_count, level_number_at};
 
 /// 沒有視窗時（無頭測試）換算觸控位置用的視窗大小（邏輯像素）。
 pub const TOUCH_FALLBACK_VIEWPORT: Vec2 = Vec2::new(1280.0, 720.0);
+
+/// 最後一次觸控後這麼久之內收到的滑鼠事件，當成瀏覽器跟著觸控送的相容事件，不算真的滑鼠。
+const TOUCH_MOUSE_GRACE_SECS: f32 = 0.5;
 
 /// 虛擬搖桿推到底的距離（邏輯像素）。
 const STICK_RADIUS: f32 = 70.0;
@@ -76,12 +80,24 @@ enum Finger {
     Ignored,
 }
 
-/// 觸控狀態：用過觸控沒有（之後才顯示按鈕、遊玩時不鎖游標）、每根手指在做什麼、下一幀要放開的鍵。
+/// 觸控狀態：觸控是否啟用（顯示按鈕、遊玩時不鎖游標）、每根手指在做什麼、下一幀要放開的鍵。
+/// 摸螢幕就啟用；之後改用真的滑鼠（沒有手指按著、離上次觸控夠久）就關掉。
 #[derive(Resource, Default)]
 pub struct TouchState {
     pub active: bool,
     fingers: HashMap<u64, Finger>,
     release: Vec<KeyCode>,
+    /// 最後一次收到觸控事件的真實時間（開機後經過的秒數）。
+    last_touch: Option<f32>,
+    /// 這一幀是否有手指按著或剛觸控過：網頁版 winit 會把觸控也送成滑鼠移動，這時不採用滑鼠移動量。
+    recent: bool,
+}
+
+impl TouchState {
+    /// 現在的滑鼠移動是不是觸控跟著送的：有手指按著，或剛觸控過。
+    pub(crate) fn mouse_is_touch(&self) -> bool {
+        self.recent || !self.fingers.is_empty()
+    }
 }
 
 /// 虛擬搖桿這一幀的移動量（-1 到 1）；stick 是搖桿的起點與手指位置（邏輯像素），畫面用。
@@ -99,6 +115,8 @@ pub(crate) struct TouchLook(pub Vec2);
 /// 觸控邏輯：讀觸控、算按鈕。由 SimPlugin 掛上，無頭測試也會跑。
 pub(crate) fn plugin(app: &mut App) {
     app.add_message::<TouchInput>()
+        .add_message::<MouseMotion>()
+        .add_message::<MouseButtonInput>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<TouchState>()
         .init_resource::<TouchButtons>()
@@ -128,7 +146,7 @@ fn detect_coarse_pointer(mut touch: ResMut<TouchState>) {
     }
 }
 
-/// 用過觸控沒有；遊玩時用過觸控就不鎖游標（觸控裝置沒有 pointer lock）。
+/// 觸控沒啟用；啟用時遊玩不鎖游標（觸控裝置沒有 pointer lock）。
 pub(crate) fn touch_inactive(touch: Res<TouchState>) -> bool {
     !touch.active
 }
@@ -163,8 +181,12 @@ fn read_touches(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut movement: ResMut<TouchMove>,
     mut look: ResMut<TouchLook>,
+    time: Res<Time<Real>>,
+    mut mouse_motion: MessageReader<MouseMotion>,
+    mut mouse_buttons: MessageReader<MouseButtonInput>,
 ) {
     let touch = touch.bypass_change_detection();
+    let mouse_used = mouse_motion.read().count() + mouse_buttons.read().count() > 0;
     // 上一幀點下的鍵這一幀放開：和鍵盤點一下一樣，下一個畫面只看到 just_released。
     for k in touch.release.drain(..) {
         keys.release(k);
@@ -172,16 +194,21 @@ fn read_touches(
     let size = viewport(&windows);
     let now = *state.get();
     let playing = now == AppState::Playing;
+    let mut touched = false;
     for m in messages.read() {
+        touched = true;
         let n = m.position / size;
         match m.phase {
             TouchPhase::Started => {
-                touch.active = true;
+                // 還沒啟用時按鈕看不見：第一下只把觸控啟用，不按到看不見的按鈕、不推搖桿。
+                let was_active = std::mem::replace(&mut touch.active, true);
                 let has_stick = touch
                     .fingers
                     .values()
                     .any(|f| matches!(f, Finger::Stick { .. }));
-                let finger = if let Some(b) = hit(&buttons.0, n) {
+                let finger = if !was_active {
+                    Finger::Ignored
+                } else if let Some(b) = hit(&buttons.0, n) {
                     Finger::Button {
                         key: b.key,
                         rect: b.rect,
@@ -226,6 +253,17 @@ fn read_touches(
                 touch.fingers.remove(&m.id);
             }
         }
+    }
+    let now_secs = time.elapsed_secs();
+    if touched {
+        touch.last_touch = Some(now_secs);
+    }
+    touch.recent = touch
+        .last_touch
+        .is_some_and(|t| now_secs - t < TOUCH_MOUSE_GRACE_SECS);
+    // 混用裝置：觸控之後改用真的滑鼠，就收起按鈕，下次進遊玩時照常鎖游標。
+    if mouse_used && !touch.mouse_is_touch() {
+        touch.active = false;
     }
     let stick = touch
         .fingers

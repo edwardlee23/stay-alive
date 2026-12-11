@@ -91,6 +91,7 @@ fn walk_and_look(
     mouse: Res<AccumulatedMouseMotion>,
     touch_move: Res<TouchMove>,
     mut touch_look: ResMut<TouchLook>,
+    touch: Res<TouchState>,
     time: Res<Time>,
     world: Res<SimWorld>,
     settings: Res<SettingsRes>,
@@ -106,8 +107,14 @@ fn walk_and_look(
     // 鍵盤與虛擬搖桿相加，夾在 -1 到 1；沒有觸控時搖桿是 0，和只有鍵盤一樣。
     input.0.forward = (axis(KeyCode::KeyW, KeyCode::KeyS) + touch_move.forward).clamp(-1.0, 1.0);
     input.0.strafe = (axis(KeyCode::KeyD, KeyCode::KeyA) + touch_move.strafe).clamp(-1.0, 1.0);
-    // 觸控拖曳和滑鼠移動一樣算，用掉就歸零。
-    let look = mouse.delta + std::mem::take(&mut touch_look.0);
+    // 觸控拖曳和滑鼠移動一樣算，用掉就歸零。網頁版 winit 會把觸控也送成滑鼠移動：
+    // 有手指按著或剛觸控過時不採用滑鼠移動量，免得拖曳轉兩倍、推搖桿也轉頭。
+    let mouse_delta = if touch.mouse_is_touch() {
+        Vec2::ZERO
+    } else {
+        mouse.delta
+    };
+    let look = mouse_delta + std::mem::take(&mut touch_look.0);
     // 正值往左轉：Q 往左、E 往右；滑鼠往右（delta.x > 0）往右轉。
     let turn_speed = world.0.ped.profile.turn_speed;
     input.0.turn +=

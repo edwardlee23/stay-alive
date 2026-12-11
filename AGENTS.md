@@ -38,7 +38,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。
 - 每筆數據都要有 https 來源 URL、資料期間與 `verified_on`（YYYY-MM-DD）。
 - 網頁版需要 Bevy 的 `webgl2` feature：多數瀏覽器還沒有 WebGPU。只加在 wasm32 target 的依賴上。
-- 觸控只在用過觸控（或網頁版主要指標是觸控）後才出現按鈕與改變輸入；觸控按鈕送出各畫面已有的按鍵，不另寫畫面邏輯，只用鍵鼠時行為不變。新畫面或新按鍵要在 `touch.rs` 的 `buttons_for` 補上對應的按鈕。
+- 觸控只在摸過螢幕（或網頁版主要指標是觸控）後才出現按鈕與改變輸入，之後改用真的滑鼠就關掉；有手指按著或剛觸控過時不採用滑鼠移動量（網頁版 winit 把觸控也送成滑鼠移動）；觸控按鈕送出各畫面已有的按鍵，不另寫畫面邏輯，只用鍵鼠時行為不變。新畫面或新按鍵要在 `touch.rs` 的 `buttons_for` 補上對應的按鈕。
 
 ## 合併、發佈與依賴更新
 
@@ -94,7 +94,7 @@ crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死�
 crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段落推進、死亡重走、章末記錄、依角色建世界與 HUD 標題
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關；標題背景的車流、套用設定的視野角
-crates/game/src/input.rs        鍵盤與滑鼠（加上觸控搖桿與拖曳）→ PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock；用過觸控不鎖）
+crates/game/src/input.rs        鍵盤與滑鼠（加上觸控搖桿與拖曳）→ PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock；觸控啟用時不鎖）
 crates/game/src/touch.rs        觸控（手機與平板）：各畫面的觸控按鈕送出同一個按鍵、遊玩中左半虛擬搖桿右半拖曳轉頭、按鈕與搖桿圖示
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿；產生道具模型與街景裝飾
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記（汽車用 Kenney 模型，機車與公車用 props）

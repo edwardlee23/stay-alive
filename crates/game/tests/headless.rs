@@ -1,5 +1,6 @@
 //! 無頭整合測試：不開視窗、不渲染，只跑狀態切換與模擬。
 
+use bevy::input::mouse::MouseMotion;
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
@@ -2318,7 +2319,15 @@ fn scooter_model_matches_parts() {
 // ── 觸控（網頁版的手機與平板）──────────────────────────────
 
 /// 有 Bevy InputPlugin 的無頭 App：鍵盤狀態每幀由 InputPlugin 清掉，觸控按鈕送出的按鍵跟真的視窗一樣。
+/// 觸控一開始就啟用（像網頁版在手機上偵測到觸控為主），第一下點擊就有作用。
 fn touch_app() -> App {
+    let mut app = touch_app_inactive();
+    app.world_mut().resource_mut::<TouchState>().active = true;
+    app
+}
+
+/// 觸控還沒啟用的無頭 App（桌機，或還沒摸過螢幕）。
+fn touch_app_inactive() -> App {
     let mut app = App::new();
     app.insert_resource(SaveStore::Memory(Default::default()));
     app.add_plugins((
@@ -2625,12 +2634,105 @@ fn touch_buttons_appear_only_after_touch() {
 /// 只用鍵盤：觸控沒啟用、不出按鈕狀態以外的任何改變，W 照樣往前走。
 #[test]
 fn keyboard_only_leaves_touch_inactive() {
-    let mut app = touch_app();
+    let mut app = touch_app_inactive();
     enter_playing(&mut app);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyW);
     app.update();
     assert_eq!(app.world().resource::<PedInputRes>().0.forward, 1.0);
+    assert!(!app.world().resource::<TouchState>().active);
+}
+
+fn mouse_motion(app: &mut App, delta: Vec2) {
+    app.world_mut().write_message(MouseMotion { delta });
+}
+
+fn start_level_one_by_touch(app: &mut App) {
+    tap(app, KeyCode::Enter);
+    tap(app, KeyCode::Digit1);
+    assert_eq!(state(app), AppState::Playing);
+}
+
+/// 網頁版的觸控拖曳同時會送滑鼠移動：轉頭只算一次。
+#[test]
+fn touch_drag_with_mouse_motion_turns_once() {
+    let mut app = touch_app();
+    start_level_one_by_touch(&mut app);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    let p = Vec2::new(1000.0, 300.0);
+    finger(&mut app, 2, TouchPhase::Started, p);
+    app.update();
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            2,
+            TouchPhase::Moved,
+            p + Vec2::new(20.0 * i as f32, 0.0),
+        );
+        mouse_motion(&mut app, Vec2::new(20.0, 0.0));
+        app.update();
+    }
+    finger(&mut app, 2, TouchPhase::Ended, p + Vec2::new(100.0, 0.0));
+    mouse_motion(&mut app, Vec2::new(0.0, 0.0));
+    app.update();
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!((turned + 0.3).abs() < 0.02, "轉了 {turned} 弧度");
+}
+
+/// 推搖桿時瀏覽器送的滑鼠移動不會轉頭。
+#[test]
+fn touch_stick_with_mouse_motion_does_not_turn() {
+    let mut app = touch_app();
+    start_level_one_by_touch(&mut app);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            1,
+            TouchPhase::Moved,
+            origin + Vec2::new(10.0 * i as f32, -30.0 * i as f32),
+        );
+        mouse_motion(&mut app, Vec2::new(10.0, -30.0));
+        app.update();
+    }
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!(turned.abs() < 1e-6, "轉了 {turned} 弧度");
+}
+
+/// 觸控還沒啟用時，第一下只把按鈕叫出來，不會按到看不見的按鈕。
+#[test]
+fn first_touch_only_enables_buttons() {
+    let mut app = touch_app_inactive();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Title);
+    assert!(app.world().resource::<TouchState>().active);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+}
+
+/// 混用裝置：摸過螢幕之後改用真的滑鼠，觸控就關掉（按鈕收起、遊玩時鎖游標）；
+/// 手指按著或剛放開時瀏覽器跟著送的滑鼠事件不算。
+#[test]
+fn real_mouse_after_touch_disables_touch() {
+    let mut app = touch_app();
+    let p = Vec2::new(10.0, 10.0);
+    finger(&mut app, 4, TouchPhase::Started, p);
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    finger(&mut app, 4, TouchPhase::Ended, p);
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<TouchState>().active);
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
     assert!(!app.world().resource::<TouchState>().active);
 }
