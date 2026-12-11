@@ -2549,18 +2549,7 @@ fn cleared_screen_lists_violations() {
     let mut app = score_app();
     press(&mut app, KeyCode::Digit1);
     // 第 1 關開局是行人紅燈：直接站上斑馬線，再放進終點。
-    {
-        let mut world = app.world_mut().resource_mut::<SimWorld>();
-        assert_eq!(
-            world.0.ped_light(),
-            stay_alive_core::signal::PedLight::Red,
-            "第 1 關開局應該是行人紅燈"
-        );
-        let cw = world.0.level().crosswalks[0];
-        world.0.ped.pos = V2::new(cw.min.x + 0.5, cw.center().y);
-    }
-    app.update();
-    app.update();
+    step_on_crosswalk(&mut app);
     clear_current(&mut app);
     assert!(
         has_text(&mut app, "安全評分 2／3"),
@@ -2631,7 +2620,8 @@ fn step_on_crosswalk(app: &mut App) {
             "第 1 關開局應該是行人紅燈"
         );
         let cw = world.0.level().crosswalks[0];
-        world.0.ped.pos = V2::new(cw.min.x + 0.5, cw.center().y);
+        // 站到斑馬線中間：離起點路緣超過 1 公尺，紅燈時才算踏上斑馬線。
+        world.0.ped.pos = cw.center();
     }
     app.update();
     app.update();
