@@ -115,6 +115,8 @@ crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
+scripts/record-gif.mjs          重錄 README 的遊玩 GIF：Playwright 開網頁版玩第 7 關到被撞，ffmpeg 剪成 GIF（用法見檔頭註解）
+docs/media/gameplay.gif         README 開頭的遊玩錄影（720 px、12 fps、約 13 秒，5 MiB 以下，超過時腳本以失敗結束）；README 用 raw.githubusercontent.com 的絕對網址嵌入，發佈包不帶 docs/ 也不會破圖；用 scripts/record-gif.mjs 重錄
 assets/levels/01-right-turn.ron
 assets/levels/02-left-turn.ron
 assets/levels/03-arcade.ron
