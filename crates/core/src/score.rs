@@ -16,7 +16,8 @@
 use crate::geom::{Rect, V2};
 use serde::{Deserialize, Serialize};
 
-/// 離人行道或斑馬線多遠以內還不算走進車道（公尺）。
+/// 離人行道、斑馬線或關卡宣告的路邊多遠以內還不算走進車道（公尺）；
+/// 踩出斑馬線側邊這麼近以內也還算同一次穿越（見 `World::track_crossing`）。
 pub const ROAD_TOLERANCE: f32 = 1.0;
 /// 行駛中的車幾秒內會撞上行人，就算搶在它前面（秒）。
 pub const CLOSE_CALL_SECS: f32 = 1.0;
@@ -27,7 +28,7 @@ pub const CLOSE_CALL_SECS: f32 = 1.0;
 pub struct Score {
     /// 行人紅燈或綠燈閃爍時踏上斑馬線的次數。
     pub red_light: u32,
-    /// 走進車道（離人行道與斑馬線超過 ROAD_TOLERANCE）的次數。
+    /// 走進車道（離人行道、斑馬線或關卡宣告的路邊都超過 ROAD_TOLERANCE）的次數。
     pub road: u32,
     /// 搶在行駛中、沒在煞車的車前面的次數。
     pub close_calls: u32,

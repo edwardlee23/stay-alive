@@ -5,7 +5,7 @@ use crate::geom::{Rect, angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
-use crate::score::{CLOSE_CALL_SECS, Score, in_road};
+use crate::score::{CLOSE_CALL_SECS, ROAD_TOLERANCE, Score, in_road};
 use crate::signal::PedLight;
 use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Phase, REVERSE_AHEAD, Vehicle, VehicleCtx};
 use crate::vision::{FOV, can_see};
@@ -100,7 +100,8 @@ pub struct World {
     /// advance 尚未消化的時間。
     acc: f32,
     /// 這次穿越是不是在行人恆亮綠燈（不含閃爍）時踏上斑馬線：None 表示還沒踏上；
-    /// 踏上任一斑馬線時記下，回到一般人行道或走進車道時清掉。站上安全島時保留，
+    /// 踏上任一斑馬線時記下，回到一般人行道或離斑馬線超過 ROAD_TOLERANCE 時清掉
+    /// （踩出斑馬線側邊 ROAD_TOLERANCE 內仍保留）。站上安全島時保留，
     /// 同一個綠燈週期內接著走下一段沿用；在島上遇到紅燈才清掉。
     crossing_on_green: Option<bool>,
     /// 穿越途中站上了安全島、還沒遇到紅燈（crossing_on_green 保留著），下一次踏上斑馬線時依燈號重新判斷。
@@ -288,8 +289,8 @@ impl World {
     /// 從安全島踏上下一段斑馬線：恆亮綠燈算綠燈開始、紅燈算紅燈開始；閃綠燈時，若是同一個綠燈週期內
     /// 接著走（在島上沒遇到紅燈），是同一次穿越，沿用島前的記錄（綠燈出發、走不完是綠燈秒數過短）。
     /// 在島上遇到紅燈就清掉記錄，之後從島上出發依當時的燈號重新記錄。
-    /// 在一般人行道或車道上（不在斑馬線也不在安全島）就重置：在斑馬線外被撞不算綠燈出發，
-    /// 之後再踏上斑馬線時依當時的燈號重新記錄。
+    /// 回到一般人行道，或離斑馬線超過 ROAD_TOLERANCE（走進車道或其他地方）就重置：在斑馬線外被撞不算綠燈出發，
+    /// 只踩出斑馬線側邊 ROAD_TOLERANCE 內再回來仍是同一次穿越。重置之後再踏上斑馬線時依當時的燈號重新記錄。
     /// 安全評分的「等綠燈」用同一套判定：有行人號誌時，記錄從不是紅燈出發變成紅燈出發就扣一次。
     fn track_crossing(&mut self) {
         let pos = self.ped.pos;
@@ -317,6 +318,13 @@ impl World {
                 self.crossing_on_green = None;
             }
             self.from_island = self.crossing_on_green.is_some();
+        } else if !lv.sidewalks.iter().any(|s| s.contains(pos))
+            && lv
+                .crosswalks
+                .iter()
+                .any(|c| c.expand(ROAD_TOLERANCE).contains(pos))
+        {
+            // 踩出斑馬線側邊 ROAD_TOLERANCE 內（不在人行道上）：還是同一次穿越，記錄不動。
         } else {
             self.crossing_on_green = None;
             self.from_island = false;
@@ -541,6 +549,7 @@ mod tests {
     use crate::score::Score;
     use crate::signal::{CarPhase, SignalPlan};
     use crate::vehicle::{REVERSE_SPEED, Vehicle};
+    use std::f32::consts::FRAC_PI_2;
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect {
@@ -809,6 +818,62 @@ mod tests {
         hold(&mut w, &FWD, 6.0);
         assert!(w.ped.pos.x > 22.0, "x = {}", w.ped.pos.x);
         assert_eq!(w.score().red_light, 0);
+    }
+
+    #[test]
+    fn stepping_just_off_crosswalk_keeps_green_start() {
+        // 恆亮綠燈（0–1 秒）踏上斑馬線，閃綠燈時往北踩出斑馬線側邊 0.3 公尺再回來，走到車道中央站著：
+        // 斑馬線外 1 公尺內還是同一次穿越，不扣等綠燈的分；紅燈時被撞是綠燈秒數過短。
+        let mut car = lane(0.0);
+        car.interval = (6.0, 7.0);
+        let mut lv = level(vec![car], far_goal());
+        lv.signal.ped_green = (0.0, 4.0);
+        lv.signal.ped_flash_last = 3.0;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        let mut leg = 0;
+        let mut stepped_out_while_flashing = false;
+        for _ in 0..secs(30.0) {
+            let p = w.ped.pos;
+            let (yaw, go) = match leg {
+                0 if p.x < 15.5 => (0.0, true),
+                0 => {
+                    leg = 1;
+                    (FRAC_PI_2, true)
+                }
+                1 if p.y < 12.3 => (FRAC_PI_2, true),
+                1 => {
+                    stepped_out_while_flashing = w.ped_light() == PedLight::Flashing;
+                    leg = 2;
+                    (-FRAC_PI_2, true)
+                }
+                2 if p.y > 10.0 => (-FRAC_PI_2, true),
+                2 => {
+                    leg = 3;
+                    (0.0, true)
+                }
+                _ if p.x < 17.0 => (0.0, true),
+                _ => (0.0, false),
+            };
+            w.ped.yaw = yaw;
+            let input = if go { FWD } else { PedInput::default() };
+            if *w.step(&input) != Outcome::Running {
+                break;
+            }
+        }
+        assert!(stepped_out_while_flashing, "應該在閃綠燈時踩出斑馬線");
+        assert_eq!(w.score().red_light, 0);
+        assert!(
+            matches!(
+                w.outcome,
+                Outcome::Dead {
+                    kind: DeathKind::ShortGreen,
+                    ..
+                }
+            ),
+            "outcome = {:?}",
+            w.outcome
+        );
     }
 
     #[test]
