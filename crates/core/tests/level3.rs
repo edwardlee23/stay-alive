@@ -41,7 +41,7 @@ fn arcade_has_road_detours() {
     );
 }
 
-/// 全知機器人：沿騎樓走，遇到堵死處先停在路緣邊，等後方 25 公尺內沒車再出去繞，繞完回騎樓。
+/// 全知機器人：沿騎樓走，遇到堵死處先停在路緣邊，等後方 35 公尺內沒車再出去繞，繞完回騎樓。
 #[test]
 fn level3_is_winnable_for_many_seeds() {
     let lv = level3();

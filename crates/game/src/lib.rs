@@ -103,6 +103,17 @@ pub(crate) mod text {
     pub const CLEARED_KEYS: &str = "Enter 再玩一次　　Esc 回標題";
     pub const CLEARED_KEYS_NEXT: &str = "Enter 下一關　　R 再玩一次　　Esc 回標題";
     pub const ALL_CLEARED: &str = "最後一關也活下來了。明天還要出門。";
+    /// 過關畫面的安全評分：得分、滿分。只評安全行為，不計時。
+    pub const SCORE: &str = "安全評分 {}／{}";
+    /// 過關畫面與選關畫面的這一關最佳安全評分。
+    pub const SCORE_BEST: &str = "最佳安全評分 {}／{}";
+    /// 評分項目做到了：項目名稱。
+    pub const SCORE_OK: &str = "○　{}";
+    /// 評分項目沒做到：項目名稱、違規次數。
+    pub const SCORE_MISS: &str = "×　{}（{} 次）";
+    pub const SCORE_RED_LIGHT: &str = "等綠燈才踏上斑馬線";
+    pub const SCORE_ROAD: &str = "不走進車道";
+    pub const SCORE_CLOSE_CALL: &str = "不搶在行駛中的車前面";
     pub const PED_GREEN: &str = "行人綠燈";
     pub const PED_FLASHING: &str = "綠燈閃爍";
     pub const PED_RED: &str = "行人紅燈";
@@ -211,6 +222,13 @@ pub fn ui_strings() -> &'static [&'static str] {
         CLEARED_KEYS,
         CLEARED_KEYS_NEXT,
         ALL_CLEARED,
+        SCORE,
+        SCORE_BEST,
+        SCORE_OK,
+        SCORE_MISS,
+        SCORE_RED_LIGHT,
+        SCORE_ROAD,
+        SCORE_CLOSE_CALL,
         PED_GREEN,
         PED_FLASHING,
         PED_RED,

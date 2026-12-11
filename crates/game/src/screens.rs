@@ -16,6 +16,7 @@ use select_layout as sl;
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::facts::FactBook;
 use stay_alive_core::level::{level_count, load_level_at};
+use stay_alive_core::score::Score;
 use stay_alive_core::sim::Outcome;
 use stay_alive_core::story::Chapter;
 
@@ -64,7 +65,8 @@ pub fn plugin(app: &mut App) {
             OnEnter(AppState::Cleared),
             spawn_cleared
                 .after(finish_leg)
-                .after(crate::story::finish_leg),
+                .after(crate::story::finish_leg)
+                .after(crate::save::record_clear),
         )
         .add_systems(Update, fit_ui_to_window)
         .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)))
@@ -206,6 +208,35 @@ fn left_line(font: &UiFont, s: &str) -> impl Bundle {
     )
 }
 
+/// 評分文字的顏色。
+const SCORE_COLOR: Color = Color::srgb(0.6, 1.0, 0.6);
+
+/// 「最佳安全評分 n／滿分」。
+fn best_line(best: &Score) -> String {
+    text::fill(
+        text::SCORE_BEST,
+        &[&best.points().to_string(), &Score::MAX_POINTS.to_string()],
+    )
+}
+
+/// 過關畫面的評分各項：(做到了沒, 一行文字)。
+fn score_rows(score: &Score) -> Vec<(bool, String)> {
+    [
+        (text::SCORE_RED_LIGHT, score.red_light),
+        (text::SCORE_ROAD, score.road),
+        (text::SCORE_CLOSE_CALL, score.close_calls),
+    ]
+    .into_iter()
+    .map(|(name, n)| {
+        if n == 0 {
+            (true, text::fill(text::SCORE_OK, &[name]))
+        } else {
+            (false, text::fill(text::SCORE_MISS, &[name, &n.to_string()]))
+        }
+    })
+    .collect()
+}
+
 /// 選關畫面的一列：第幾關（0 起算）。
 #[derive(Component)]
 struct LevelRow(usize);
@@ -240,14 +271,15 @@ fn spawn_level_select(
     mut commands: Commands,
     font: Res<UiFont>,
     current: Res<CurrentLevel>,
+    progress: Res<ProgressRes>,
     touch: Option<Res<TouchState>>,
-    mut levels: Local<Vec<(String, String)>>,
+    mut levels: Local<Vec<(String, String, String)>>,
 ) {
     if levels.is_empty() {
         *levels = (0..level_count())
             .map(|i| {
                 let lv = load_level_at(i).expect("內嵌的關卡應該能載入");
-                (lv.title, lv.intro)
+                (lv.id, lv.title, lv.intro)
             })
             .collect();
     }
@@ -277,7 +309,8 @@ fn spawn_level_select(
                 ..default()
             })
             .with_children(|grid| {
-                for (i, (title, intro)) in levels.iter().enumerate() {
+                for (i, (id, title, intro)) in levels.iter().enumerate() {
+                    let best = progress.0.best_scores.get(id).copied();
                     grid.spawn((
                         LevelRow(i),
                         Node {
@@ -293,6 +326,10 @@ fn spawn_level_select(
                         // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
                         row.spawn(line(&font, title.clone(), sl::ROW_TITLE, Color::WHITE));
                         row.spawn(line(&font, intro.clone(), sl::ROW_LINE, DIM));
+                        // 有最佳評分時多一行（版面估算的「每關多 1 行」）。
+                        if let Some(best) = best {
+                            row.spawn(line(&font, best_line(&best), sl::ROW_LINE, SCORE_COLOR));
+                        }
                     });
                 }
             });
@@ -613,6 +650,7 @@ fn spawn_cleared(
     current: Res<CurrentLevel>,
     mode: Res<GameMode>,
     facts: Res<Facts>,
+    progress: Res<ProgressRes>,
 ) {
     // 劇情模式：最後一段過完是章末；其他段顯示下一段的串場文字，Enter 繼續。
     if let GameMode::Story { chapter: c, leg } = *mode
@@ -648,6 +686,25 @@ fn spawn_cleared(
                 28.0,
                 Color::WHITE,
             ));
+            // 關卡模式：這次的安全評分與各項，以及這一關的最佳評分（已經記進存檔）。
+            if *mode == GameMode::Levels {
+                let score = world.0.score();
+                p.spawn(line(
+                    &font,
+                    text::fill(
+                        text::SCORE,
+                        &[&score.points().to_string(), &Score::MAX_POINTS.to_string()],
+                    ),
+                    30.0,
+                    SCORE_COLOR,
+                ));
+                for (ok, row) in score_rows(&score) {
+                    p.spawn(line(&font, row, 22.0, if ok { Color::WHITE } else { DIM }));
+                }
+                if let Some(best) = progress.0.best_scores.get(&world.0.level().id) {
+                    p.spawn(line(&font, best_line(best), 20.0, DIM));
+                }
+            }
             p.spawn(line(&font, sub, 24.0, DIM));
             p.spawn(line(&font, keys, 22.0, Color::srgb(1.0, 0.85, 0.3)));
         });
