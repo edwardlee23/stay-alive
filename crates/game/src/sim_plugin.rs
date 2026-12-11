@@ -68,6 +68,7 @@ impl Plugin for SimPlugin {
                 crate::endless::plugin,
                 crate::story::plugin,
                 crate::settings_menu::plugin,
+                crate::touch::plugin,
             ))
             // 在 PreUpdate 讀焦點事件，同一幀的狀態轉換就會切到暫停。
             .add_systems(

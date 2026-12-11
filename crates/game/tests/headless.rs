@@ -1,5 +1,7 @@
 //! 無頭整合測試：不開視窗、不渲染，只跑狀態切換與模擬。
 
+use bevy::input::mouse::MouseMotion;
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
@@ -8,8 +10,9 @@ use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
     LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, ReverseLight, Round,
-    SaveStore, SimPlugin, SimWorld, VehicleTag, about_pages, camera_plugin, input_plugin,
-    screens_plugin, vehicles_plugin, yaw_to_rotation,
+    SaveStore, SimPlugin, SimWorld, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons,
+    TouchState, VehicleTag, about_pages, camera_plugin, input_plugin, screens_plugin,
+    touch_ui_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -2429,4 +2432,505 @@ fn scooter_model_matches_parts() {
         }
     }
     assert!(checked > 10, "只檢查到 {checked} 次機車");
+}
+
+// ── 觸控（網頁版的手機與平板）──────────────────────────────
+
+/// 有 Bevy InputPlugin 的無頭 App：鍵盤狀態每幀由 InputPlugin 清掉，觸控按鈕送出的按鍵跟真的視窗一樣。
+/// 觸控一開始就啟用（像網頁版在手機上偵測到觸控為主），第一下點擊就有作用。
+fn touch_app() -> App {
+    let mut app = touch_app_inactive();
+    app.world_mut().resource_mut::<TouchState>().active = true;
+    app
+}
+
+/// 觸控還沒啟用的無頭 App（桌機，或還沒摸過螢幕）。
+fn touch_app_inactive() -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((
+        MinimalPlugins,
+        StatesPlugin,
+        bevy::input::InputPlugin,
+        SimPlugin,
+        input_plugin,
+    ))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        DT,
+    )));
+    app.update();
+    app
+}
+
+fn finger(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+    app.world_mut().write_message(TouchInput {
+        phase,
+        position,
+        window: Entity::PLACEHOLDER,
+        force: None,
+        id,
+    });
+}
+
+/// 目前畫面上送出 key 的觸控按鈕中心（無頭沒有視窗，用預設的視窗大小換成像素）。
+fn button_center(app: &App, key: KeyCode) -> Vec2 {
+    let buttons = &app.world().resource::<TouchButtons>().0;
+    let b = buttons
+        .iter()
+        .find(|b| b.key == key)
+        .unwrap_or_else(|| panic!("{:?} 畫面沒有 {key:?} 的觸控按鈕：{buttons:?}", state(app)));
+    b.rect.center() * TOUCH_FALLBACK_VIEWPORT
+}
+
+/// 手指點一下 (x, y) 再放開，之後多跑兩幀讓狀態轉換生效。
+fn tap_at(app: &mut App, p: Vec2) {
+    finger(app, 9, TouchPhase::Started, p);
+    app.update();
+    finger(app, 9, TouchPhase::Ended, p);
+    app.update();
+    app.update();
+    app.update();
+}
+
+fn tap(app: &mut App, key: KeyCode) {
+    let p = button_center(app, key);
+    tap_at(app, p);
+}
+
+#[test]
+fn touch_buttons_walk_title_to_level_and_back() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    // 選關畫面每關一顆按鈕，直接點第 1 關就開始。
+    tap(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), 0);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Paused);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    clear_current(&mut app);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+}
+
+/// 觸控選關：每一關（含第 7–9 關）都有自己的數字按鈕，點第 n 關的按鈕開始第 n 關。
+#[test]
+fn touch_level_select_reaches_every_level() {
+    for i in 0..level_count() {
+        let n = number_of(i);
+        let key = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+        ][n as usize - 1];
+        let mut app = touch_app();
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(state(&app), AppState::LevelSelect);
+        tap(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "第 {n} 關");
+        assert_eq!(current_level(&app), i, "點 {n} 開的是第 {n} 關");
+    }
+}
+
+#[test]
+fn touch_tap_does_not_leak_to_next_screen() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    for _ in 0..10 {
+        app.update();
+    }
+    // 標題的「開始」不會在選關畫面再按一次 Enter 開始第 1 關。
+    assert_eq!(state(&app), AppState::LevelSelect);
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::Enter)
+    );
+}
+
+#[test]
+fn touch_release_outside_button_cancels() {
+    let mut app = touch_app();
+    let p = button_center(&app, KeyCode::Enter);
+    finger(&mut app, 9, TouchPhase::Started, p);
+    app.update();
+    finger(&mut app, 9, TouchPhase::Moved, Vec2::new(10.0, 10.0));
+    app.update();
+    finger(&mut app, 9, TouchPhase::Ended, Vec2::new(10.0, 10.0));
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Title);
+    // 點在按鈕外也沒反應。
+    tap_at(&mut app, Vec2::new(10.0, 10.0));
+    assert_eq!(state(&app), AppState::Title);
+}
+
+#[test]
+fn touch_stick_on_left_half_walks() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    let (start, yaw) = {
+        let w = &app.world().resource::<SimWorld>().0;
+        (w.ped.pos, w.ped.yaw)
+    };
+    // 左半邊按下往上推：往前走。
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    finger(
+        &mut app,
+        1,
+        TouchPhase::Moved,
+        origin - Vec2::new(0.0, 200.0),
+    );
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!((app.world().resource::<PedInputRes>().0.forward - 1.0).abs() < 1e-6);
+    let pos = app.world().resource::<SimWorld>().0.ped.pos;
+    let moved = (pos.x - start.x) * yaw.cos() + (pos.y - start.y) * yaw.sin();
+    assert!(moved > 0.3, "往前走了 {moved} 公尺");
+    // 放開就停。
+    finger(
+        &mut app,
+        1,
+        TouchPhase::Ended,
+        origin - Vec2::new(0.0, 200.0),
+    );
+    app.update();
+    app.update();
+    let input = &app.world().resource::<PedInputRes>().0;
+    assert_eq!((input.forward, input.strafe), (0.0, 0.0));
+}
+
+#[test]
+fn touch_drag_on_right_half_turns() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    // 右半邊往右拖 100 像素：往右轉（yaw 變小），和滑鼠往右移 100 像素一樣多。
+    let p = Vec2::new(1000.0, 300.0);
+    finger(&mut app, 2, TouchPhase::Started, p);
+    app.update();
+    // 每幀拖 20 像素（0.06 弧度），不超過成年人一步的轉頭上限，總共和滑鼠移 100 像素一樣轉 0.3 弧度。
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            2,
+            TouchPhase::Moved,
+            p + Vec2::new(20.0 * i as f32, 0.0),
+        );
+        app.update();
+    }
+    finger(&mut app, 2, TouchPhase::Ended, p + Vec2::new(100.0, 0.0));
+    app.update();
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!((turned + 0.3).abs() < 0.02, "轉了 {turned} 弧度");
+    // 轉頭不會走動。
+    assert_eq!(app.world().resource::<PedInputRes>().0.forward, 0.0);
+}
+
+#[test]
+fn touch_stick_ignored_outside_playing() {
+    let mut app = touch_app();
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    finger(
+        &mut app,
+        1,
+        TouchPhase::Moved,
+        origin - Vec2::new(0.0, 200.0),
+    );
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(app.world().resource::<PedInputRes>().0.forward, 0.0);
+}
+
+/// 把行人放到第一台車上，幾步內被撞（遊玩中的輸入系統每幀改寫 PedInputRes，不能用 die 的走法）。
+fn die_by_car(app: &mut App) {
+    for _ in 0..600 {
+        if !app.world().resource::<SimWorld>().0.vehicles.is_empty() {
+            break;
+        }
+        app.update();
+    }
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let center = world.0.vehicles[0].obb().center;
+        world.0.ped.pos = center;
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(app), AppState::Dead);
+}
+
+#[test]
+fn touch_menu_buttons_cover_every_screen() {
+    let mut app = touch_app();
+    // 設定：↑↓ 選、←→ 調、返回。
+    tap(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    let fov = app.world().resource::<SettingsRes>().0.fov_deg;
+    tap(&mut app, KeyCode::ArrowRight);
+    assert_eq!(app.world().resource::<SettingsRes>().0.fov_deg, fov + 5);
+    tap(&mut app, KeyCode::ArrowDown);
+    assert_eq!(app.world().resource::<stay_alive::SettingsCursor>().0, 1);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 關於數據：翻頁與返回。
+    tap(&mut app, KeyCode::KeyI);
+    assert_eq!(state(&app), AppState::About);
+    tap(&mut app, KeyCode::ArrowRight);
+    assert_eq!(app.world().resource::<AboutPage>().0, 1);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 死亡畫面：再試一次與回標題。
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    die_by_car(&mut app);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    die_by_car(&mut app);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 劇情：選章、開場、開始。
+    tap(&mut app, KeyCode::KeyT);
+    assert_eq!(state(&app), AppState::StorySelect);
+    tap(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+}
+
+#[test]
+fn touch_phone_button_only_when_phone_up() {
+    let mut app = touch_app();
+    enter_playing(&mut app);
+    app.update();
+    let has_f = |app: &App| {
+        app.world()
+            .resource::<TouchButtons>()
+            .0
+            .iter()
+            .any(|b| b.key == KeyCode::KeyF)
+    };
+    assert!(!has_f(&app));
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let w = std::mem::replace(&mut world.0, stay_alive::sim_plugin::new_world(0, 0));
+        world.0 = w.with_phone();
+    }
+    for _ in 0..1200 {
+        if app.world().resource::<SimWorld>().0.phone_up() {
+            break;
+        }
+        app.update();
+    }
+    assert!(app.world().resource::<SimWorld>().0.phone_up());
+    app.update();
+    assert!(has_f(&app));
+    tap(&mut app, KeyCode::KeyF);
+    assert!(!app.world().resource::<SimWorld>().0.phone_up());
+}
+
+/// 只用鍵盤時不會出現觸控按鈕；第一次觸控後才出現。
+#[test]
+fn touch_buttons_appear_only_after_touch() {
+    let mut app = scene_app();
+    app.add_plugins(touch_ui_plugin);
+    app.update();
+    let count = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<Entity, With<TouchButtonUi>>()
+            .iter(app.world())
+            .count()
+    };
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    assert_eq!(count(&mut app), 0);
+    finger(&mut app, 3, TouchPhase::Started, Vec2::new(10.0, 10.0));
+    app.update();
+    finger(&mut app, 3, TouchPhase::Ended, Vec2::new(10.0, 10.0));
+    app.update();
+    let n = app.world().resource::<TouchButtons>().0.len();
+    assert!(n > 0);
+    assert_eq!(count(&mut app), n);
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == "返回"), "{texts:?}");
+}
+
+/// 只用鍵盤：觸控沒啟用、不出按鈕狀態以外的任何改變，W 照樣往前走。
+#[test]
+fn keyboard_only_leaves_touch_inactive() {
+    let mut app = touch_app_inactive();
+    enter_playing(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyW);
+    app.update();
+    assert_eq!(app.world().resource::<PedInputRes>().0.forward, 1.0);
+    assert!(!app.world().resource::<TouchState>().active);
+}
+
+fn mouse_motion(app: &mut App, delta: Vec2) {
+    app.world_mut().write_message(MouseMotion { delta });
+}
+
+fn start_level_one_by_touch(app: &mut App) {
+    tap(app, KeyCode::Enter);
+    tap(app, KeyCode::Digit1);
+    assert_eq!(state(app), AppState::Playing);
+}
+
+/// 網頁版的觸控拖曳同時會送滑鼠移動：轉頭只算一次。
+#[test]
+fn touch_drag_with_mouse_motion_turns_once() {
+    let mut app = touch_app();
+    start_level_one_by_touch(&mut app);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    let p = Vec2::new(1000.0, 300.0);
+    finger(&mut app, 2, TouchPhase::Started, p);
+    app.update();
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            2,
+            TouchPhase::Moved,
+            p + Vec2::new(20.0 * i as f32, 0.0),
+        );
+        mouse_motion(&mut app, Vec2::new(20.0, 0.0));
+        app.update();
+    }
+    finger(&mut app, 2, TouchPhase::Ended, p + Vec2::new(100.0, 0.0));
+    mouse_motion(&mut app, Vec2::new(0.0, 0.0));
+    app.update();
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!((turned + 0.3).abs() < 0.02, "轉了 {turned} 弧度");
+}
+
+/// 推搖桿時瀏覽器送的滑鼠移動不會轉頭。
+#[test]
+fn touch_stick_with_mouse_motion_does_not_turn() {
+    let mut app = touch_app();
+    start_level_one_by_touch(&mut app);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            1,
+            TouchPhase::Moved,
+            origin + Vec2::new(10.0 * i as f32, -30.0 * i as f32),
+        );
+        mouse_motion(&mut app, Vec2::new(10.0, -30.0));
+        app.update();
+    }
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!(turned.abs() < 1e-6, "轉了 {turned} 弧度");
+}
+
+/// 觸控還沒啟用時，第一下只把按鈕叫出來，不會按到看不見的按鈕。
+#[test]
+fn first_touch_only_enables_buttons() {
+    let mut app = touch_app_inactive();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Title);
+    assert!(app.world().resource::<TouchState>().active);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+}
+
+/// 混用裝置：摸過螢幕之後改用真的滑鼠，觸控就關掉（按鈕收起、遊玩時鎖游標）；
+/// 手指按著或剛放開時瀏覽器跟著送的滑鼠事件不算。
+#[test]
+fn real_mouse_after_touch_disables_touch() {
+    let mut app = touch_app();
+    let p = Vec2::new(10.0, 10.0);
+    finger(&mut app, 4, TouchPhase::Started, p);
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    finger(&mut app, 4, TouchPhase::Ended, p);
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<TouchState>().active);
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(!app.world().resource::<TouchState>().active);
+}
+
+/// 觸控還沒啟用時，同一幀兩根手指一起摸下去也只是啟用，第二根不會按到看不見的按鈕。
+#[test]
+fn first_touch_with_two_fingers_only_enables_buttons() {
+    let mut app = touch_app_inactive();
+    let enter = button_center(&app, KeyCode::Enter);
+    let blank = Vec2::new(10.0, 10.0);
+    finger(&mut app, 1, TouchPhase::Started, blank);
+    finger(&mut app, 2, TouchPhase::Started, enter);
+    app.update();
+    finger(&mut app, 1, TouchPhase::Ended, blank);
+    finger(&mut app, 2, TouchPhase::Ended, enter);
+    app.update();
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Title);
+    assert!(app.world().resource::<TouchState>().active);
+}
+
+/// 觸控啟用時進遊玩不鎖游標；改用真的滑鼠關掉觸控後，再進遊玩照常鎖定。
+#[test]
+fn cursor_lock_follows_touch_state() {
+    use bevy::window::{CursorGrabMode, CursorOptions};
+    let mut app = touch_app();
+    let cursor = app.world_mut().spawn(CursorOptions::default()).id();
+    let grab = |app: &App| app.world().get::<CursorOptions>(cursor).unwrap().grab_mode;
+    enter_playing(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(!app.world().resource::<TouchState>().active);
+    enter_playing(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::Locked);
+}
+
+/// 網頁版主要指標是觸控（手機、平板）時，觸控筆等走滑鼠路徑的事件不會把觸控關掉。
+#[test]
+fn coarse_pointer_keeps_touch_on_mouse_events() {
+    let mut app = touch_app();
+    app.world_mut().resource_mut::<TouchState>().coarse_pointer = true;
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<TouchState>().active);
 }
