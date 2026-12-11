@@ -95,9 +95,10 @@ pub struct World {
     /// advance 尚未消化的時間。
     acc: f32,
     /// 這次穿越是不是在行人恆亮綠燈（不含閃爍）時踏上斑馬線：None 表示還沒踏上；
-    /// 踏上任一斑馬線時記下，回到人行道（含安全島）時清掉。
+    /// 踏上任一斑馬線時記下，回到一般人行道或走進車道時清掉。站上安全島時保留，
+    /// 同一個綠燈週期內接著走下一段沿用；在島上遇到紅燈才清掉。
     crossing_on_green: Option<bool>,
-    /// 穿越途中站上了安全島（crossing_on_green 保留著），下一次踏上斑馬線時依燈號重新判斷。
+    /// 穿越途中站上了安全島、還沒遇到紅燈（crossing_on_green 保留著），下一次踏上斑馬線時依燈號重新判斷。
     from_island: bool,
     /// 手機分心；None（預設）表示沒有手機。
     phone: Option<Phone>,
@@ -247,8 +248,9 @@ impl World {
 
     /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是恆亮綠燈才算綠燈開始；
     /// 閃綠燈時還沒進入斑馬線的人不該再進入，當成紅燈出發。
-    /// 從安全島踏上下一段斑馬線：恆亮綠燈算綠燈開始、紅燈算紅燈開始；閃綠燈時是同一次穿越
-    /// 不停步走下去，沿用島前的記錄（綠燈出發、走不完是綠燈秒數過短）。
+    /// 從安全島踏上下一段斑馬線：恆亮綠燈算綠燈開始、紅燈算紅燈開始；閃綠燈時，若是同一個綠燈週期內
+    /// 接著走（在島上沒遇到紅燈），是同一次穿越，沿用島前的記錄（綠燈出發、走不完是綠燈秒數過短）。
+    /// 在島上遇到紅燈就清掉記錄，之後從島上出發依當時的燈號重新記錄。
     /// 在一般人行道或車道上（不在斑馬線也不在安全島）就重置：在斑馬線外被撞不算綠燈出發，
     /// 之後再踏上斑馬線時依當時的燈號重新記錄。
     /// 安全評分的「等綠燈」用同一套判定：有行人號誌時，記錄從不是紅燈出發變成紅燈出發就扣一次。
@@ -273,7 +275,11 @@ impl World {
             .iter()
             .any(|s| s.contains(pos) && lv.is_island(s))
         {
-            self.from_island = before.is_some();
+            // 在島上遇到紅燈：這個綠燈週期結束了，下一段從島上重新出發，依當時燈號重新記錄。
+            if self.ped_light() == PedLight::Red {
+                self.crossing_on_green = None;
+            }
+            self.from_island = self.crossing_on_green.is_some();
         } else {
             self.crossing_on_green = None;
             self.from_island = false;
@@ -650,7 +656,7 @@ mod tests {
 
     #[test]
     fn green_start_through_island_on_flashing_is_short_green() {
-        // 恆亮綠燈踏上第一段，不停步走過安全島，閃綠燈時接著走第二段：是同一次穿越，紅燈時被撞是綠燈秒數過短。
+        // 恆亮綠燈踏上第一段，同一個綠燈週期內走過安全島，閃綠燈時接著走第二段：是同一次穿越，紅燈時被撞是綠燈秒數過短。
         let outcome = run_plan(island_level(), &[(23.0, 0.0)]);
         assert!(
             matches!(
@@ -680,9 +686,52 @@ mod tests {
         );
     }
 
+    /// island_level 裡沿 plan 走（同 run_plan），走完最後一段就停，回世界。
+    fn island_walk(plan: &[(f32, f32)]) -> World {
+        let mut w = World::new(island_level(), Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        let mut leg = 0;
+        while let Some(&(x, after)) = plan.get(leg) {
+            let dx = x - w.ped.pos.x;
+            let input = if w.time < after {
+                PedInput::default()
+            } else if dx.abs() <= 1.4 * DT {
+                leg += 1;
+                PedInput::default()
+            } else {
+                PedInput {
+                    forward: dx.signum(),
+                    ..PedInput::default()
+                }
+            };
+            let outcome = *w.step(&input);
+            assert_eq!(outcome, Outcome::Running, "t = {}", w.time);
+            assert!(w.time < 120.0, "走不完");
+        }
+        w
+    }
+
+    #[test]
+    fn short_stop_on_island_then_flashing_keeps_green_start() {
+        // 恆亮綠燈出發，在島上停到 4.5 秒（同一個綠燈週期、已在閃）才走第二段：沿用綠燈出發，不扣分。
+        let w = island_walk(&[(20.0, 0.0), (21.5, 4.5)]);
+        assert!(w.level().crosswalks[1].contains(w.ped.pos));
+        assert_eq!(w.crossing_on_green, Some(true));
+        assert_eq!(w.score().red_light, 0);
+    }
+
+    #[test]
+    fn waiting_on_island_through_red_then_flashing_is_red_start() {
+        // 在島上等過整個紅燈，到下一輪閃綠燈（63–66 秒）才走：不是同一個綠燈週期，算紅燈出發、扣分。
+        let w = island_walk(&[(20.0, 0.0), (21.5, 64.0)]);
+        assert!(w.level().crosswalks[1].contains(w.ped.pos));
+        assert_eq!(w.crossing_on_green, Some(false));
+        assert_eq!(w.score().red_light, 1);
+    }
+
     #[test]
     fn green_start_through_island_on_flashing_keeps_score() {
-        // 評分與死因用同一套判定：綠燈出發不停步走過安全島，不扣等綠燈的分。
+        // 評分與死因用同一套判定：綠燈出發、同一個綠燈週期內走過安全島，不扣等綠燈的分。
         let mut w = World::new(island_level(), Profile::ADULT);
         w.ped.pos = V2::new(14.5, 10.0);
         hold(&mut w, &FWD, 6.0);
