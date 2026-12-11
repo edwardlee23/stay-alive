@@ -14,9 +14,11 @@ const SIGNAL_LOOKAHEAD: f32 = 20.0;
 const SIGNAL_MARGIN: f32 = 1.0;
 /// 黃燈：已經在煞車的車，判斷「停不住」時多給的容差（公尺），避免先煞再加速。
 const YELLOW_HYSTERESIS: f32 = 0.5;
-/// 禮讓：往前看多遠有沒有進入斑馬線（公尺）；車速快到煞車距離更長時，
-/// 改看煞車距離加 YIELD_MARGIN 與 SIGNAL_MARGIN，才停得在斑馬線前。約 10 m/s 以下的車仍是 YIELD_LOOKAHEAD。
+/// 禮讓：往前看多遠有沒有進入斑馬線（公尺）。車速快到煞車距離更長時，判斷距離改成
+/// 煞車距離 + YIELD_MARGIN + YIELD_BRAKE_MARGIN，才停得在斑馬線前；約 10.7 m/s 以下的車仍是 YIELD_LOOKAHEAD。
 const YIELD_LOOKAHEAD: f32 = 12.0;
+/// 禮讓：快車的判斷距離在煞車距離與 YIELD_MARGIN 之外再多留多少（公尺），補償離散步長。
+const YIELD_BRAKE_MARGIN: f32 = 1.0;
 /// 禮讓：停在斑馬線前多遠（公尺）。
 const YIELD_MARGIN: f32 = 1.5;
 /// 禮讓：行人在斑馬線外多少公尺內仍算要過馬路。
@@ -237,7 +239,7 @@ impl Vehicle {
             return None;
         }
         let stopping = self.speed * self.speed / (2.0 * MAX_DECEL);
-        let lookahead = YIELD_LOOKAHEAD.max(stopping + YIELD_MARGIN + SIGNAL_MARGIN);
+        let lookahead = YIELD_LOOKAHEAD.max(stopping + YIELD_MARGIN + YIELD_BRAKE_MARGIN);
         let mut best: Option<f32> = None;
         for cw in ctx.crosswalks {
             if !cw.expand(PED_NEAR).contains(ctx.ped_pos) {
