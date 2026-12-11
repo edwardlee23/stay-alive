@@ -14,6 +14,7 @@ const SEEDS: std::ops::RangeInclusive<u64> = 1..=40;
 
 #[test]
 fn omniscient_robot_scores_full_marks_on_every_level() {
+    let mut failures = Vec::new();
     for i in 0..level_count() {
         let lv = load_level_at(i).expect("內嵌的關卡應該能載入");
         let mut cleared = 0;
@@ -30,12 +31,14 @@ fn omniscient_robot_scores_full_marks_on_every_level() {
         }
         eprintln!("{}：過關 {cleared}，沒拿滿分 {imperfect:?}", lv.id);
         assert!(cleared > 0, "{}：全知機器人一局都沒過", lv.id);
-        assert!(
-            imperfect.is_empty(),
-            "{}：全知機器人過關卻沒拿滿分 {imperfect:?}",
-            lv.id
-        );
+        if !imperfect.is_empty() {
+            failures.push((lv.id, imperfect));
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "全知機器人過關卻沒拿滿分：{failures:?}"
+    );
 }
 
 /// 第 1 關開局是行人紅燈：不看號誌直直走，每局都扣「等綠燈」的分，不論死活。

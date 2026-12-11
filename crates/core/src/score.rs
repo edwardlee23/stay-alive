@@ -5,8 +5,9 @@
 //!   行人綠燈閃爍時，還沒進入斑馬線的人不該再踏上去。綠燈出發，同一個綠燈週期內走過安全島接著走下一段
 //!   是同一次穿越，閃綠燈時踏上下一段不扣分（和死因判定同一套，見 `World::track_crossing`）。
 //!   沒有行人號誌的關卡這項不會扣分。
-//! - 不走進車道：行人中心不在人行道或斑馬線上，且離最近的人行道或斑馬線超過 `ROAD_TOLERANCE`，
-//!   每走進去一次算一次。騎樓被佔時貼著路緣繞過去不算。
+//! - 不走進車道：行人中心不在人行道、斑馬線或關卡宣告的路邊上，且離它們都超過 `ROAD_TOLERANCE`，
+//!   每走進去一次算一次。騎樓被佔時貼著路緣繞過去不算；人行道中斷或停車場沒有人行道時，
+//!   關卡用 `LevelDef::shoulders` 標出只能走的路邊，走在那裡也不算。
 //! - 不搶在車前：行駛中、沒在煞車的車在 `CLOSE_CALL_SECS` 秒內會撞上行人，每次進入這種狀態算一次。
 //!   車已經在煞車或停下，表示駕駛看到你了，走到它前面不扣分。
 //!
@@ -67,10 +68,14 @@ fn dist_to_rect(p: V2, r: &Rect) -> f32 {
     (p - nearest).len()
 }
 
-/// p 是不是在車道上：不在任何人行道或斑馬線上，且離它們都超過 ROAD_TOLERANCE。
-/// 沒有人行道也沒有斑馬線的地圖沒有可以比的範圍，一律不算。
-pub fn in_road(p: V2, sidewalks: &[Rect], crosswalks: &[Rect]) -> bool {
-    let mut areas = sidewalks.iter().chain(crosswalks).peekable();
+/// p 是不是在車道上：不在任何人行道、斑馬線或關卡宣告的路邊（`LevelDef::shoulders`）上，
+/// 且離它們都超過 ROAD_TOLERANCE。沒有任何可以比的範圍時一律不算。
+pub fn in_road(p: V2, sidewalks: &[Rect], crosswalks: &[Rect], shoulders: &[Rect]) -> bool {
+    let mut areas = sidewalks
+        .iter()
+        .chain(crosswalks)
+        .chain(shoulders)
+        .peekable();
     areas.peek().is_some() && areas.all(|r| dist_to_rect(p, r) > ROAD_TOLERANCE)
 }
 
@@ -146,29 +151,46 @@ mod tests {
         let sidewalks = [rect(0.0, 0.0, 3.0, 10.0)];
         let crosswalks = [rect(3.0, 4.0, 10.0, 6.0)];
         assert!(
-            !in_road(V2::new(1.0, 1.0), &sidewalks, &crosswalks),
+            !in_road(V2::new(1.0, 1.0), &sidewalks, &crosswalks, &[]),
             "人行道上"
         );
         assert!(
-            !in_road(V2::new(6.0, 5.0), &sidewalks, &crosswalks),
+            !in_road(V2::new(6.0, 5.0), &sidewalks, &crosswalks, &[]),
             "斑馬線上"
         );
         assert!(
-            !in_road(V2::new(3.9, 1.0), &sidewalks, &crosswalks),
+            !in_road(V2::new(3.9, 1.0), &sidewalks, &crosswalks, &[]),
             "貼著路緣（0.9 公尺內）不算"
         );
         assert!(
-            !in_road(V2::new(6.0, 6.9), &sidewalks, &crosswalks),
+            !in_road(V2::new(6.0, 6.9), &sidewalks, &crosswalks, &[]),
             "斑馬線旁邊一點點不算"
         );
         assert!(
-            in_road(V2::new(4.5, 1.0), &sidewalks, &crosswalks),
+            in_road(V2::new(4.5, 1.0), &sidewalks, &crosswalks, &[]),
             "走進車道"
         );
         assert!(
-            in_road(V2::new(6.0, 8.0), &sidewalks, &crosswalks),
+            in_road(V2::new(6.0, 8.0), &sidewalks, &crosswalks, &[]),
             "斑馬線外穿越"
         );
-        assert!(!in_road(V2::new(50.0, 50.0), &[], &[]), "沒有可比的範圍");
+        assert!(
+            !in_road(V2::new(50.0, 50.0), &[], &[], &[]),
+            "沒有可比的範圍"
+        );
+    }
+
+    #[test]
+    fn shoulders_count_as_walkable() {
+        // 人行道中斷的地方，關卡宣告的路邊（貼牆的車道邊緣、停車場走道）不算走進車道。
+        let sidewalks = [rect(0.0, 0.0, 3.0, 4.0)];
+        let shoulders = [rect(2.0, 4.0, 3.0, 16.0)];
+        let p = V2::new(2.5, 10.0);
+        assert!(in_road(p, &sidewalks, &[], &[]));
+        assert!(!in_road(p, &sidewalks, &[], &shoulders));
+        assert!(
+            in_road(V2::new(-3.0, 10.0), &sidewalks, &[], &shoulders),
+            "離路邊太遠仍算"
+        );
     }
 }

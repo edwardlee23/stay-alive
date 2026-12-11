@@ -65,8 +65,8 @@ crates/core/src/geom.rs         V2、Rect、Obb、相交判定、角度差
 crates/core/src/rng.rs          可重現的 xorshift 亂數
 crates/core/src/signal.rs       號誌時相
 crates/core/src/death.rs        DeathKind（第 7–9 關加違停擋視線、無人行道、倒車）
-crates/core/src/level.rs        LevelDef（RON）與驗證、違停廂型車（擋視線也擋駕駛視線）、倒車路線、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）
-crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓；倒車出停車格（停著、倒車燈、倒車中 s 遞減、車尾死角）
+crates/core/src/level.rs        LevelDef（RON）與驗證、違停廂型車（擋視線也擋駕駛視線）、倒車路線、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）、路邊（shoulders：沒有人行道時照設計只能走的地方，安全評分不算走進車道）
+crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓；倒車出停車格（停著、倒車燈、倒車中 s 遞減、車尾死角）、依階段預測車身（predicted_obb）
 crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭、Profile（步速、轉頭、身寬、眼高、要不要斜坡）
 crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）、每關最佳安全評分與無盡生存解鎖規則（解鎖過就記住，新增關卡不重新上鎖）

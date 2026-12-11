@@ -1,13 +1,13 @@
 //! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
 
 use crate::death::DeathKind;
-use crate::geom::{Obb, Rect, angle_diff, circle_hits_obb};
+use crate::geom::{Rect, angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
 use crate::score::{CLOSE_CALL_SECS, Score, in_road};
 use crate::signal::PedLight;
-use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Phase, REVERSE_AHEAD, Vehicle, VehicleCtx, point_at};
+use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Phase, REVERSE_AHEAD, Vehicle, VehicleCtx};
 use crate::vision::{FOV, can_see};
 
 /// 固定模擬步長（秒）。
@@ -364,7 +364,7 @@ impl World {
     fn track_score(&mut self) {
         let pos = self.ped.pos;
         let lv = &self.level;
-        let road = in_road(pos, &lv.sidewalks, &lv.crosswalks);
+        let road = in_road(pos, &lv.sidewalks, &lv.crosswalks, &lv.shoulders);
         let close = self.close_call();
         let (was_road, was_close) = self.score_state;
         if road && !was_road {
@@ -376,8 +376,8 @@ impl World {
         self.score_state = (road, close);
     }
 
-    /// 有沒有行駛中、沒在煞車的車，照現在的速度沿路線開 CLOSE_CALL_SECS 秒內會撞上行人。
-    /// 停下或正在煞車的車表示駕駛看到你了，不算。
+    /// 有沒有行駛中（往前開或倒車）、沒在煞車的車，照現在的速度與行進方向 CLOSE_CALL_SECS 秒內會撞上行人。
+    /// 停下或正在煞車的車表示駕駛看到你了，不算；停在格子裡還沒倒車的車也不算。
     fn close_call(&self) -> bool {
         let r = self.ped.profile.radius;
         let pos = self.ped.pos;
@@ -385,21 +385,13 @@ impl World {
             .iter()
             .filter(|v| v.speed >= STOPPED_SPEED && !v.braking)
             .any(|v| {
-                if circle_hits_obb(pos, r, &v.obb()) {
-                    return true;
-                }
-                let half = v.kind.half_extents();
                 let ahead = v.speed * CLOSE_CALL_SECS;
-                let mut d = CLOSE_CALL_STEP;
+                let mut d = 0.0;
                 while d <= ahead + CLOSE_CALL_STEP / 2.0 {
-                    let (center, angle) = point_at(&v.route, v.s + d.min(ahead) - half.x);
-                    let body = Obb {
-                        center,
-                        half,
-                        angle,
-                    };
-                    if circle_hits_obb(pos, r, &body) {
-                        return true;
+                    match v.predicted_obb(d.min(ahead)) {
+                        Some(body) if circle_hits_obb(pos, r, &body) => return true,
+                        Some(_) => {}
+                        None => return false,
                     }
                     d += CLOSE_CALL_STEP;
                 }
@@ -548,7 +540,7 @@ mod tests {
     use crate::pedestrian::{PedInput, Profile};
     use crate::score::Score;
     use crate::signal::{CarPhase, SignalPlan};
-    use crate::vehicle::Vehicle;
+    use crate::vehicle::{REVERSE_SPEED, Vehicle};
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect {
@@ -602,6 +594,7 @@ mod tests {
             ped_signal_posts: vec![],
             curbs: vec![],
             ramps: vec![],
+            shoulders: vec![],
         }
     }
 
@@ -1493,6 +1486,44 @@ mod tests {
     #[test]
     fn far_car_is_not_close_call() {
         let mut w = car_toward_ped(-10.0, false, 9.0);
+        w.step(&PedInput::default());
+        assert_eq!(w.score().close_calls, 0);
+    }
+
+    /// 倒車出格的車：路線 x = 17 北上；倒車路線從接點 (17, 5) 往東到 (27, 5)，
+    /// 車頭在 (27, 5)、車尾約在 x 22.5，往西倒。行人站在車尾後方 1.5 公尺 (21, 5)。
+    fn reversing_toward_ped(phase: Phase, speed: f32) -> World {
+        let mut sp = lane(0.0);
+        sp.reverse = Some(crate::level::Reverse {
+            path: vec![V2::new(17.0, 5.0), V2::new(27.0, 5.0)],
+            join: 15.0,
+            drive_death: DeathKind::RightTurnNoYield,
+        });
+        let mut w = World::new(level(vec![sp], far_goal()), Profile::ADULT);
+        w.vehicles.clear();
+        w.vehicle_spawner.clear();
+        w.next_spawn = vec![f32::INFINITY];
+        let mut v = Vehicle::parked(&w.level.spawners[0], false, 100.0);
+        v.phase = phase;
+        v.speed = speed;
+        w.vehicles.push(v);
+        w.vehicle_spawner.push(0);
+        w.ped.pos = V2::new(21.0, 5.0);
+        w
+    }
+
+    #[test]
+    fn reversing_car_about_to_hit_counts_close_call() {
+        let mut w = reversing_toward_ped(Phase::Reversing { hold: 0.0 }, REVERSE_SPEED);
+        w.step(&PedInput::default());
+        assert_eq!(w.outcome, Outcome::Running);
+        assert_eq!(w.score().close_calls, 1);
+    }
+
+    #[test]
+    fn parked_car_is_not_close_call() {
+        // 停在格子裡（還沒倒車）的車只是障礙。
+        let mut w = reversing_toward_ped(Phase::Parked { wait: 100.0 }, 0.0);
         w.step(&PedInput::default());
         assert_eq!(w.score().close_calls, 0);
     }

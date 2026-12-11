@@ -167,6 +167,27 @@ impl Vehicle {
         v
     }
 
+    /// 照目前的行進方向再走 d 公尺後的車身：往前開沿路線往前（s + d），倒車沿倒車路線往回（s - d，
+    /// 最多倒到接點）。停在格子裡、還沒開始倒的車不會動，回 None。d = 0 是現在的車身。
+    pub fn predicted_obb(&self, d: f32) -> Option<Obb> {
+        if self.standing() {
+            return None;
+        }
+        if d <= 0.0 {
+            return Some(self.obb());
+        }
+        let half = self.kind.half_extents();
+        let (center, angle) = match self.phase {
+            Phase::Driving => point_at(&self.route, self.s + d - half.x),
+            _ => point_at(&self.reverse_path, (self.s - d).max(0.0) - half.x),
+        };
+        Some(Obb {
+            center,
+            half,
+            angle,
+        })
+    }
+
     /// 倒車燈亮著（正在倒車，或倒車前先停的那一下）。
     pub fn reversing(&self) -> bool {
         matches!(self.phase, Phase::Reversing { .. })
