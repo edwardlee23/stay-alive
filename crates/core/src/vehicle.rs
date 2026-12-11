@@ -35,6 +35,8 @@ pub const REVERSE_SPEED: f32 = 1.5;
 pub const REVERSE_HOLD: f32 = 1.0;
 /// 倒車時車尾正後方的死角：從後保險桿往後多遠（公尺），寬度同車寬。車身擋住，駕駛看不到。
 pub const REAR_BLIND: f32 = 2.0;
+/// 預測往前開的車身時，後軸每次追前軸最多走多遠（公尺），約和一步模擬的行駛量同級。
+const PREDICT_STEP: f32 = 0.1;
 /// 倒車：往後看多遠的路徑上有沒有行人（公尺）。
 const REVERSE_LOOK: f32 = 4.0;
 /// 倒車：行人離倒車路徑多近就算擋路（公尺，含行人半徑）。
@@ -169,23 +171,52 @@ impl Vehicle {
 
     /// 照目前的行進方向再走 d 公尺後的車身：往前開沿路線往前（s + d），倒車沿倒車路線往回（s - d，
     /// 最多倒到接點）。停在格子裡、還沒開始倒的車不會動，回 None。d = 0 是現在的車身。
+    /// 有軸距的車用和 `step` 同一套軸距模型（後軸追著前軸走），轉彎時車尾一樣切進彎道內側。
     pub fn predicted_obb(&self, d: f32) -> Option<Obb> {
+        self.predicted_obbs(d, d.max(PREDICT_STEP))
+            .and_then(|bodies| bodies.last().copied())
+    }
+
+    /// 照目前的行進方向往前預測的一串車身：走 0、step、2·step……公尺，最後一個是剛好 ahead 公尺
+    /// （ahead ≤ 0 時只有現在的車身）。規則同 `predicted_obb`；一次算完一串，後軸只追一遍。
+    pub fn predicted_obbs(&self, ahead: f32, step: f32) -> Option<Vec<Obb>> {
         if self.standing() {
             return None;
         }
-        if d <= 0.0 {
-            return Some(self.obb());
-        }
+        let ahead = ahead.max(0.0);
+        let step = step.max(PREDICT_STEP);
         let half = self.kind.half_extents();
-        let (center, angle) = match self.phase {
-            Phase::Driving => point_at(&self.route, self.s + d - half.x),
-            _ => point_at(&self.reverse_path, (self.s - d).max(0.0) - half.x),
-        };
-        Some(Obb {
-            center,
-            half,
-            angle,
-        })
+        let mut out = vec![self.obb()];
+        let mut rear = self.rear;
+        let mut done = 0.0;
+        while done < ahead {
+            let mark = (done + step).min(ahead);
+            let (center, angle) = match (self.phase, self.kind.wheelbase()) {
+                (Phase::Driving, Some(wb)) => {
+                    // 和 step 一樣：前軸沿路線前進，後軸朝新的前軸點拉近、保持軸距；每次最多走 PREDICT_STEP。
+                    let mut moved = done;
+                    while moved < mark {
+                        moved = (moved + PREDICT_STEP).min(mark);
+                        if let (Some(front), Some(r)) = (self.front_axle_at(self.s + moved), rear) {
+                            let d = front - r;
+                            if d.len() > 0.0 {
+                                rear = Some(front - d.norm() * wb);
+                            }
+                        }
+                    }
+                    self.pose_at(self.s + mark, rear)
+                }
+                (Phase::Driving, None) => point_at(&self.route, self.s + mark - half.x),
+                _ => point_at(&self.reverse_path, (self.s - mark).max(0.0) - half.x),
+            };
+            out.push(Obb {
+                center,
+                half,
+                angle,
+            });
+            done = mark;
+        }
+        Some(out)
     }
 
     /// 倒車燈亮著（正在倒車，或倒車前先停的那一下）。
@@ -261,8 +292,13 @@ impl Vehicle {
 
     /// 前軸點（地面座標），沿路線走；沒有軸距的車回 None。
     pub fn front_axle(&self) -> Option<V2> {
+        self.front_axle_at(self.s)
+    }
+
+    /// 前保險桿在路線 s 處時的前軸點；沒有軸距的車回 None。
+    fn front_axle_at(&self, s: f32) -> Option<V2> {
         let wb = self.kind.wheelbase()?;
-        Some(point_at(&self.route, self.s - self.front_overhang(wb)).0)
+        Some(point_at(&self.route, s - self.front_overhang(wb)).0)
     }
 
     /// 車身中心與車頭方向。
@@ -274,10 +310,16 @@ impl Vehicle {
             // 倒車的車沒有軸距（關卡驗證保證），車身沿倒車路線、車頭朝路線方向。
             return point_at(&self.reverse_path, self.s - half.x);
         }
+        self.pose_at(self.s, self.rear)
+    }
+
+    /// 往前開的車在前保險桿位於路線 s、後軸在 rear 時的車身中心與車頭方向（`pose` 的規則）。
+    fn pose_at(&self, s: f32, rear: Option<V2>) -> (V2, f32) {
+        let half = self.kind.half_extents();
         let (Some(wb), Some(front), Some(rear)) =
-            (self.kind.wheelbase(), self.front_axle(), self.rear)
+            (self.kind.wheelbase(), self.front_axle_at(s), rear)
         else {
-            return point_at(&self.route, self.s - half.x);
+            return point_at(&self.route, s - half.x);
         };
         let dir = (front - rear).norm();
         let front_oh = self.front_overhang(wb);
@@ -544,6 +586,7 @@ impl Vehicle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::angle_diff;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -880,6 +923,53 @@ mod tests {
             (offtrack - expected).abs() < 0.8,
             "內輪差 {offtrack}，幾何值 {expected}（front_min = {front_min}, rear_min = {rear_min}）"
         );
+    }
+
+    /// 開到轉彎中段（前軸轉過約 45 度）的大客車，速度已到巡航。
+    fn bus_mid_turn() -> Vehicle {
+        let (r, center) = right_turn_route();
+        let mut v = vehicle_on(VehicleKind::Bus, r);
+        let ctx = green_ctx();
+        loop {
+            v.step(DT, &ctx);
+            let f = v.front_axle().expect("Bus 有軸距") - center;
+            if f.x > 0.0 && f.x >= f.y {
+                break v;
+            }
+        }
+    }
+
+    #[test]
+    fn bus_predicted_obb_starts_at_current_body() {
+        // 轉彎中往前預測一點點，車身要和現在的車身（軸距模型）幾乎一樣，不能跳回路線中線。
+        let v = bus_mid_turn();
+        let now = v.obb();
+        let next = v.predicted_obb(0.01).expect("行駛中");
+        assert!(
+            (next.center - now.center).len() < 0.05,
+            "中心差 {}",
+            (next.center - now.center).len()
+        );
+        assert!(angle_diff(next.angle, now.angle).abs() < 0.01);
+    }
+
+    #[test]
+    fn bus_predicted_obb_matches_driving_ahead() {
+        // 等速開 1 秒（5 公尺）後的車身要和預測的車身接近（後軸照同一套規則追前軸）。
+        let mut v = bus_mid_turn();
+        let d = v.speed * 1.0;
+        let predicted = v.predicted_obb(d).expect("行駛中");
+        let ctx = green_ctx();
+        for _ in 0..60 {
+            v.step(DT, &ctx);
+        }
+        let actual = v.obb();
+        assert!(
+            (predicted.center - actual.center).len() < 0.1,
+            "中心差 {}",
+            (predicted.center - actual.center).len()
+        );
+        assert!(angle_diff(predicted.angle, actual.angle).abs() < 0.02);
     }
 
     #[test]

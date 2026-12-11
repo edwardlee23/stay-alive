@@ -458,17 +458,8 @@ impl World {
             .iter()
             .filter(|v| v.speed >= STOPPED_SPEED && !v.braking)
             .any(|v| {
-                let ahead = v.speed * CLOSE_CALL_SECS;
-                let mut d = 0.0;
-                while d <= ahead + CLOSE_CALL_STEP / 2.0 {
-                    match v.predicted_obb(d.min(ahead)) {
-                        Some(body) if circle_hits_obb(pos, r, &body) => return true,
-                        Some(_) => {}
-                        None => return false,
-                    }
-                    d += CLOSE_CALL_STEP;
-                }
-                false
+                v.predicted_obbs(v.speed * CLOSE_CALL_SECS, CLOSE_CALL_STEP)
+                    .is_some_and(|bodies| bodies.iter().any(|b| circle_hits_obb(pos, r, b)))
             })
     }
 
@@ -1943,6 +1934,44 @@ mod tests {
         hold(&mut w, &PedInput::default(), 0.2);
         assert_eq!(w.outcome, Outcome::Running);
         assert_eq!(w.score().close_calls, 1, "同一次只算一次");
+    }
+
+    #[test]
+    fn bus_offtracking_sweep_counts_close_call_before_hit() {
+        // 大客車由西往東、以 (20, 10) 為圓心半徑 10 右轉往南。行人站在彎道內側半徑 7.5 公尺、60 度處，
+        // 只有內輪差（後軸切進彎內）會掃到。被掃到之前就要算一次搶在車前。
+        let center = V2::new(20.0, 10.0);
+        let mut route = vec![V2::new(-20.0, 20.0)];
+        for i in 0..=90 {
+            let t = (i as f32).to_radians();
+            route.push(center + V2::new(t.sin(), t.cos()) * 10.0);
+        }
+        route.push(V2::new(30.0, -30.0));
+        let mut sp = lane(0.0);
+        sp.kind = VehicleKind::Bus;
+        sp.route = route;
+        let mut w = World::new(level(vec![sp], far_goal()), Profile::ADULT);
+        w.vehicles.clear();
+        w.vehicle_spawner.clear();
+        w.next_spawn = vec![f32::INFINITY];
+        w.vehicles
+            .push(Vehicle::from_spawner(&w.level.spawners[0], false));
+        w.vehicle_spawner.push(0);
+        let t = 60f32.to_radians();
+        w.ped.pos = center + V2::new(t.sin(), t.cos()) * 7.5;
+        let mut warned_running = false;
+        while w.outcome == Outcome::Running && w.time < 30.0 {
+            w.step(&PedInput::default());
+            if w.outcome == Outcome::Running && w.score().close_calls > 0 {
+                warned_running = true;
+            }
+        }
+        assert!(
+            matches!(w.outcome, Outcome::Dead { .. }),
+            "內輪差應該掃到行人：{:?}",
+            w.outcome
+        );
+        assert!(warned_running, "被掃到之前就該算搶在車前");
     }
 
     #[test]
