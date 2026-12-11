@@ -17,7 +17,15 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 執行遊戲：`cargo run -p stay-alive`。第一次編譯 Bevy 需要數分鐘。
 
-建置網頁版：`bash scripts/build-web.sh`，產物在 `dist/`（wasm-opt 後約 30 MB）。需要與 `Cargo.lock` 裡 `wasm-bindgen` 同版本的 wasm-bindgen-cli（`cargo install wasm-bindgen-cli --version <版本> --locked`）與 binaryen 的 wasm-opt（`npm install -g binaryen`）；未最佳化的 wasm 超過 60 MB，所以 `wasm-opt -Oz` 是必要步驟。本機試玩：在 `dist/` 起靜態伺服器（`python -m http.server --directory dist`）再開瀏覽器。
+建置網頁版：`bash scripts/build-web.sh`，產物在 `dist/`（wasm-opt 後約 24 MB）。需要與 `Cargo.lock` 裡 `wasm-bindgen` 同版本的 wasm-bindgen-cli（`cargo install wasm-bindgen-cli --version <版本> --locked`）與 binaryen 的 wasm-opt（`npm install -g binaryen`）；未最佳化的 wasm 超過 60 MB，所以 `wasm-opt -Oz` 是必要步驟。本機試玩：在 `dist/` 起靜態伺服器（`python -m http.server --directory dist`）再開瀏覽器。
+
+### 網頁版大小與效能預算
+
+- **大小預算**：`bash scripts/check-web-size.sh` 量 `dist/stay_alive_bg.wasm` 的原始大小與 `gzip -9` 後大小，超過就失敗。預算：原始 26,000,000 bytes、gzip 後 8,250,000 bytes（量測值往上約 5%）。`pages.yml` 的 build job 在 `build-web.sh` 之後跑這一步，所以同 repo 的 PR 與 main 都會檢查；不在 `check` job 另建 wasm，免得每個 PR 多花二十分鐘以上的 LTO 編譯。fork 與 Dependabot 的 PR 不跑 Pages，也就不檢查大小。要確認超過時會失敗：`WASM_BUDGET_BYTES=1 bash scripts/check-web-size.sh`。預算要調高時改腳本裡的預設值與這裡，並在 PR 寫原因與前後數字。
+- **量測值**（2026-12-11，issue #54 的字型子集化）：子集化前 27,516,911 bytes（gzip 8,475,767）；子集化後 24,903,331 bytes（gzip 7,866,423）。
+- **字型子集**：遊戲內嵌的 `assets/fonts/stay-alive-pixel.ttf` 是 Cubic 11 只含遊戲用字的子集（約 720 字、160 KB；完整字型 2.6 MB）。字集是可列印 ASCII、facts.toml、關卡標題與簡介、介面字串、chapters.ron，加上 core 與 game 原始碼（`#[cfg(test)]` 之前）字串與字元字面值裡的非 ASCII 字，寫在 `assets/fonts/charset.txt`。畫面文字有增減時 `crates/game/tests/font.rs` 會失敗，執行 `uv run scripts/subset-font.py`（uv 依腳本開頭釘的 fonttools 版本安裝）重產字集與子集，兩個都 commit。
+- **畫面效能**：`scripts/measure-fps.js` 是 Playwright 的 page 函式。先 `bash scripts/build-web.sh`，再 `python -m http.server 8765 --bind 127.0.0.1 --directory dist`，用 Playwright 執行它（例如 Playwright MCP 的 `browser_run_code_unsafe` 指定 `filename`）。它在 1280×720 的視窗分別量標題畫面（背景車流）、第 3 關（裝飾最多）、第 4 關（車流最多）各 10 秒，以 requestAnimationFrame 間隔算平均 FPS 與 1% low（最慢 1% 幀的平均）。自動化瀏覽器的數字不等於玩家的筆電，只當前後比較的相對基準；改到畫面、模型或裝飾數量的 PR 可以量一次寫進 PR。
+- **FPS 基準**（2026-12-11，Windows 11、NVIDIA 獨顯、Playwright MCP 開的 Chrome 158 有畫面模式，跑一次）：標題畫面平均 190.0／1% low 91.9；第 3 關 163.4／34.0；第 4 關 179.2／19.5。平均受螢幕更新率限制；1% low 偏低多半是進關後載入模型的頓點，之後要處理熱點時再細分。
 
 ## 絕對不做
 
@@ -36,6 +44,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 模擬固定步長 `DT = 1.0 / 60.0`。
 - 素材只能自製、CC0 或 OFL，每個都列在 `ASSETS.md`（檔名、作者、授權、來源 URL）。
 - 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。
+- 內嵌的是子集字型 `assets/fonts/stay-alive-pixel.ttf`，不是完整的 `Cubic_11.ttf`；新增畫面文字後執行 `uv run scripts/subset-font.py`（見上方「網頁版大小與效能預算」）。
 - 每筆數據都要有 https 來源 URL、資料期間與 `verified_on`（YYYY-MM-DD）。
 - 網頁版需要 Bevy 的 `webgl2` feature：多數瀏覽器還沒有 WebGPU。只加在 wasm32 target 的依賴上。
 
@@ -104,9 +113,12 @@ crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據
 crates/game/src/audio.rs        音效：執行時合成（引擎、喇叭、號誌、撞擊、介面、環境音），音量依設定
 crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
-crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
+crates/game/tests/font.rs       字型測試：遊戲會顯示的字都要在子集字型裡、子集只含 charset.txt、不用保留名稱
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
+scripts/check-web-size.sh       網頁版 wasm 大小（原始與 gzip）預算檢查，pages.yml 建置後執行
+scripts/subset-font.py          產生字集 charset.txt 與子集字型 stay-alive-pixel.ttf（uv run，fonttools）
+scripts/measure-fps.js          網頁版 FPS 量測（Playwright 的 page 函式）
 assets/levels/01-right-turn.ron
 assets/levels/02-left-turn.ron
 assets/levels/03-arcade.ron
@@ -115,7 +127,9 @@ assets/levels/05-no-signal.ron
 assets/levels/06-big-vehicle.ron
 assets/data/facts.toml
 assets/story/chapters.ron       劇情模式三章的角色、段落、串場文字、章末與手機訊息
-assets/fonts/Cubic_11.ttf
+assets/fonts/Cubic_11.ttf       完整字型，只當子集化的來源，不編進執行檔
+assets/fonts/stay-alive-pixel.ttf  Cubic 11 的子集（改名 Stay Alive Pixel），遊戲內嵌的字型
+assets/fonts/charset.txt        子集字型的字集，由 crates/game/tests/font.rs 的 write_charset 產生
 assets/fonts/OFL.txt
 assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
 web/index.html                  wasm 載入頁

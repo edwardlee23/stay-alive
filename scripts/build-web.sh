@@ -28,3 +28,4 @@ mv dist/stay_alive_bg.opt.wasm dist/stay_alive_bg.wasm
 cp web/index.html dist/
 cp -R assets dist/
 du -sh dist
+# 大小預算另外檢查：bash scripts/check-web-size.sh（pages.yml 在建置後執行）。
