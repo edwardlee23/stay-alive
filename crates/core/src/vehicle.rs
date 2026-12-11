@@ -14,8 +14,11 @@ const SIGNAL_LOOKAHEAD: f32 = 20.0;
 const SIGNAL_MARGIN: f32 = 1.0;
 /// 黃燈：已經在煞車的車，判斷「停不住」時多給的容差（公尺），避免先煞再加速。
 const YELLOW_HYSTERESIS: f32 = 0.5;
-/// 禮讓：往前看多遠有沒有進入斑馬線（公尺）。
+/// 禮讓：往前看多遠有沒有進入斑馬線（公尺）。車速快到煞車距離更長時，判斷距離改成
+/// 煞車距離 + YIELD_MARGIN + YIELD_BRAKE_MARGIN，才停得在斑馬線前；約 10.7 m/s 以下的車仍是 YIELD_LOOKAHEAD。
 const YIELD_LOOKAHEAD: f32 = 12.0;
+/// 禮讓：快車的判斷距離在煞車距離與 YIELD_MARGIN 之外再多留多少（公尺），補償離散步長。
+const YIELD_BRAKE_MARGIN: f32 = 1.0;
 /// 禮讓：停在斑馬線前多遠（公尺）。
 const YIELD_MARGIN: f32 = 1.5;
 /// 禮讓：行人在斑馬線外多少公尺內仍算要過馬路。
@@ -235,6 +238,8 @@ impl Vehicle {
         if !self.yields || !ctx.ped_has_right_of_way || !self.driver_sees(ctx.ped_pos) {
             return None;
         }
+        let stopping = self.speed * self.speed / (2.0 * MAX_DECEL);
+        let lookahead = YIELD_LOOKAHEAD.max(stopping + YIELD_MARGIN + YIELD_BRAKE_MARGIN);
         let mut best: Option<f32> = None;
         for cw in ctx.crosswalks {
             if !cw.expand(PED_NEAR).contains(ctx.ped_pos) {
@@ -246,7 +251,7 @@ impl Vehicle {
             }
             let inside = |d: f32| cw.contains(point_at(&self.route, self.s + d).0);
             let mut d = 0.5;
-            while d <= YIELD_LOOKAHEAD {
+            while d <= lookahead {
                 if inside(d) {
                     // 在 (d - 0.5, d] 內二分找出實際進入點。
                     let (mut lo, mut hi) = (d - 0.5, d);
@@ -372,6 +377,34 @@ mod tests {
             assert!(point_at(&r, v.s).0.x <= 30.0, "s = {}", v.s);
         });
         assert!(v.speed < 0.05, "speed = {}", v.speed);
+    }
+
+    /// 快車的煞車距離超過 YIELD_LOOKAHEAD（15 m/s 要約 19 公尺）時，決定禮讓的車也要提早煞、
+    /// 停在斑馬線前，不能減速了卻停不及撞上行人（#38）。×1.15 是無盡生存封頂時的車速倍率。
+    #[test]
+    fn fast_yielding_car_stops_before_crosswalk() {
+        let cws = [crosswalk()];
+        let ctx = VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: V2::new(32.0, 0.0),
+            ped_has_right_of_way: true,
+            crosswalks: &cws,
+            leader_back: None,
+        };
+        for speed in [15.0, 15.0 * 1.15] {
+            let mut v = car(true, 100.0);
+            v.cruise = speed;
+            v.speed = speed;
+            let r = v.route.clone();
+            run(&mut v, 10.0, &ctx, |v| {
+                assert!(
+                    point_at(&r, v.s).0.x <= 30.0,
+                    "車速 {speed}：衝進斑馬線，s = {}",
+                    v.s
+                );
+            });
+            assert!(v.speed < 0.05, "車速 {speed}：沒停住，speed = {}", v.speed);
+        }
     }
 
     #[test]
