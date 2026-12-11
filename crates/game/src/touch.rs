@@ -321,8 +321,11 @@ fn update_buttons(
 }
 
 /// 選單按鈕排成右側一直排，避開置中的選單內容。
+/// 選單按鈕直排的左緣（畫面寬的比例）；選關畫面依這個讓出右側（screens::select_layout::TOUCH_RESERVED）。
+pub(crate) const COLUMN_LEFT: f32 = 0.85;
+
 fn column(entries: &[(&'static str, KeyCode)]) -> Vec<TouchButton> {
-    const LEFT: f32 = 0.85;
+    const LEFT: f32 = COLUMN_LEFT;
     const RIGHT: f32 = 0.98;
     const TOP: f32 = 0.05;
     const SPAN: f32 = 0.9;

@@ -9,6 +9,7 @@ use crate::sim_plugin::{Facts, SimWorld};
 use crate::state::AppState;
 use crate::story::{chapter, finished, story};
 use crate::text;
+use crate::touch::TouchState;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use select_layout as sl;
@@ -35,7 +36,7 @@ struct DeathFade {
 const DESIGN_HEIGHT: f32 = 720.0;
 
 /// 全畫面疊層（overlay）四周的 padding（像素）。
-const OVERLAY_PAD: f32 = 32.0;
+pub const OVERLAY_PAD: f32 = 32.0;
 
 const PAPER: Color = Color::srgb(0.95, 0.92, 0.84);
 const INK: Color = Color::srgb(0.1, 0.1, 0.1);
@@ -52,6 +53,10 @@ pub fn plugin(app: &mut App) {
             highlight_level
                 .run_if(in_state(AppState::LevelSelect))
                 .run_if(resource_changed::<CurrentLevel>),
+        )
+        .add_systems(
+            Update,
+            fit_level_select_to_touch.run_if(in_state(AppState::LevelSelect)),
         )
         .add_systems(OnEnter(AppState::Paused), spawn_paused)
         .add_systems(OnEnter(AppState::Dead), start_death)
@@ -210,10 +215,32 @@ const UNSELECTED: Color = Color::NONE;
 
 /// 選關畫面：列出每關的標題與簡介，目前選的那一列加底色。
 /// 標題與簡介解析一次就存在 Local，之後每次進選關畫面不再重解析 RON。
+/// 選關畫面的外框；觸控啟用時右邊讓出觸控按鈕直排。
+#[derive(Component)]
+pub struct LevelSelectRoot;
+
+fn touch_active(touch: &Option<Res<TouchState>>) -> bool {
+    touch.as_ref().is_some_and(|t| t.active)
+}
+
+/// 觸控開關時調整選關畫面外框的右邊 padding（進畫面後才摸螢幕也會讓開）。
+fn fit_level_select_to_touch(
+    touch: Option<Res<TouchState>>,
+    mut roots: Query<&mut Node, With<LevelSelectRoot>>,
+) {
+    let right = sl::right_padding(touch_active(&touch));
+    for mut node in &mut roots {
+        if node.padding.right != right {
+            node.padding.right = right;
+        }
+    }
+}
+
 fn spawn_level_select(
     mut commands: Commands,
     font: Res<UiFont>,
     current: Res<CurrentLevel>,
+    touch: Option<Res<TouchState>>,
     mut levels: Local<Vec<(String, String)>>,
 ) {
     if levels.is_empty() {
@@ -226,9 +253,15 @@ fn spawn_level_select(
     }
     let (mut node, bg) = overlay(0.7);
     node.row_gap = px(sl::GAP);
+    node.padding.right = sl::right_padding(touch_active(&touch));
     let rows = sl::rows(levels.len());
     commands
-        .spawn((DespawnOnExit(AppState::LevelSelect), node, bg))
+        .spawn((
+            DespawnOnExit(AppState::LevelSelect),
+            LevelSelectRoot,
+            node,
+            bg,
+        ))
         .with_children(|p| {
             p.spawn(line(&font, sl::TITLE_TEXT, sl::TITLE_SIZE, Color::WHITE));
             // 兩欄：先排滿左欄再排右欄（1–5 在左、6–9 在右），9 關以上也放得進 720 高的畫面。
@@ -270,7 +303,7 @@ fn spawn_level_select(
 /// 選關畫面的版面數字（字級與間距，像素，設計解析度 720 高）與依這些數字估算的高度。
 /// 畫面（spawn_level_select）與無頭測試共用同一組數字。
 pub mod select_layout {
-    use super::OVERLAY_PAD;
+    pub use super::OVERLAY_PAD;
 
     pub use crate::text::{LEVEL_SELECT as TITLE_TEXT, LEVEL_SELECT_KEYS as KEYS_TEXT};
 
@@ -293,20 +326,37 @@ pub mod select_layout {
     /// 支援的最窄視窗比例（寬 / 高）。UiScale 只依高度縮放，所以設計解析度下的畫面寬度
     /// 至少是 720 × 4/3 = 960 像素；更窄的視窗文字會折得更多，不保證放得下。
     pub const NARROWEST_ASPECT: f32 = 4.0 / 3.0;
+    /// 觸控啟用時外框右邊 padding（畫面寬的比例）：讓出觸控按鈕直排（左緣在 touch::COLUMN_LEFT）再多 2%，
+    /// 第 6–9 關那一欄才不會被按鈕蓋住。
+    pub const TOUCH_RESERVED: f32 = 1.0 - crate::touch::COLUMN_LEFT + 0.02;
 
     /// n 關排成 COLUMNS 欄時，每欄幾列。
     pub(crate) fn rows(n: usize) -> usize {
         n.div_ceil(COLUMNS).max(1)
     }
 
-    /// 標題與按鍵說明可用的寬度（設計解析度的畫面寬 screen 減掉外框左右 padding）。
-    pub fn full_text_width(screen: f32) -> f32 {
-        screen - 2.0 * OVERLAY_PAD
+    /// 外框右邊的 padding：觸控啟用時讓出觸控按鈕直排。
+    pub fn right_padding(touch: bool) -> bevy::ui::Val {
+        if touch {
+            bevy::ui::Val::Percent(TOUCH_RESERVED * 100.0)
+        } else {
+            bevy::ui::Val::Px(OVERLAY_PAD)
+        }
+    }
+
+    /// 標題與按鍵說明可用的寬度（設計解析度的畫面寬 screen 減掉外框左右 padding；觸控時右邊讓出按鈕直排）。
+    pub fn full_text_width(screen: f32, touch: bool) -> f32 {
+        let right = if touch {
+            TOUCH_RESERVED * screen
+        } else {
+            OVERLAY_PAD
+        };
+        screen - OVERLAY_PAD - right
     }
 
     /// 每關格子裡文字可用的寬度。
-    pub fn cell_text_width(screen: f32) -> f32 {
-        let grid = GRID_WIDTH.min(GRID_MAX_FRACTION * full_text_width(screen));
+    pub fn cell_text_width(screen: f32, touch: bool) -> f32 {
+        let grid = GRID_WIDTH.min(GRID_MAX_FRACTION * full_text_width(screen, touch));
         (grid - COLUMN_GAP * (COLUMNS - 1) as f32) / COLUMNS as f32 - 2.0 * ROW_PAD_X
     }
 

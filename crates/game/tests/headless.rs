@@ -576,29 +576,68 @@ fn level_select_fits_screen() {
         }
         n
     };
-    let screen = stay_alive::design_height() * sl::NARROWEST_ASPECT;
-    let cell = sl::cell_text_width(screen);
-    let full = sl::full_text_width(screen);
-    let keys = lines(sl::KEYS_TEXT, sl::KEYS_SIZE, full);
-    assert_eq!(lines(sl::TITLE_TEXT, sl::TITLE_SIZE, full), 1);
-    for extra in [0, 1] {
-        let cells: Vec<(usize, usize)> = (0..level_count())
-            .map(|i| {
-                let lv = load_level_at(i).unwrap();
-                (
-                    lines(&lv.title, sl::ROW_TITLE, cell),
-                    lines(&lv.intro, sl::ROW_LINE, cell) + extra,
-                )
-            })
-            .collect();
-        let h = sl::height(&cells, keys);
+    // 觸控啟用時右側是觸控按鈕直排，格子區只用左邊；兩種情況都要放得下。
+    for touch in [false, true] {
+        let screen = stay_alive::design_height() * sl::NARROWEST_ASPECT;
+        let cell = sl::cell_text_width(screen, touch);
+        let full = sl::full_text_width(screen, touch);
+        let keys = lines(sl::KEYS_TEXT, sl::KEYS_SIZE, full);
+        assert_eq!(lines(sl::TITLE_TEXT, sl::TITLE_SIZE, full), 1);
+        for extra in [0, 1] {
+            let cells: Vec<(usize, usize)> = (0..level_count())
+                .map(|i| {
+                    let lv = load_level_at(i).unwrap();
+                    (
+                        lines(&lv.title, sl::ROW_TITLE, cell),
+                        lines(&lv.intro, sl::ROW_LINE, cell) + extra,
+                    )
+                })
+                .collect();
+            let h = sl::height(&cells, keys);
+            assert!(
+                h <= stay_alive::design_height(),
+                "觸控 {touch}、{} 關、每關多 {extra} 行：選關畫面高 {h}（每關行數 {cells:?}、按鍵說明 {keys} 行），超過 {}",
+                level_count(),
+                stay_alive::design_height()
+            );
+        }
+    }
+}
+
+/// 觸控啟用時，選關畫面右側讓出觸控按鈕直排的寬度：外框右邊 padding 是畫面寬的 TOUCH_RESERVED，
+/// 每顆觸控按鈕都在那一段裡，不蓋到第 6–9 關的文字；觸控關掉時恢復一般 padding。
+#[test]
+fn level_select_leaves_room_for_touch_buttons() {
+    use stay_alive::select_layout as sl;
+    let mut app = scene_app();
+    app.init_resource::<UiScale>()
+        .add_plugins((screens_plugin, touch_ui_plugin));
+    app.world_mut().resource_mut::<TouchState>().active = true;
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    app.update();
+    let right = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<&Node, With<stay_alive::LevelSelectRoot>>()
+            .single(app.world())
+            .expect("選關畫面的外框")
+            .padding
+            .right
+    };
+    assert_eq!(right(&mut app), Val::Percent(sl::TOUCH_RESERVED * 100.0));
+    let buttons = &app.world().resource::<TouchButtons>().0;
+    assert!(!buttons.is_empty());
+    for b in buttons {
         assert!(
-            h <= stay_alive::design_height(),
-            "{} 關、每關多 {extra} 行：選關畫面高 {h}（每關行數 {cells:?}、按鍵說明 {keys} 行），超過 {}",
-            level_count(),
-            stay_alive::design_height()
+            b.rect.min.x >= 1.0 - sl::TOUCH_RESERVED,
+            "觸控按鈕 {} 在 x {} 起，伸進選關格子區",
+            b.label,
+            b.rect.min.x
         );
     }
+    app.world_mut().resource_mut::<TouchState>().active = false;
+    app.update();
+    assert_eq!(right(&mut app), Val::Px(sl::OVERLAY_PAD));
 }
 
 /// 第 9 關：倒車中的車亮倒車燈，停在格子裡的車不亮。
