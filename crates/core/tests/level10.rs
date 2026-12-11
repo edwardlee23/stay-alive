@@ -42,6 +42,31 @@ fn level10_basics() {
     }
 }
 
+/// 機器人只算看得到的車：臉朝東（開局方向）時看不到從北邊開來的南下車，算成有空檔；
+/// 轉頭朝東北看才看得到，空檔就沒了。
+#[test]
+fn robot_counts_only_cars_in_view() {
+    let mut w = World::new(level10(), Profile::ADULT);
+    let cw = w.level().crosswalks[0];
+    let approaching = |w: &World| {
+        w.vehicles.iter().any(|v| {
+            let south = v.route[v.route.len() - 1].y < v.route[0].y;
+            let front = v.obb().center.y;
+            south && v.speed > 0.5 && front > cw.max.y + 15.0 && front < cw.max.y + 50.0
+        })
+    };
+    let mut steps = 0;
+    while !approaching(&w) {
+        w.step(&stay_alive_core::pedestrian::PedInput::default());
+        steps += 1;
+        assert!(steps < 60 * 120, "等不到從北邊開來的南下車");
+    }
+    w.ped.yaw = 0.0;
+    assert!(Gapper::clear_seen(&w, -1.0), "臉朝東看不到北邊的車");
+    w.ped.yaw = Gapper::LOOK_SOUTHBOUND;
+    assert!(!Gapper::clear_seen(&w, -1.0), "轉頭朝東北就看得到");
+}
+
 #[test]
 fn level10_has_traffic_from_the_start() {
     let w = World::new(level10(), Profile::ADULT);

@@ -707,6 +707,44 @@ fn night_level_has_street_lamps_and_dark_sky() {
     assert!(sky_brightness(&app) > 1.5, "白天天空要亮");
 }
 
+/// 路燈光源照到地面的範圍和 core 的照亮半徑一致（差不到半公尺）：畫面亮的地方就是駕駛看得到人的地方。
+#[test]
+fn street_lamp_light_matches_core_radius() {
+    let idx = level_index(10);
+    let mut app = scene_app_at(Some(idx));
+    let radius = load_level_at(idx)
+        .unwrap()
+        .night
+        .unwrap()
+        .lights
+        .iter()
+        .map(|l| l.radius)
+        .fold(0.0_f32, f32::max);
+    let w = app.world_mut();
+    let mut q = w.query_filtered::<(&PointLight, &Transform), With<StreetLampLight>>();
+    let lights: Vec<(PointLight, Transform)> = q.iter(w).map(|(l, t)| (*l, *t)).collect();
+    assert!(!lights.is_empty());
+    for (l, t) in lights {
+        let h = t.translation.y;
+        let reach = (l.range * l.range - h * h).max(0.0).sqrt();
+        assert!(
+            (reach - radius).abs() <= 0.5,
+            "路燈照到地面 {reach} 公尺，core 的照亮半徑 {radius} 公尺"
+        );
+    }
+}
+
+/// 選關的按鍵說明告訴玩家數字鍵 0 是第 10 關。
+#[test]
+fn level_select_keys_explain_zero() {
+    assert!(level_count() >= 10);
+    assert!(
+        stay_alive::select_layout::KEYS_TEXT.contains("0：第 10 關"),
+        "{}",
+        stay_alive::select_layout::KEYS_TEXT
+    );
+}
+
 /// 夜間每台車都有車燈，但真的照亮路面的聚光燈最多只開 MAX_HEADLIGHTS 個（網頁版 WebGL2 的燈數預算）；
 /// 白天的車沒有車燈。
 #[test]

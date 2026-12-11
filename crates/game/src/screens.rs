@@ -290,7 +290,7 @@ fn spawn_level_select(
                         BackgroundColor(if i == current.0 { SELECTED } else { UNSELECTED }),
                     ))
                     .with_children(|row| {
-                        // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
+                        // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號；第 1–9 關的數字鍵就是 n，第 10 關是 0（按鍵說明有寫）。沒有的編號按了沒反應。
                         row.spawn(line(&font, title.clone(), sl::ROW_TITLE, Color::WHITE));
                         row.spawn(line(&font, intro.clone(), sl::ROW_LINE, DIM));
                     });

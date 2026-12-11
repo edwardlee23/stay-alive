@@ -89,12 +89,18 @@ const DAY_SKY: Color = Color::srgb(0.55, 0.75, 0.95);
 const DAY_AMBIENT: f32 = 600.0;
 /// 夜間（第 10 關）的天空、環境光與月光（方向光，lux，不投影）。
 const NIGHT_SKY: Color = Color::srgb(0.03, 0.04, 0.09);
-const NIGHT_AMBIENT: f32 = 40.0;
-const MOONLIGHT: f32 = 250.0;
+const NIGHT_AMBIENT: f32 = 15.0;
+const MOONLIGHT: f32 = 30.0;
 /// 路燈燈桿高度（公尺）與光源亮度（lumen）。光源不投影：網頁版 WebGL2 的燈數預算見夜間關卡設計文件。
 const LAMP_HEIGHT: f32 = 6.0;
 const LAMP_LUMENS: f32 = 1_500_000.0;
-const LAMP_RANGE: f32 = 20.0;
+/// 光源離地高度（公尺）：燈頭下方一點。
+const LAMP_LIGHT_Y: f32 = LAMP_HEIGHT - 0.3;
+
+/// 路燈光源的照射距離：剛好照到地面上 core 的照亮半徑 radius，畫面亮處和駕駛看得到人的地方一致。
+fn lamp_range(radius: f32) -> f32 {
+    radius.hypot(LAMP_LIGHT_Y)
+}
 
 /// 夜間關卡的一支路燈（燈桿與燈頭）；壞掉的也有，只是燈頭暗、沒有光源。燈桿只是畫面，不擋路。
 #[derive(Component)]
@@ -264,11 +270,11 @@ fn spawn_world(
                             PointLight {
                                 color: Color::srgb(1.0, 0.85, 0.65),
                                 intensity: LAMP_LUMENS,
-                                range: LAMP_RANGE,
+                                range: lamp_range(l.radius),
                                 shadow_maps_enabled: false,
                                 ..default()
                             },
-                            Transform::from_xyz(0.0, LAMP_HEIGHT - 0.3, 0.0),
+                            Transform::from_xyz(0.0, LAMP_LIGHT_Y, 0.0),
                         ));
                     }
                 });

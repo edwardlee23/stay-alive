@@ -14,7 +14,6 @@ use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
-use stay_alive_core::vision::{FOV, NIGHT_CAR_RANGE, RANGE, can_see_within};
 
 /// 難度標準（#9）：照該關安全提示玩的全知機器人，seed 1..=300 至少 99% 過關。
 pub const ROBOT_SEEDS: std::ops::RangeInclusive<u64> = 1..=300;
@@ -721,7 +720,8 @@ const LOOKAHEAD: f32 = 5.0;
 pub struct Gapper {
     /// 0：人行道上等南下空檔；1：走到中線；2：中線等北上空檔；3：走到終點。
     phase: u8,
-    /// 只看看得到的車（第 10 關：轉頭看車燈，夜間看得到 NIGHT_CAR_RANGE 內沒被擋住的車）。
+    /// 只看看得到的車（第 10 關）：等的時候轉頭朝來車方向看，只算玩家畫面裡看得到的車
+    /// （`World::vehicle_visible`：視角、距離與遮蔽，夜間看車燈 NIGHT_CAR_RANGE）。
     look: bool,
     mid: V2,
     goal: V2,
@@ -741,8 +741,13 @@ impl Gapper {
         }
     }
 
-    /// 同 new，但只看玩家看得到的車：轉頭朝每台車看，夜間車開著燈，NIGHT_CAR_RANGE 內沒被建築擋住就看得到
-    /// （白天是 vision::RANGE）。還沒開進這個距離的車看不到。
+    /// 等南下空檔時臉朝的方向（弧度）：東北 60 度，看得到北邊遠處開來的車，也看得到已經快到斑馬線的車。
+    pub const LOOK_SOUTHBOUND: f32 = std::f32::consts::FRAC_PI_3;
+    /// 等北上空檔時臉朝的方向：東南 60 度。
+    pub const LOOK_NORTHBOUND: f32 = -std::f32::consts::FRAC_PI_3;
+
+    /// 同 new，但只看玩家看得到的車：等的時候先轉頭朝來車方向（LOOK_SOUTHBOUND／LOOK_NORTHBOUND），
+    /// 臉轉到了才判斷空檔，而且只算這時畫面裡看得到的車（clear_seen）。視野外、太遠或被擋住的車看不到。
     pub fn looking(lv: &LevelDef) -> Gapper {
         Gapper {
             look: true,
@@ -750,23 +755,9 @@ impl Gapper {
         }
     }
 
-    /// 行人轉頭朝第 i 台車看，看不看得到它（距離依白天或夜間）。
-    fn seen(w: &World, i: usize) -> bool {
-        let range = if w.level().night.is_some() {
-            NIGHT_CAR_RANGE
-        } else {
-            RANGE
-        };
-        let body = w.vehicles[i].obb();
-        let look = (body.center - w.ped.pos).angle();
-        can_see_within(
-            w.ped.pos,
-            look,
-            FOV,
-            &body,
-            &w.level().sight_blocked(),
-            range,
-        )
+    /// 同 clear，但只算行人現在的臉朝向看得到的車（`World::vehicle_visible`）。
+    pub fn clear_seen(w: &World, dir: f32) -> bool {
+        Self::clear_if(w, dir, |i| w.vehicle_visible(i))
     }
 
     /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
@@ -808,12 +799,33 @@ impl Gapper {
         }
     }
 
-    /// 往 dir 的車道有沒有空檔；look 為 true 時只看看得到的車。
+    /// 往 dir 的車道有沒有空檔；look 為 true 時要先轉頭朝來車方向，轉到了才只算看得到的車。
     fn gap(&self, w: &World, dir: f32) -> bool {
         if self.look {
-            Self::clear_if(w, dir, |i| Self::seen(w, i))
+            let ok = (angle_diff(Self::look_for(dir), w.ped.yaw)).abs() < 0.05;
+            ok && Self::clear_seen(w, dir)
         } else {
             Self::clear(w, dir)
+        }
+    }
+
+    /// 等 dir 方向車道的空檔時臉朝哪裡。
+    fn look_for(dir: f32) -> f32 {
+        if dir < 0.0 {
+            Self::LOOK_SOUTHBOUND
+        } else {
+            Self::LOOK_NORTHBOUND
+        }
+    }
+
+    /// 等的時候轉頭朝來車方向（只有 look 模式）。
+    fn look_input(&self, w: &World, dir: f32) -> PedInput {
+        if !self.look {
+            return PedInput::default();
+        }
+        PedInput {
+            turn: angle_diff(Self::look_for(dir), w.ped.yaw),
+            ..PedInput::default()
         }
     }
 
@@ -832,7 +844,9 @@ impl Gapper {
             self.waited += DT;
         }
         match self.phase {
+            0 => self.look_input(w, -1.0),
             1 => Self::walk_to(w, self.mid),
+            2 => self.look_input(w, 1.0),
             3 => Self::walk_to(w, self.goal),
             _ => PedInput::default(),
         }
