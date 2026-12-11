@@ -563,27 +563,8 @@ fn bus_mesh_follows_obb() {
                 obb.center
             );
             assert!(tf.rotation.angle_between(yaw_to_rotation(obb.angle)) < 0.001);
-            // 大客車子網格：抬高 1.6 m、依車寬車長縮放，不能偏離車身中心。
-            let half = stay_alive_core::level::VehicleKind::Bus.half_extents();
-            let children = app.world().get::<Children>(entity).expect("車要有子物件");
-            let mesh = children
-                .iter()
-                .find_map(|c| {
-                    let w = app.world();
-                    w.get::<Mesh3d>(c).and(w.get::<Transform>(c))
-                })
-                .expect("大客車要有車身網格");
-            assert_eq!(mesh.translation, Vec3::new(0.0, 1.6, 0.0));
-            assert!(
-                (mesh.scale.x - 2.0 * half.y / 2.5).abs() < 1e-4,
-                "{:?}",
-                mesh.scale
-            );
-            assert!(
-                (mesh.scale.z - 2.0 * half.x / 12.0).abs() < 1e-4,
-                "{:?}",
-                mesh.scale
-            );
+            // 大客車的子實體就是 vehicle_parts(Bus) 的零件：數量相同，而且有路線牌的材質。
+            assert_model(&mut app, entity, VehicleKind::Bus, id, Mat::RouteSign);
             checked += 1;
         }
     }
@@ -2179,4 +2160,155 @@ fn esc_pause_and_esc_back_both_click() {
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(sfx_count(&mut app, SoundKind::UiMove), 1, "Esc 回去要響");
+}
+
+// ---- 街景與車輛模型 ----
+
+use stay_alive::{Decor, Mat, Prim, PropAssets, vehicle_parts};
+use stay_alive_core::level::VehicleKind;
+
+fn decor_count(app: &mut App) -> usize {
+    let w = app.world_mut();
+    w.query_filtered::<Entity, With<Decor>>().iter(w).count()
+}
+
+/// 網頁版效能：每關的道具模型與街景裝飾實體有上限，一次生成。
+#[test]
+fn decor_entity_budget() {
+    for i in 0..level_count() {
+        let mut app = scene_app_at(Some(i));
+        let n = decor_count(&mut app);
+        let id = load_level_at(i).unwrap().id;
+        assert!(n > 100, "{id}：裝飾實體只有 {n} 個");
+        assert!(n <= 800, "{id}：裝飾實體 {n} 個，超過 800");
+        // 不是每幀生成：再跑一秒，數量不變。
+        for _ in 0..60 {
+            app.update();
+        }
+        assert_eq!(decor_count(&mut app), n, "{id}：裝飾實體數量會變");
+    }
+}
+
+/// 道具、裝飾、機車與公車模型共用網格與材質：車流一直產生新車，網格與材質數量也不增加。
+#[test]
+#[allow(clippy::type_complexity)]
+fn models_share_handles() {
+    // 第 3 關：違停機車、攤販、紙箱堆、汽機車車流；第 6 關：公車。
+    for level in [2, 5] {
+        let mut app = scene_app_at(Some(level));
+        app.add_plugins(vehicles_plugin);
+        app.world_mut().run_schedule(Startup);
+        app.update();
+        let assets = |app: &App| {
+            (
+                app.world().resource::<Assets<Mesh>>().len(),
+                app.world().resource::<Assets<StandardMaterial>>().len(),
+            )
+        };
+        let before = assets(&app);
+        let mut kinds = std::collections::HashSet::new();
+        for _ in 0..1800 {
+            app.world_mut()
+                .resource_mut::<SimWorld>()
+                .0
+                .step(&Default::default());
+            app.update();
+            for v in &app.world().resource::<SimWorld>().0.vehicles {
+                kinds.insert(format!("{:?}", v.kind));
+            }
+        }
+        assert!(kinds.len() >= 2, "第 {} 關只看到 {kinds:?}", level + 1);
+        assert_eq!(
+            assets(&app),
+            before,
+            "第 {} 關產生新車時多了網格或材質",
+            level + 1
+        );
+
+        // 道具與裝飾、機車與公車的零件：網格只用 Prim 那幾個，材質只用 Mat 那一組。
+        let w = app.world_mut();
+        let mut meshes = std::collections::HashSet::new();
+        let mut mats = std::collections::HashSet::new();
+        let mut parts = 0;
+        let mut q = w.query::<(
+            &Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            Option<&ChildOf>,
+            Has<Decor>,
+        )>();
+        let rows: Vec<(
+            AssetId<Mesh>,
+            AssetId<StandardMaterial>,
+            Option<Entity>,
+            bool,
+        )> = q
+            .iter(w)
+            .map(|(m, mat, parent, decor)| (m.id(), mat.id(), parent.map(|p| p.parent()), decor))
+            .collect();
+        for (mesh, mat, parent, decor) in rows {
+            let vehicle_part = parent.is_some_and(|p| w.get::<VehicleTag>(p).is_some());
+            if decor || vehicle_part {
+                parts += 1;
+                meshes.insert(mesh);
+                mats.insert(mat);
+            }
+        }
+        assert!(parts > 100, "第 {} 關只有 {parts} 個模型零件", level + 1);
+        assert!(meshes.len() <= Prim::COUNT, "網格 {} 種", meshes.len());
+        assert!(mats.len() <= Mat::ALL.len(), "材質 {} 種", mats.len());
+    }
+}
+
+/// 車輛根實體 entity 的網格子實體就是 vehicle_parts(kind, id) 的零件：數量相同，且用到 marker 材質。
+fn assert_model(app: &mut App, entity: Entity, kind: VehicleKind, id: u64, marker: Mat) {
+    let w = app.world();
+    let children = w.get::<Children>(entity).expect("車要有子物件");
+    let mats: Vec<AssetId<StandardMaterial>> = children
+        .iter()
+        .filter(|c| w.get::<Mesh3d>(*c).is_some())
+        .filter_map(|c| w.get::<MeshMaterial3d<StandardMaterial>>(c).map(|m| m.id()))
+        .collect();
+    assert_eq!(
+        mats.len(),
+        vehicle_parts(kind, id).len(),
+        "{kind:?} {id} 的零件數和 vehicle_parts 不同"
+    );
+    let want = w.resource::<PropAssets>().mat(marker).id();
+    assert!(mats.contains(&want), "{kind:?} {id} 沒有 {marker:?} 材質");
+}
+
+/// 機車的子實體就是 vehicle_parts(Scooter) 的零件（有騎士，所以有安全帽面罩的材質）。
+#[test]
+fn scooter_model_matches_parts() {
+    let mut app = scene_app_at(Some(2));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    let mut checked = 0;
+    for _ in 0..1200 {
+        app.world_mut()
+            .resource_mut::<SimWorld>()
+            .0
+            .step(&Default::default());
+        app.update();
+        let scooters: Vec<u64> = app
+            .world()
+            .resource::<SimWorld>()
+            .0
+            .vehicles
+            .iter()
+            .filter(|v| v.kind == VehicleKind::Scooter)
+            .map(|v| v.id)
+            .collect();
+        let mut q = app.world_mut().query::<(Entity, &VehicleTag)>();
+        let tagged: Vec<(Entity, u64)> = q
+            .iter(app.world())
+            .map(|(e, t)| (e, t.id()))
+            .filter(|(_, id)| scooters.contains(id))
+            .collect();
+        for (e, id) in tagged {
+            assert_model(&mut app, e, VehicleKind::Scooter, id, Mat::Visor);
+            checked += 1;
+        }
+    }
+    assert!(checked > 10, "只檢查到 {checked} 次機車");
 }
