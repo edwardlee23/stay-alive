@@ -39,7 +39,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo check -p stay-alive --target wasm32-unknown-unknown
-      # 授權允許清單：PR 改到 Cargo.lock、about.toml 或 about.hbs 才跑，與 release.yml 同一個
+      # 授權允許清單：PR 改到 Cargo.lock、Cargo.toml、crates/*/Cargo.toml、about.toml 或 about.hbs
+      # 才跑（Cargo.toml 改 features 或本專案 crate 的 license 時 Cargo.lock 不一定變），與 release.yml 同一個
       # cargo-about 指令，兩個發佈平台各一次、輸出丟掉。Dependabot 的 PR 只等這個 job 就自動合併，
       # 所以新依賴帶進不在清單的授權時在這裡失敗，不必等打 tag。沒改到就跳過，不拉長一般 CI。
       - name: 判斷 PR 是否改到依賴或授權設定
@@ -47,20 +48,15 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           # 比不出來（exit 128）也當成有改，寧可多跑一次。
-          if git diff --quiet HEAD^1 HEAD -- Cargo.lock about.toml about.hbs; then
+          if git diff --quiet HEAD^1 HEAD -- Cargo.lock Cargo.toml 'crates/*/Cargo.toml' about.toml about.hbs; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: 還原 cargo-about 快取
-        id: cargo-about-cache
-        if: steps.license-diff.outputs.changed == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-about
-          key: cargo-about-0.9.3-${{ runner.os }}
+      # 不另設快取：Swatinem/rust-cache 的 cache-bin（預設開）會連 ~/.cargo/bin 一起快取，
+      # 還原後同版本已裝好時 cargo install 直接略過。
       - name: 安裝 cargo-about
-        if: steps.license-diff.outputs.changed == 'true' && steps.cargo-about-cache.outputs.cache-hit != 'true'
+        if: steps.license-diff.outputs.changed == 'true'
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - name: 檢查第三方授權都在允許清單
         if: steps.license-diff.outputs.changed == 'true'
