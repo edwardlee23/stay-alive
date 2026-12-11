@@ -195,13 +195,15 @@ fn read_touches(
     let now = *state.get();
     let playing = now == AppState::Playing;
     let mut touched = false;
+    // 還沒啟用時按鈕看不見：這一幀開始時沒啟用，這一幀摸下去的手指（同幀幾根都算）只把觸控啟用，
+    // 不按到看不見的按鈕、不推搖桿。
+    let was_active = touch.active;
     for m in messages.read() {
         touched = true;
         let n = m.position / size;
         match m.phase {
             TouchPhase::Started => {
-                // 還沒啟用時按鈕看不見：第一下只把觸控啟用，不按到看不見的按鈕、不推搖桿。
-                let was_active = std::mem::replace(&mut touch.active, true);
+                touch.active = true;
                 let has_stick = touch
                     .fingers
                     .values()

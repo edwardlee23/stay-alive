@@ -2736,3 +2736,21 @@ fn real_mouse_after_touch_disables_touch() {
     app.update();
     assert!(!app.world().resource::<TouchState>().active);
 }
+
+/// 觸控還沒啟用時，同一幀兩根手指一起摸下去也只是啟用，第二根不會按到看不見的按鈕。
+#[test]
+fn first_touch_with_two_fingers_only_enables_buttons() {
+    let mut app = touch_app_inactive();
+    let enter = button_center(&app, KeyCode::Enter);
+    let blank = Vec2::new(10.0, 10.0);
+    finger(&mut app, 1, TouchPhase::Started, blank);
+    finger(&mut app, 2, TouchPhase::Started, enter);
+    app.update();
+    finger(&mut app, 1, TouchPhase::Ended, blank);
+    finger(&mut app, 2, TouchPhase::Ended, enter);
+    app.update();
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Title);
+    assert!(app.world().resource::<TouchState>().active);
+}
