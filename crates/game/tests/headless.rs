@@ -2404,6 +2404,36 @@ fn better_score_is_saved_worse_is_not() {
     assert_eq!(state(&app), AppState::Playing);
     clear_current(&mut app);
     assert!(slot.lock().unwrap().is_none(), "沒破紀錄不該寫入");
+
+    // 再過一次，紅燈站上斑馬線（比較差）：不寫入，最佳紀錄仍是滿分。
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(state(&app), AppState::Playing);
+    step_on_crosswalk(&mut app);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 2／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(slot.lock().unwrap().is_none(), "比較差的分數不該寫入");
+    assert!(app.world().resource::<ProgressRes>().0.best_scores[&id].is_perfect());
+    assert!(has_text(&mut app, "最佳安全評分 3／3"));
+}
+
+/// 第 1 關開局是行人紅燈：直接站上斑馬線，跑兩步讓評分記下。
+fn step_on_crosswalk(app: &mut App) {
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        assert_eq!(
+            world.0.ped_light(),
+            stay_alive_core::signal::PedLight::Red,
+            "第 1 關開局應該是行人紅燈"
+        );
+        let cw = world.0.level().crosswalks[0];
+        world.0.ped.pos = V2::new(cw.min.x + 0.5, cw.center().y);
+    }
+    app.update();
+    app.update();
 }
 
 #[test]

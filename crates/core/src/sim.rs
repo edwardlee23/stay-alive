@@ -94,18 +94,20 @@ pub struct World {
     next_vehicle_id: u64,
     /// advance 尚未消化的時間。
     acc: f32,
-    /// 這次穿越是不是在行人綠燈（含閃爍）時踏上斑馬線：None 表示還沒踏上；
+    /// 這次穿越是不是在行人恆亮綠燈（不含閃爍）時踏上斑馬線：None 表示還沒踏上；
     /// 踏上任一斑馬線時記下，回到人行道（含安全島）時清掉。
     crossing_on_green: Option<bool>,
+    /// 穿越途中站上了安全島（crossing_on_green 保留著），下一次踏上斑馬線時依燈號重新判斷。
+    from_island: bool,
     /// 手機分心；None（預設）表示沒有手機。
     phone: Option<Phone>,
     /// 行人的水平視角（弧度）；預設 vision::FOV，玩家設定可改。
     fov: f32,
     /// 安全評分（各項違規次數）。
     score: Score,
-    /// 上一步結束時各項違規是不是正在發生：(在斑馬線上, 在車道上, 搶在車前)；
+    /// 上一步結束時各項違規是不是正在發生：(在車道上, 搶在車前)；
     /// 從「沒有」變成「有」才算一次。
-    score_state: (bool, bool, bool),
+    score_state: (bool, bool),
 }
 
 impl World {
@@ -149,10 +151,11 @@ impl World {
             next_vehicle_id: 0,
             acc: 0.0,
             crossing_on_green: None,
+            from_island: false,
             phone: None,
             fov: FOV,
             score: Score::default(),
-            score_state: (false, false, false),
+            score_state: (false, false),
         };
         world.warm_up();
         world
@@ -219,8 +222,8 @@ impl World {
             .iter()
             .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
         {
-            // 綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
-            // 紅燈時踏上斑馬線、被撞時仍是紅燈：是闖紅燈，不論哪台車、哪種車型撞到。
+            // 恆亮綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
+            // 紅燈或閃綠燈時踏上斑馬線、被撞時是紅燈：是闖紅燈，不論哪台車、哪種車型撞到。
             // 有行人號誌才適用（沒有號誌的斑馬線 ped_light 是 Off）。
             let red_now = self.ped_light() == PedLight::Red;
             let short_green = self.crossing_on_green == Some(true) && red_now;
@@ -242,19 +245,41 @@ impl World {
         &self.outcome
     }
 
-    /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是綠或閃爍就算綠燈開始；
-    /// 不在斑馬線上（人行道或一般車道）就重置：在斑馬線外被撞不算綠燈出發，
+    /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是恆亮綠燈才算綠燈開始；
+    /// 閃綠燈時還沒進入斑馬線的人不該再進入，當成紅燈出發。
+    /// 從安全島踏上下一段斑馬線：恆亮綠燈算綠燈開始、紅燈算紅燈開始；閃綠燈時是同一次穿越
+    /// 不停步走下去，沿用島前的記錄（綠燈出發、走不完是綠燈秒數過短）。
+    /// 在一般人行道或車道上（不在斑馬線也不在安全島）就重置：在斑馬線外被撞不算綠燈出發，
     /// 之後再踏上斑馬線時依當時的燈號重新記錄。
+    /// 安全評分的「等綠燈」用同一套判定：有行人號誌時，記錄從不是紅燈出發變成紅燈出發就扣一次。
     fn track_crossing(&mut self) {
         let pos = self.ped.pos;
-        if self.level.crosswalks.iter().any(|c| c.contains(pos)) {
-            if self.crossing_on_green.is_none() {
-                let light = self.ped_light();
-                self.crossing_on_green =
-                    Some(matches!(light, PedLight::Green | PedLight::Flashing));
-            }
+        let lv = &self.level;
+        let before = self.crossing_on_green;
+        if lv.crosswalks.iter().any(|c| c.contains(pos)) {
+            let light = self.ped_light();
+            self.crossing_on_green = match (before, self.from_island) {
+                (None, _) => Some(light == PedLight::Green),
+                (Some(prev), true) => Some(match light {
+                    PedLight::Green => true,
+                    PedLight::Flashing => prev,
+                    _ => false,
+                }),
+                (keep, false) => keep,
+            };
+            self.from_island = false;
+        } else if lv
+            .sidewalks
+            .iter()
+            .any(|s| s.contains(pos) && lv.is_island(s))
+        {
+            self.from_island = before.is_some();
         } else {
             self.crossing_on_green = None;
+            self.from_island = false;
+        }
+        if lv.signal.ped_signal && self.crossing_on_green == Some(false) && before != Some(false) {
+            self.score.red_light += 1;
         }
     }
 
@@ -291,26 +316,21 @@ impl World {
         self.score
     }
 
-    /// 更新安全評分：踏上斑馬線時是紅燈或閃爍（有行人號誌才算）、走進車道、
-    /// 搶在行駛中沒煞車的車前面，各自從沒有變成有的那一步記一次。
+    /// 更新安全評分的走進車道與搶在車前：各自從沒有變成有的那一步記一次。
+    /// 「等綠燈」在 track_crossing 和死因用同一套判定記。
     fn track_score(&mut self) {
         let pos = self.ped.pos;
         let lv = &self.level;
-        let on_crosswalk = lv.crosswalks.iter().any(|c| c.contains(pos));
         let road = in_road(pos, &lv.sidewalks, &lv.crosswalks);
         let close = self.close_call();
-        let (was_on, was_road, was_close) = self.score_state;
-        if on_crosswalk && !was_on && matches!(self.ped_light(), PedLight::Red | PedLight::Flashing)
-        {
-            self.score.red_light += 1;
-        }
+        let (was_road, was_close) = self.score_state;
         if road && !was_road {
             self.score.road += 1;
         }
         if close && !was_close {
             self.score.close_calls += 1;
         }
-        self.score_state = (on_crosswalk, road, close);
+        self.score_state = (road, close);
     }
 
     /// 有沒有行駛中、沒在煞車的車，照現在的速度沿路線開 CLOSE_CALL_SECS 秒內會撞上行人。
@@ -531,10 +551,27 @@ mod tests {
 
     /// 行人從 (14.5, 10) 出發，沿 plan 走：每段 (目標 x, 何時可以出發)，到了就停；
     /// 車道 x = 17 上的車不禮讓，行人最後站在車道中央直到被撞。
+    /// 行人號誌不閃爍（ped_flash_last = 0）：綠燈一直是恆亮綠燈。
     fn walk_plan(ped_green: (f32, f32), sidewalks: Vec<Rect>, plan: &[(f32, f32)]) -> Outcome {
+        walk_plan_flash(ped_green, 0.0, sidewalks, plan)
+    }
+
+    /// 同 walk_plan，綠燈最後 flash_last 秒閃爍。
+    fn walk_plan_flash(
+        ped_green: (f32, f32),
+        flash_last: f32,
+        sidewalks: Vec<Rect>,
+        plan: &[(f32, f32)],
+    ) -> Outcome {
         let mut lv = level(vec![lane(0.0)], far_goal());
         lv.signal.ped_green = ped_green;
+        lv.signal.ped_flash_last = flash_last;
         lv.sidewalks = sidewalks;
+        run_plan(lv, plan)
+    }
+
+    /// 行人從 (14.5, 10) 出發，沿 plan 在 lv 裡走（同 walk_plan），回結果。
+    fn run_plan(lv: LevelDef, plan: &[(f32, f32)]) -> Outcome {
         let mut w = World::new(lv, Profile::ADULT);
         w.ped.pos = V2::new(14.5, 10.0);
         let mut leg = 0;
@@ -578,6 +615,79 @@ mod tests {
             ),
             "outcome = {outcome:?}"
         );
+    }
+
+    #[test]
+    fn entered_on_flashing_hit_on_red_is_jaywalk() {
+        // 綠燈 0–2 秒、最後 8 秒閃爍：踏上斑馬線時已經在閃，閃綠燈時不該再進入，被撞判闖紅燈而非綠燈秒數過短。
+        let outcome = walk_plan_flash((0.0, 2.0), 8.0, vec![], &[(17.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::Jaywalk,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    /// 兩段斑馬線（x 15–19、21–25）中間是安全島（x 19–21），車道 x = 23 的車不禮讓，
+    /// 第一台車 8–9 秒才出現。行人綠燈 0–6 秒，最後 3 秒閃爍。
+    fn island_level() -> LevelDef {
+        let mut car = lane(0.0);
+        car.route = vec![V2::new(23.0, -10.0), V2::new(23.0, 50.0)];
+        car.interval = (8.0, 9.0);
+        let mut lv = level(vec![car], far_goal());
+        lv.crosswalks = vec![rect(15.0, 8.0, 19.0, 12.0), rect(21.0, 8.0, 25.0, 12.0)];
+        lv.sidewalks = vec![rect(5.0, 8.0, 15.0, 12.0), rect(19.0, 6.0, 21.0, 14.0)];
+        lv.signal.ped_green = (0.0, 6.0);
+        lv.signal.ped_flash_last = 3.0;
+        assert!(lv.is_island(&lv.sidewalks[1]));
+        lv
+    }
+
+    #[test]
+    fn green_start_through_island_on_flashing_is_short_green() {
+        // 恆亮綠燈踏上第一段，不停步走過安全島，閃綠燈時接著走第二段：是同一次穿越，紅燈時被撞是綠燈秒數過短。
+        let outcome = run_plan(island_level(), &[(23.0, 0.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::ShortGreen,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn leaving_island_on_red_is_jaywalk() {
+        // 走到安全島停下，紅燈（7 秒）才走第二段：從島上重新出發，算闖紅燈。
+        let outcome = run_plan(island_level(), &[(20.0, 0.0), (23.0, 7.0)]);
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Dead {
+                    kind: DeathKind::Jaywalk,
+                    ..
+                }
+            ),
+            "outcome = {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn green_start_through_island_on_flashing_keeps_score() {
+        // 評分與死因用同一套判定：綠燈出發不停步走過安全島，不扣等綠燈的分。
+        let mut w = World::new(island_level(), Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        hold(&mut w, &FWD, 6.0);
+        assert!(w.ped.pos.x > 22.0, "x = {}", w.ped.pos.x);
+        assert_eq!(w.score().red_light, 0);
     }
 
     #[test]
