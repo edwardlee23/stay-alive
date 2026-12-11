@@ -33,7 +33,7 @@ pub use input::plugin as input_plugin;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use props::{Decor, Mat, Prim, PropAssets, vehicle_parts};
 pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
-pub use scene::{CurbStone, PedSignalPost, RampBand};
+pub use scene::{CurbStone, PedSignalPost, RampBand, StreetLamp, StreetLampLight};
 pub use screens::{LevelSelectRoot, design_height, plugin as screens_plugin, select_layout};
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
@@ -42,7 +42,9 @@ pub use touch::{
     TOUCH_FALLBACK_VIEWPORT, TouchButton, TouchButtonUi, TouchButtons, TouchState,
     ui_plugin as touch_ui_plugin,
 };
-pub use vehicles::{ReverseLight, VehicleTag, plugin as vehicles_plugin};
+pub use vehicles::{
+    Headlight, MAX_HEADLIGHTS, ReverseLight, VehicleTag, plugin as vehicles_plugin,
+};
 
 /// 介面上寫死的文字。
 pub(crate) mod text {
@@ -88,7 +90,8 @@ pub(crate) mod text {
     pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
     pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
     pub const LEVEL_SELECT: &str = "選擇關卡";
-    pub const LEVEL_SELECT_KEYS: &str = "上下鍵或 W S 選擇　Enter 開始　數字鍵直接玩　Esc 回標題";
+    pub const LEVEL_SELECT_KEYS: &str =
+        "上下鍵或 W S 選擇　Enter 開始　數字鍵直接玩（0：第 10 關）　Esc 回標題";
     pub const PAUSED: &str = "暫停";
     pub const RESUME: &str = "點一下滑鼠或按 Enter 繼續";
     pub const DRIVER_QUOTE: &str = "「{}」";

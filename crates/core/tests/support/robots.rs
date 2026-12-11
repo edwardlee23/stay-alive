@@ -375,6 +375,10 @@ pub fn policy_for_profile(level: &LevelDef, profile: Profile) -> Policy {
             let mut bot = ReverseDodger::new(level);
             Box::new(move |w: &World| bot.input(w))
         }
+        "10-night" => {
+            let mut bot = Gapper::looking(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
         id => panic!("關卡 {id} 沒有全知機器人策略"),
     }
 }
@@ -385,7 +389,7 @@ pub fn limit_for(level: &LevelDef) -> f32 {
         "01-right-turn" | "02-left-turn" | "04-short-green" => OMNISCIENT_WARMUP + 180.0,
         "03-arcade" | "05-no-signal" => 180.0,
         "06-big-vehicle" => 300.0,
-        "07-parked-van" | "08-no-sidewalk" | "09-reversing" => 180.0,
+        "07-parked-van" | "08-no-sidewalk" | "09-reversing" | "10-night" => 180.0,
         id => panic!("關卡 {id} 沒有過關時限"),
     }
 }
@@ -737,6 +741,9 @@ const LOOKAHEAD: f32 = 5.0;
 pub struct Gapper {
     /// 0：人行道上等南下空檔；1：走到中線；2：中線等北上空檔；3：走到終點。
     phase: u8,
+    /// 只看看得到的車（第 10 關）：等的時候轉頭朝來車方向看，只算玩家畫面裡看得到的車
+    /// （`World::vehicle_visible`：視角、距離與遮蔽，夜間看車燈 NIGHT_CAR_RANGE）。
+    look: bool,
     mid: V2,
     goal: V2,
     /// 在人行道或中線為行駛中的車等了幾秒（只算還沒走的等待階段）。
@@ -748,10 +755,35 @@ impl Gapper {
         let cw = lv.crosswalks[0];
         Gapper {
             phase: 0,
+            look: false,
             mid: V2::new(cw.center().x, lv.start.y),
             goal: lv.goal.center(),
             waited: 0.0,
         }
+    }
+
+    /// 等南下空檔時臉朝的方向（弧度）：東北 60 度，看得到北邊遠處開來的車，也看得到已經快到斑馬線的車。
+    pub const LOOK_SOUTHBOUND: f32 = std::f32::consts::FRAC_PI_3;
+    /// 等北上空檔時臉朝的方向：東南 60 度。
+    pub const LOOK_NORTHBOUND: f32 = -std::f32::consts::FRAC_PI_3;
+
+    /// 同 new，但只看玩家看得到的車：等的時候先轉頭朝來車方向（LOOK_SOUTHBOUND／LOOK_NORTHBOUND），
+    /// 臉轉到了才判斷空檔，而且只算這時畫面裡看得到的車（clear_seen）。視野外、太遠或被擋住的車看不到。
+    pub fn looking(lv: &LevelDef) -> Gapper {
+        Gapper {
+            look: true,
+            ..Gapper::new(lv)
+        }
+    }
+
+    /// 同 clear，但只算行人現在的臉朝向看得到的車（`World::vehicle_visible`）。
+    pub fn clear_seen(w: &World, dir: f32) -> bool {
+        Self::clear_seen_within(w, dir, LOOKAHEAD)
+    }
+
+    /// 同 clear_seen，但看 secs 秒內會到斑馬線的車。
+    fn clear_seen_within(w: &World, dir: f32, secs: f32) -> bool {
+        Self::clear_if(w, dir, secs, |i| w.vehicle_visible(i))
     }
 
     /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
@@ -761,8 +793,16 @@ impl Gapper {
 
     /// 同 clear，但看 secs 秒內會到斑馬線的車。
     fn clear_within(w: &World, dir: f32, secs: f32) -> bool {
+        Self::clear_if(w, dir, secs, |_| true)
+    }
+
+    /// 同 clear_within，只算 counts(i) 為 true 的車。
+    fn clear_if(w: &World, dir: f32, secs: f32, counts: impl Fn(usize) -> bool) -> bool {
         let cw = w.level().crosswalks[0];
-        !w.vehicles.iter().any(|v| {
+        !w.vehicles.iter().enumerate().any(|(i, v)| {
+            if !counts(i) {
+                return false;
+            }
             let heading = (v.route[v.route.len() - 1] - v.route[0]).y.signum();
             if heading != dir || v.speed < 0.5 {
                 return false;
@@ -790,8 +830,48 @@ impl Gapper {
         }
     }
 
+    /// 往 dir 的車道有沒有空檔；look 為 true 時要先轉頭朝來車方向，轉到了才只算看得到的車。
+    fn gap(&self, w: &World, dir: f32) -> bool {
+        if self.look {
+            let ok = (angle_diff(Self::look_for(dir), w.ped.yaw)).abs() < 0.05;
+            ok && Self::clear_seen_within(w, dir, self.lookahead(w, dir))
+        } else {
+            Self::clear(w, dir)
+        }
+    }
+
+    /// look 模式往後看幾秒的車：在中線等北上空檔時，看走完剩下全程（中線到終點）的秒數再多 1 秒內會到的車，
+    /// 至少 LOOKAHEAD；走完最後一條車道之前，北上的車都還到不了（安全評分不搶在車前）。在人行道等南下空檔時是 LOOKAHEAD。
+    fn lookahead(&self, w: &World, dir: f32) -> f32 {
+        if dir > 0.0 {
+            ((self.goal - self.mid).len() / w.ped.profile.walk_speed + 1.0).max(LOOKAHEAD)
+        } else {
+            LOOKAHEAD
+        }
+    }
+
+    /// 等 dir 方向車道的空檔時臉朝哪裡。
+    fn look_for(dir: f32) -> f32 {
+        if dir < 0.0 {
+            Self::LOOK_SOUTHBOUND
+        } else {
+            Self::LOOK_NORTHBOUND
+        }
+    }
+
+    /// 等的時候轉頭朝來車方向（只有 look 模式）。
+    fn look_input(&self, w: &World, dir: f32) -> PedInput {
+        if !self.look {
+            return PedInput::default();
+        }
+        PedInput {
+            turn: angle_diff(Self::look_for(dir), w.ped.yaw),
+            ..PedInput::default()
+        }
+    }
+
     pub fn input(&mut self, w: &World) -> PedInput {
-        if self.phase == 0 && Self::clear(w, -1.0) {
+        if self.phase == 0 && self.gap(w, -1.0) {
             self.phase = 1;
         } else if self.phase == 0 {
             self.waited += DT;
@@ -799,13 +879,15 @@ impl Gapper {
         if self.phase == 1 && (self.mid - w.ped.pos).len() < 0.1 {
             self.phase = 2;
         }
-        if self.phase == 2 && Self::clear(w, 1.0) {
+        if self.phase == 2 && self.gap(w, 1.0) {
             self.phase = 3;
         } else if self.phase == 2 {
             self.waited += DT;
         }
         match self.phase {
+            0 => self.look_input(w, -1.0),
             1 => Self::walk_to(w, self.mid),
+            2 => self.look_input(w, 1.0),
             3 => Self::walk_to(w, self.goal),
             _ => PedInput::default(),
         }
