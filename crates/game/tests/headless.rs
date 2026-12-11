@@ -2378,7 +2378,7 @@ fn wheelchair_chapter_sits_lower_and_shows_hands() {
     );
     let (v, parts) = hands(&mut app);
     assert_ne!(v, Visibility::Hidden, "輪椅章節要看得到手");
-    assert!(parts >= 4, "兩個手輪圈加兩隻手，只有 {parts} 個零件");
+    assert!(parts >= 4, "兩段手輪圈加兩隻手，只有 {parts} 個零件");
     let titles = hud_titles(&mut app).join("\n");
     assert!(titles.contains("輪椅使用者"), "{titles}");
 

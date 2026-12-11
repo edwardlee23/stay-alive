@@ -38,25 +38,48 @@ pub(crate) struct CameraPitch(pub f32);
 #[derive(Component)]
 pub(crate) struct PlayerCamera;
 
-/// 輪椅的手：鏡頭的子實體，畫面下緣左右各一個手輪圈與一隻手（自製模型）。
+/// 輪椅的手：鏡頭的子實體，畫面下半部左右各一隻手，握著一小段手輪圈（自製模型）。
 /// 只有要斜坡的角色（輪椅使用者）在遊玩中看得到。
 #[derive(Component)]
 pub struct WheelchairHands;
 
-/// 手輪圈的中心（鏡頭座標，-Z 朝前）：左右各一，在眼睛下方，只有握著手的前上段露在畫面下緣。
-/// 視野角最窄 70°、視窗最寬 21:9 時，手仍整個在畫面內（見 wheelchair_hands_on_screen）；
-/// 手輪圈與手都收在鏡頭前 0.45 公尺（輪椅的身體半徑）內，頂到東西時不會穿模（見 wheelchair_hands_inside_body）。
-const RIM_CENTER: Vec3 = Vec3::new(0.19, -0.22, -0.19);
-/// 手輪圈的半徑與管徑（公尺）。
-const RIM_RADIUS: f32 = 0.24;
-const RIM_TUBE: f32 = 0.012;
+/// 右手的中心（鏡頭座標，-Z 朝前）；左手左右對稱。視野角最窄 70°、視窗最寬 21:9 時，手仍整個在畫面內
+/// （見 wheelchair_hands_on_screen），離鏡頭的地面距離也在輪椅的身體半徑內（見 wheelchair_hands_inside_body）。
+const HAND: Vec3 = Vec3::new(0.15, -0.04, -0.3);
 /// 握在手輪圈上的手（半徑，公尺）。
 const HAND_RADIUS: f32 = 0.035;
+/// 手輪圈的半徑與管徑（公尺）。
+const RIM_RADIUS: f32 = 0.2;
+const RIM_TUBE: f32 = 0.012;
+/// 畫出來的那段手輪圈：以手握的輪圈頂點為中心、前後各 30°，兩端都比手低（見 wheelchair_rim_stays_below_hands）。
+const RIM_ARC: f32 = std::f32::consts::FRAC_PI_6;
+/// 那段手輪圈分成幾節膠囊。
+const RIM_SEGMENTS: usize = 6;
 
-/// 左右兩隻手的中心（鏡頭座標）：握在手輪圈的前上方（往前 45°）。
+/// 左右兩隻手的中心（鏡頭座標）。
 pub(crate) fn hand_centers() -> [Vec3; 2] {
-    let grip = Vec3::new(0.0, 1.0, -1.0).normalize() * RIM_RADIUS;
-    [-1.0, 1.0].map(|side| RIM_CENTER * Vec3::new(side, 1.0, 1.0) + grip)
+    [-1.0, 1.0].map(|side| HAND * Vec3::new(side, 1.0, 1.0))
+}
+
+/// 一隻手握著的那段手輪圈上，從後端到前端的 n + 1 個點（鏡頭座標）：輪圈頂點就是手的位置，
+/// 圓心在手正下方 RIM_RADIUS，沿視線方向（YZ 平面）展開 ±RIM_ARC。
+fn rim_arc(hand: Vec3, n: usize) -> Vec<Vec3> {
+    let center = hand - Vec3::Y * RIM_RADIUS;
+    (0..=n)
+        .map(|i| {
+            let a = -RIM_ARC + 2.0 * RIM_ARC * i as f32 / n as f32;
+            center + RIM_RADIUS * Vec3::new(0.0, a.cos(), -a.sin())
+        })
+        .collect()
+}
+
+/// 兩段手輪圈上的取樣點（鏡頭座標）；測試用來檢查輪圈的位置。
+#[cfg(test)]
+fn rim_points() -> Vec<Vec3> {
+    hand_centers()
+        .into_iter()
+        .flat_map(|h| rim_arc(h, 60))
+        .collect()
 }
 
 /// 鏡頭外掛；死亡計時自己初始化，無頭測試不加畫面外掛也能用。
@@ -102,7 +125,6 @@ fn build_hands(
         return;
     };
     for e in &hands {
-        let rim = meshes.add(Torus::new(RIM_RADIUS - RIM_TUBE, RIM_RADIUS + RIM_TUBE));
         let hand = meshes.add(Sphere::new(HAND_RADIUS));
         let metal = materials.add(StandardMaterial {
             base_color: Color::srgb(0.6, 0.6, 0.62),
@@ -115,16 +137,21 @@ fn build_hands(
             perceptual_roughness: 0.8,
             ..default()
         });
+        // 每段手輪圈分成 RIM_SEGMENTS 節膠囊，每節從一點連到下一點（膠囊預設沿 Y 軸）。
+        let pts = rim_arc(HAND, RIM_SEGMENTS);
+        let piece = meshes.add(Capsule3d::new(RIM_TUBE, (pts[1] - pts[0]).length()));
         commands.entity(e).with_children(|p| {
-            for side in [-1.0, 1.0] {
-                let c = RIM_CENTER * Vec3::new(side, 1.0, 1.0);
-                // Torus 預設躺在 XZ 平面；轉成直立、沿視線方向的輪圈（軸朝左右）。
-                p.spawn((
-                    Mesh3d(rim.clone()),
-                    MeshMaterial3d(metal.clone()),
-                    Transform::from_translation(c)
-                        .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-                ));
+            for h in hand_centers() {
+                let pts = rim_arc(h, RIM_SEGMENTS);
+                for w in pts.windows(2) {
+                    let dir = (w[1] - w[0]).normalize();
+                    p.spawn((
+                        Mesh3d(piece.clone()),
+                        MeshMaterial3d(metal.clone()),
+                        Transform::from_translation((w[0] + w[1]) / 2.0)
+                            .with_rotation(Quat::from_rotation_arc(Vec3::Y, dir)),
+                    ));
+                }
             }
             for h in hand_centers() {
                 p.spawn((
@@ -390,20 +417,30 @@ mod tests {
         }
     }
 
-    /// 手與手輪圈都收在輪椅的身體半徑內（鏡頭前 0.45 公尺內）：頂到機車或牆時不會穿進去。
+    /// 手與手輪圈都收在輪椅的身體半徑內：每一點離鏡頭的地面距離 √(x²+z²) 加上粗細都小於 0.45 公尺，
+    /// 頂到機車或牆時不會穿進去。
     #[test]
     fn wheelchair_hands_inside_body() {
         let reach = stay_alive_core::pedestrian::Profile::WHEELCHAIR.radius;
-        let rim_front = -RIM_CENTER.z + RIM_RADIUS + RIM_TUBE;
-        assert!(rim_front <= reach, "手輪圈伸到鏡頭前 {rim_front} 公尺");
+        let ground = |p: Vec3| Vec2::new(p.x, p.z).length();
+        for p in rim_points() {
+            let d = ground(p) + RIM_TUBE;
+            assert!(d < reach, "手輪圈 {p} 離鏡頭 {d} 公尺");
+        }
         for c in hand_centers() {
-            let front = -c.z + HAND_RADIUS;
-            assert!(front <= reach, "手伸到鏡頭前 {front} 公尺");
-            assert!(
-                c.length() + HAND_RADIUS <= reach,
-                "手離鏡頭 {} 公尺",
-                c.length()
-            );
+            let d = ground(c) + HAND_RADIUS;
+            assert!(d < reach, "手 {c} 離鏡頭 {d} 公尺");
+        }
+    }
+
+    /// 手輪圈只是手握著的一小段，不高過手；整段在鏡頭前方、投影在畫面中線以下（不會浮在視線高度）。
+    #[test]
+    fn wheelchair_rim_stays_below_hands() {
+        let hand_y = hand_centers()[0].y;
+        for p in rim_points() {
+            assert!(p.z < 0.0, "手輪圈 {p} 要在鏡頭前方");
+            assert!(p.y + RIM_TUBE < 0.0, "手輪圈 {p} 投影越過畫面中線");
+            assert!(p.y <= hand_y + 1e-5, "手輪圈 {p} 高過手（{hand_y}）");
         }
     }
 
