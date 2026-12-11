@@ -6,6 +6,7 @@ use robots::{
     tally,
 };
 use stay_alive_core::death::DeathKind;
+use stay_alive_core::geom::{Rect, V2, obb_hits_rect};
 use stay_alive_core::level::{LEVEL9_RON, LevelDef, load_level};
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::sim::{DT, Outcome, World};
@@ -43,12 +44,25 @@ fn every_car_backs_out_and_leaves() {
     for seed in 1..=10 {
         let mut lv = lv.clone();
         lv.seed = seed;
-        // 行人放到起點西側的人行道角落，不擋路。
+        // 行人留在起點（西側人行道上），不擋路。
         let mut w = World::new(lv, Profile::ADULT);
+        // 行人走的那條線（y = 起點，左右各一個行人半徑）。
+        let r = w.ped.profile.radius;
+        let walk_line = Rect {
+            min: V2::new(0.0, w.ped.pos.y - r),
+            max: V2::new(w.level().size.x, w.ped.pos.y + r),
+        };
         let mut saw_reversing = false;
         for _ in 0..(120.0 / DT) as usize {
             w.step(&PedInput::default());
             saw_reversing |= w.vehicles.iter().any(|v| v.reversing());
+            for v in w.vehicles.iter().filter(|v| v.phase == Phase::Driving) {
+                assert!(
+                    !obb_hits_rect(&v.obb(), &walk_line),
+                    "seed {seed}：往前開的車壓到行人走的那條線 {:?}",
+                    v.obb()
+                );
+            }
         }
         assert_eq!(w.outcome, Outcome::Running, "seed {seed}：站在起點被撞");
         assert!(saw_reversing, "seed {seed}");
