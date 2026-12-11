@@ -30,6 +30,20 @@ fn level_ids_unique_and_ordered() {
 }
 
 #[test]
+fn every_signal_group_is_used() {
+    for i in 0..level_count() {
+        let lv = load_level_at(i).unwrap();
+        for g in 0..lv.signal.car_groups.len() {
+            assert!(
+                lv.spawners.iter().any(|sp| sp.signal_group == g),
+                "{}：車流群組 {g} 沒有產生器用到",
+                lv.id
+            );
+        }
+    }
+}
+
+#[test]
 fn every_death_kind_has_copy() {
     let book = load_factbook(FACTS_TOML).expect("facts.toml 應該能載入");
     for i in 0..level_count() {
