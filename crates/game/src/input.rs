@@ -1,4 +1,5 @@
-//! 輸入：鍵盤與滑鼠 → PedInputRes 與鏡頭仰角（滑鼠靈敏度看設定）；暫停畫面的按鍵；游標鎖定。
+//! 輸入：鍵盤與滑鼠（以及觸控的虛擬搖桿與拖曳，見 touch.rs）→ PedInputRes 與鏡頭仰角（靈敏度看滑鼠設定）；
+//! 暫停畫面的按鍵；游標鎖定（用過觸控就不鎖）。
 //! 標題、選關、選章、死亡與過關畫面的按鍵在 levels.rs、endless.rs 與 story.rs（無頭測試也會跑）。
 
 use crate::audio::UiSound;
@@ -6,6 +7,7 @@ use crate::camera::CameraPitch;
 use crate::save::SettingsRes;
 use crate::sim_plugin::{PedInputRes, SimStep, SimWorld};
 use crate::state::AppState;
+use crate::touch::{TouchLook, TouchMove, TouchState, touch_inactive};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
@@ -21,6 +23,9 @@ pub fn plugin(app: &mut App) {
         .add_message::<UiSound>()
         .init_resource::<AccumulatedMouseMotion>()
         .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<TouchState>()
+        .init_resource::<TouchMove>()
+        .init_resource::<TouchLook>()
         .add_systems(
             Update,
             (
@@ -30,7 +35,11 @@ pub fn plugin(app: &mut App) {
                 paused_keys.run_if(in_state(AppState::Paused)),
             ),
         )
-        .add_systems(OnEnter(AppState::Playing), lock_cursor)
+        // 觸控裝置沒有 pointer lock，也不需要藏游標。
+        .add_systems(
+            OnEnter(AppState::Playing),
+            lock_cursor.run_if(touch_inactive),
+        )
         .add_systems(OnExit(AppState::Playing), release_cursor);
     #[cfg(target_arch = "wasm32")]
     app.add_systems(
@@ -80,6 +89,8 @@ fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
 fn walk_and_look(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<AccumulatedMouseMotion>,
+    touch_move: Res<TouchMove>,
+    mut touch_look: ResMut<TouchLook>,
     time: Res<Time>,
     world: Res<SimWorld>,
     settings: Res<SettingsRes>,
@@ -92,14 +103,17 @@ fn walk_and_look(
     let axis = |pos: KeyCode, neg: KeyCode| {
         f32::from(u8::from(keys.pressed(pos))) - f32::from(u8::from(keys.pressed(neg)))
     };
-    input.0.forward = axis(KeyCode::KeyW, KeyCode::KeyS);
-    input.0.strafe = axis(KeyCode::KeyD, KeyCode::KeyA);
+    // 鍵盤與虛擬搖桿相加，夾在 -1 到 1；沒有觸控時搖桿是 0，和只有鍵盤一樣。
+    input.0.forward = (axis(KeyCode::KeyW, KeyCode::KeyS) + touch_move.forward).clamp(-1.0, 1.0);
+    input.0.strafe = (axis(KeyCode::KeyD, KeyCode::KeyA) + touch_move.strafe).clamp(-1.0, 1.0);
+    // 觸控拖曳和滑鼠移動一樣算，用掉就歸零。
+    let look = mouse.delta + std::mem::take(&mut touch_look.0);
     // 正值往左轉：Q 往左、E 往右；滑鼠往右（delta.x > 0）往右轉。
     let turn_speed = world.0.ped.profile.turn_speed;
-    input.0.turn += axis(KeyCode::KeyQ, KeyCode::KeyE) * turn_speed * time.delta_secs()
-        - mouse.delta.x * per_px;
+    input.0.turn +=
+        axis(KeyCode::KeyQ, KeyCode::KeyE) * turn_speed * time.delta_secs() - look.x * per_px;
     // 仰角只轉鏡頭，不進模擬。
-    pitch.0 = (pitch.0 - mouse.delta.y * per_px).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    pitch.0 = (pitch.0 - look.y * per_px).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     // F 收起手機：記到模擬真的走了一步才清掉，畫面比模擬快時也不會漏掉。
     if keys.just_pressed(KeyCode::KeyF) {
         input.0.put_phone_away = true;
