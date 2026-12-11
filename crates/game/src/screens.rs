@@ -11,6 +11,7 @@ use crate::story::{chapter, finished, story};
 use crate::text;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use select_layout as sl;
 use stay_alive_core::death::DeathKind;
 use stay_alive_core::facts::FactBook;
 use stay_alive_core::level::{level_count, load_level_at};
@@ -32,6 +33,9 @@ struct DeathFade {
 
 /// 介面以這個視窗高度（邏輯像素）設計；視窗更矮時整個 UI 等比縮小。
 const DESIGN_HEIGHT: f32 = 720.0;
+
+/// 全畫面疊層（overlay）四周的 padding（像素）。
+const OVERLAY_PAD: f32 = 32.0;
 
 const PAPER: Color = Color::srgb(0.95, 0.92, 0.84);
 const INK: Color = Color::srgb(0.1, 0.1, 0.1);
@@ -92,7 +96,7 @@ pub(crate) fn overlay(alpha: f32) -> (Node, BackgroundColor) {
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             row_gap: px(18),
-            padding: UiRect::all(px(32)),
+            padding: UiRect::all(px(OVERLAY_PAD)),
             ..default()
         },
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, alpha)),
@@ -221,27 +225,22 @@ fn spawn_level_select(
             .collect();
     }
     let (mut node, bg) = overlay(0.7);
-    node.row_gap = px(SELECT_GAP);
-    let rows = select_rows(levels.len());
+    node.row_gap = px(sl::GAP);
+    let rows = sl::rows(levels.len());
     commands
         .spawn((DespawnOnExit(AppState::LevelSelect), node, bg))
         .with_children(|p| {
-            p.spawn(line(
-                &font,
-                text::LEVEL_SELECT,
-                SELECT_TITLE_SIZE,
-                Color::WHITE,
-            ));
+            p.spawn(line(&font, sl::TITLE_TEXT, sl::TITLE_SIZE, Color::WHITE));
             // 兩欄：先排滿左欄再排右欄（1–5 在左、6–9 在右），9 關以上也放得進 720 高的畫面。
             p.spawn(Node {
                 display: Display::Grid,
-                grid_template_columns: RepeatedGridTrack::flex(SELECT_COLUMNS as u16, 1.0),
+                grid_template_columns: RepeatedGridTrack::flex(sl::COLUMNS as u16, 1.0),
                 grid_template_rows: RepeatedGridTrack::auto(rows as u16),
                 grid_auto_flow: GridAutoFlow::Column,
-                column_gap: px(12),
-                row_gap: px(SELECT_GAP),
-                width: px(1100),
-                max_width: percent(96),
+                column_gap: px(sl::COLUMN_GAP),
+                row_gap: px(sl::GAP),
+                width: px(sl::GRID_WIDTH),
+                max_width: percent(sl::GRID_MAX_FRACTION * 100.0),
                 ..default()
             })
             .with_children(|grid| {
@@ -251,7 +250,7 @@ fn spawn_level_select(
                         Node {
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
-                            padding: UiRect::axes(px(12), px(SELECT_ROW_PAD)),
+                            padding: UiRect::axes(px(sl::ROW_PAD_X), px(sl::ROW_PAD)),
                             border_radius: BorderRadius::all(px(8)),
                             ..default()
                         },
@@ -259,49 +258,83 @@ fn spawn_level_select(
                     ))
                     .with_children(|row| {
                         // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
-                        row.spawn(line(&font, title.clone(), SELECT_ROW_TITLE, Color::WHITE));
-                        row.spawn(line(&font, intro.clone(), SELECT_ROW_LINE, DIM));
+                        row.spawn(line(&font, title.clone(), sl::ROW_TITLE, Color::WHITE));
+                        row.spawn(line(&font, intro.clone(), sl::ROW_LINE, DIM));
                     });
                 }
             });
-            p.spawn(line(
-                &font,
-                text::LEVEL_SELECT_KEYS,
-                SELECT_KEYS_SIZE,
-                KEYS_COLOR,
-            ));
+            p.spawn(line(&font, sl::KEYS_TEXT, sl::KEYS_SIZE, KEYS_COLOR));
         });
 }
 
-/// 選關畫面的版面數字（字級與間距，像素，設計解析度 720 高）。
-const SELECT_TITLE_SIZE: f32 = 44.0;
-const SELECT_ROW_TITLE: f32 = 26.0;
-const SELECT_ROW_LINE: f32 = 18.0;
-const SELECT_KEYS_SIZE: f32 = 20.0;
-const SELECT_GAP: f32 = 8.0;
-const SELECT_ROW_PAD: f32 = 6.0;
-/// 選關畫面的欄數。
-const SELECT_COLUMNS: usize = 2;
-/// 文字一行的高度是字級的幾倍（Bevy 預設行高）。
-const LINE_HEIGHT: f32 = 1.2;
+/// 選關畫面的版面數字（字級與間距，像素，設計解析度 720 高）與依這些數字估算的高度。
+/// 畫面（spawn_level_select）與無頭測試共用同一組數字。
+pub mod select_layout {
+    use super::OVERLAY_PAD;
 
-/// n 關排成 SELECT_COLUMNS 欄時，每欄幾列。
-fn select_rows(n: usize) -> usize {
-    n.div_ceil(SELECT_COLUMNS).max(1)
-}
+    pub use crate::text::{LEVEL_SELECT as TITLE_TEXT, LEVEL_SELECT_KEYS as KEYS_TEXT};
 
-/// 選關畫面依版面數字估算的總高度（像素，設計解析度）：外框上下 padding、標題、關卡格子、按鍵說明與間距。
-/// `extra_lines` 是每關在簡介下面再多幾行同樣大小的字（例如最佳分數），用來確認之後加一行還放得下。
-pub fn level_select_height(levels: usize, extra_lines: usize) -> f32 {
-    let rows = select_rows(levels) as f32;
-    let row = 2.0 * SELECT_ROW_PAD
-        + LINE_HEIGHT * (SELECT_ROW_TITLE + SELECT_ROW_LINE * (1 + extra_lines) as f32);
-    let grid = rows * row + (rows - 1.0) * SELECT_GAP;
-    2.0 * 32.0
-        + LINE_HEIGHT * SELECT_TITLE_SIZE
-        + grid
-        + LINE_HEIGHT * SELECT_KEYS_SIZE
-        + 2.0 * SELECT_GAP
+    pub const TITLE_SIZE: f32 = 44.0;
+    pub const ROW_TITLE: f32 = 26.0;
+    pub const ROW_LINE: f32 = 18.0;
+    pub const KEYS_SIZE: f32 = 20.0;
+    pub(crate) const GAP: f32 = 8.0;
+    /// 每關格子的上下、左右 padding。
+    pub(crate) const ROW_PAD: f32 = 6.0;
+    pub(crate) const ROW_PAD_X: f32 = 12.0;
+    /// 欄數與欄距。
+    pub(crate) const COLUMNS: usize = 2;
+    pub(crate) const COLUMN_GAP: f32 = 12.0;
+    /// 格子區的寬度：最寬 GRID_WIDTH，不超過可用寬度的 GRID_MAX_FRACTION。
+    pub(crate) const GRID_WIDTH: f32 = 1100.0;
+    pub(crate) const GRID_MAX_FRACTION: f32 = 0.96;
+    /// 文字一行的高度是字級的幾倍（Bevy 預設行高）。
+    const LINE_HEIGHT: f32 = 1.2;
+    /// 支援的最窄視窗比例（寬 / 高）。UiScale 只依高度縮放，所以設計解析度下的畫面寬度
+    /// 至少是 720 × 4/3 = 960 像素；更窄的視窗文字會折得更多，不保證放得下。
+    pub const NARROWEST_ASPECT: f32 = 4.0 / 3.0;
+
+    /// n 關排成 COLUMNS 欄時，每欄幾列。
+    pub(crate) fn rows(n: usize) -> usize {
+        n.div_ceil(COLUMNS).max(1)
+    }
+
+    /// 標題與按鍵說明可用的寬度（設計解析度的畫面寬 screen 減掉外框左右 padding）。
+    pub fn full_text_width(screen: f32) -> f32 {
+        screen - 2.0 * OVERLAY_PAD
+    }
+
+    /// 每關格子裡文字可用的寬度。
+    pub fn cell_text_width(screen: f32) -> f32 {
+        let grid = GRID_WIDTH.min(GRID_MAX_FRACTION * full_text_width(screen));
+        (grid - COLUMN_GAP * (COLUMNS - 1) as f32) / COLUMNS as f32 - 2.0 * ROW_PAD_X
+    }
+
+    /// 選關畫面的總高度（像素，設計解析度）：外框上下 padding、標題、關卡格子、按鍵說明與間距。
+    /// cells\[i\] 是第 i 關的（標題行數, 標題下面小字的行數，含簡介折行與之後多加的行）；
+    /// keys_lines 是按鍵說明的行數。同一列兩格取較高的一格。
+    pub fn height(cells: &[(usize, usize)], keys_lines: usize) -> f32 {
+        let rows = rows(cells.len());
+        let cell = |&(title, small): &(usize, usize)| {
+            2.0 * ROW_PAD + LINE_HEIGHT * (ROW_TITLE * title as f32 + ROW_LINE * small as f32)
+        };
+        let grid: f32 = (0..rows)
+            .map(|r| {
+                cells
+                    .iter()
+                    .skip(r)
+                    .step_by(rows)
+                    .map(cell)
+                    .fold(0.0, f32::max)
+            })
+            .sum::<f32>()
+            + (rows.saturating_sub(1)) as f32 * GAP;
+        2.0 * OVERLAY_PAD
+            + LINE_HEIGHT * TITLE_SIZE
+            + grid
+            + LINE_HEIGHT * KEYS_SIZE * keys_lines as f32
+            + 2.0 * GAP
+    }
 }
 
 /// 設計解析度的畫面高度（像素）。
