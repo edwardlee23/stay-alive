@@ -1,0 +1,101 @@
+// 第 10 關：夜間無照明。座標為地面平面 (x, y)，y 朝北，單位公尺；地圖 (0,0)..(40,40)。
+// 南北向雙向兩車道（x 15–25），路段中間一條沒有號誌的斑馬線（y 18–22），格局同第 5 關。
+// 台灣靠右行駛：南下在西半（汽車 x 17.5、機車 x 16），北上在東半（汽車 x 22.5、機車 x 24）。
+// 夜間：斑馬線東端旁的那盞路燈壞了，整條斑馬線是暗的；南北兩端遠處的路燈照不到這裡。
+// 駕駛只看得到被照亮的行人（路燈下，或自己的車燈前方 15 公尺內），看到暗處的人時已經停不住。
+// 規則見 docs/superpowers/specs/2026-12-11-night-level-design.md。
+// 車輛路線的起訖點放在地圖外 55 公尺（離斑馬線約 75 公尺，在夜間看車燈的 80 公尺內）：車不會在畫面路面中憑空出現或消失，
+// 剛出現的車也要約 5.5 秒才到斑馬線，比走完半條斑馬線久，看到空檔才走就不會被畫面外剛出現的車搶到前面。
+(
+    id: "10-night",
+    title: "第 10 關：夜間無照明",
+    intro: "你看得到車燈，駕駛看不到你。",
+    size: (x: 40, y: 40),
+    start: (x: 13.5, y: 20),
+    goal: (min: (x: 25.5, y: 18), max: (x: 28, y: 22)),
+    // 道路兩側的建築
+    blocked: [
+        (min: (x: 0, y: 0), max: (x: 12, y: 40)),
+        (min: (x: 28, y: 0), max: (x: 40, y: 40)),
+    ],
+    sidewalks: [
+        (min: (x: 12, y: 0), max: (x: 15, y: 40)),
+        (min: (x: 25, y: 0), max: (x: 28, y: 40)),
+    ],
+    crosswalks: [
+        (min: (x: 15, y: 18), max: (x: 25, y: 22)),
+    ],
+    occluders: [
+        (min: (x: 0, y: 0), max: (x: 12, y: 40)),
+        (min: (x: 28, y: 0), max: (x: 40, y: 40)),
+    ],
+    // 沒有行人號誌；車流群組常綠。
+    signal: (
+        cycle: 60.0,
+        ped_green: (0.0, 0.0),
+        ped_flash_last: 0.0,
+        ped_signal: false,
+        car_groups: [
+            (green: (0.0, 60.0), yellow: 0.0),
+        ],
+    ),
+    spawners: [
+        // 南下汽車：駕駛多半願意讓，但暗處的人要等車燈照到才看得到，停不住。
+        (
+            kind: car,
+            route: [(x: 17.5, y: 95), (x: 17.5, y: -55)],
+            speed: 13.0,
+            interval: (4.0, 12.0),
+            yield_chance: 0.6,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: unlit,
+        ),
+        // 南下機車
+        (
+            kind: scooter,
+            route: [(x: 16, y: 95), (x: 16, y: -55)],
+            speed: 13.0,
+            interval: (5.0, 14.0),
+            yield_chance: 0.5,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: unlit,
+        ),
+        // 北上汽車
+        (
+            kind: car,
+            route: [(x: 22.5, y: -55), (x: 22.5, y: 95)],
+            speed: 14.0,
+            interval: (4.0, 12.0),
+            yield_chance: 0.6,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: unlit,
+        ),
+        // 北上機車
+        (
+            kind: scooter,
+            route: [(x: 24, y: -55), (x: 24, y: 95)],
+            speed: 13.0,
+            interval: (5.0, 14.0),
+            yield_chance: 0.5,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: unlit,
+        ),
+    ],
+    // 路燈：pos 是燈桿位置（在人行道上），也是照亮範圍的圓心；燈頭在燈桿頂端。
+    night: Some((
+        lights: [
+            // 斑馬線東端旁：壞了。
+            (pos: (x: 25.1, y: 22.6), radius: 6.5, broken: true),
+            // 南北兩端遠處的路燈，照不到斑馬線（燈桿避開騎樓柱子）。
+            (pos: (x: 25.1, y: 6), radius: 6.5),
+            (pos: (x: 14.9, y: 34), radius: 6.5),
+        ],
+    )),
+    seed: 1,
+    // 開局前先空跑 30 秒：玩家一開局就看到已經建立的車流。
+    warm_up: 30.0,
+)
