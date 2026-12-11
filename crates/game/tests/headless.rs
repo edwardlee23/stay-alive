@@ -563,13 +563,8 @@ fn bus_mesh_follows_obb() {
                 obb.center
             );
             assert!(tf.rotation.angle_between(yaw_to_rotation(obb.angle)) < 0.001);
-            // 大客車是一組自製零件（車身、車窗、車輪、路線牌），掛在跟著 obb 走的根實體下。
-            let children = app.world().get::<Children>(entity).expect("車要有子物件");
-            let parts = children
-                .iter()
-                .filter(|c| app.world().get::<Mesh3d>(*c).is_some())
-                .count();
-            assert!(parts >= 10, "大客車只有 {parts} 個零件");
+            // 大客車的子實體就是 vehicle_parts(Bus) 的零件：數量相同，而且有路線牌的材質。
+            assert_model(&mut app, entity, VehicleKind::Bus, id, Mat::RouteSign);
             checked += 1;
         }
     }
@@ -2169,7 +2164,8 @@ fn esc_pause_and_esc_back_both_click() {
 
 // ---- 街景與車輛模型 ----
 
-use stay_alive::{Decor, Mat, Prim};
+use stay_alive::{Decor, Mat, Prim, PropAssets, vehicle_parts};
+use stay_alive_core::level::VehicleKind;
 
 fn decor_count(app: &mut App) -> usize {
     let w = app.world_mut();
@@ -2261,4 +2257,58 @@ fn models_share_handles() {
         assert!(meshes.len() <= Prim::COUNT, "網格 {} 種", meshes.len());
         assert!(mats.len() <= Mat::ALL.len(), "材質 {} 種", mats.len());
     }
+}
+
+/// 車輛根實體 entity 的網格子實體就是 vehicle_parts(kind, id) 的零件：數量相同，且用到 marker 材質。
+fn assert_model(app: &mut App, entity: Entity, kind: VehicleKind, id: u64, marker: Mat) {
+    let w = app.world();
+    let children = w.get::<Children>(entity).expect("車要有子物件");
+    let mats: Vec<AssetId<StandardMaterial>> = children
+        .iter()
+        .filter(|c| w.get::<Mesh3d>(*c).is_some())
+        .filter_map(|c| w.get::<MeshMaterial3d<StandardMaterial>>(c).map(|m| m.id()))
+        .collect();
+    assert_eq!(
+        mats.len(),
+        vehicle_parts(kind, id).len(),
+        "{kind:?} {id} 的零件數和 vehicle_parts 不同"
+    );
+    let want = w.resource::<PropAssets>().mat(marker).id();
+    assert!(mats.contains(&want), "{kind:?} {id} 沒有 {marker:?} 材質");
+}
+
+/// 機車的子實體就是 vehicle_parts(Scooter) 的零件（有騎士，所以有安全帽面罩的材質）。
+#[test]
+fn scooter_model_matches_parts() {
+    let mut app = scene_app_at(Some(2));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    let mut checked = 0;
+    for _ in 0..1200 {
+        app.world_mut()
+            .resource_mut::<SimWorld>()
+            .0
+            .step(&Default::default());
+        app.update();
+        let scooters: Vec<u64> = app
+            .world()
+            .resource::<SimWorld>()
+            .0
+            .vehicles
+            .iter()
+            .filter(|v| v.kind == VehicleKind::Scooter)
+            .map(|v| v.id)
+            .collect();
+        let mut q = app.world_mut().query::<(Entity, &VehicleTag)>();
+        let tagged: Vec<(Entity, u64)> = q
+            .iter(app.world())
+            .map(|(e, t)| (e, t.id()))
+            .filter(|(_, id)| scooters.contains(id))
+            .collect();
+        for (e, id) in tagged {
+            assert_model(&mut app, e, VehicleKind::Scooter, id, Mat::Visor);
+            checked += 1;
+        }
+    }
+    assert!(checked > 10, "只檢查到 {checked} 次機車");
 }

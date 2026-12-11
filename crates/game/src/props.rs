@@ -445,8 +445,8 @@ pub fn bus(paint: Mat, len: f32, width: f32) -> Vec<Part> {
             v(0.04, 2.2, 1.1),
         ));
     }
-    // 前輪在車頭後 2.4 公尺，後輪距前輪 7 公尺（core 的軸距）。
-    for z in [-hl + 2.4, -hl + 9.4] {
+    // 前軸在車頭後 2.5 公尺（core 的前懸＝半長 6 − 軸距 7 / 2），後軸再往後 7 公尺（core 的軸距）。
+    for z in [-hl + 2.5, -hl + 9.5] {
         for x in [-hw + 0.13, hw - 0.13] {
             out.push(wheel(v(x, 0.5, z), 1.0, 0.32));
         }
@@ -830,46 +830,91 @@ fn curb_decor(lv: &LevelDef, f: &Facade, line_mat: Mat, out: &mut Vec<Part>) {
     }
 }
 
-/// 電線桿與電線：只立在地圖外的人行道上（地圖內不多出擋路的東西），電線在 7.9 公尺高、跨過地圖上空。
-/// 有騎樓的人行道不立桿。
-fn pole_decor(lv: &LevelDef, f: &Facade, arcades: &[Rect], out: &mut Vec<Part>) {
+/// 一根電線桿：所在的路緣（沿 X 或 Y、路緣座標、法線）、沿路緣的位置與地面座標。
+struct PoleAt {
+    along_x: bool,
+    line: f32,
+    normal: f32,
+    a: f32,
+    p: V2,
+}
+
+/// 電線桿：立在路緣 f 內側 0.45 公尺的人行道上，只立在地圖外（離地圖 1.5 公尺以上，走不到），
+/// 不立在騎樓頂下。每 15 公尺一根；人行道往地圖外延伸的盡頭外再各立一根，騎樓整條都有頂的
+/// 人行道（第 3–5 關）也就有桿子。
+fn pole_sites(lv: &LevelDef, f: &Facade, arcades: &[Rect]) -> Vec<PoleAt> {
     let map = Rect {
         min: V2::default(),
         max: lv.size,
     }
     .expand(1.5);
-    let mut poles = Vec::new();
+    let mut along = Vec::new();
     let mut a = f.lo + 6.0;
     while a <= f.hi - 6.0 {
-        // 桿子在人行道上、離路緣 0.45 公尺（法線指向馬路，往內是負）。
-        let p = f.rect(a, a, -0.45, -0.45).min;
-        if !map.contains(p) && !arcades.iter().any(|r| r.contains(p)) {
-            poles.push((a, p));
-        }
+        along.push(a);
         a += 15.0;
     }
-    for (i, &(_, p)) in poles.iter().enumerate() {
+    along.extend([f.lo - 0.3, f.hi + 0.3]);
+    along
+        .into_iter()
+        .filter_map(|a| {
+            let p = f.rect(a, a, -0.45, -0.45).min;
+            let r = Rect {
+                min: p - V2::new(0.2, 0.2),
+                max: p + V2::new(0.2, 0.2),
+            };
+            let under_roof = arcades.iter().any(|s| {
+                r.min.x < s.max.x && s.min.x < r.max.x && r.min.y < s.max.y && s.min.y < r.max.y
+            });
+            (!map.contains(p) && !under_roof).then_some(PoleAt {
+                along_x: f.along_x,
+                line: f.line,
+                normal: f.normal,
+                a,
+                p,
+            })
+        })
+        .collect()
+}
+
+/// 電線桿（桿身、橫擔、每隔一根一個變壓器）與電線：同一條路緣線上相鄰的桿子之間拉兩條電線，
+/// 高 7.9 公尺，跨過地圖上空（只是畫面，不進擋路與擋視線判定）。
+fn pole_decor(mut poles: Vec<PoleAt>, out: &mut Vec<Part>) {
+    poles.sort_by(|x, y| {
+        (x.along_x, x.normal > 0.0)
+            .cmp(&(y.along_x, y.normal > 0.0))
+            .then(x.line.total_cmp(&y.line))
+            .then(x.a.total_cmp(&y.a))
+    });
+    poles.dedup_by(|x, y| {
+        x.along_x == y.along_x
+            && x.normal == y.normal
+            && (x.line - y.line).abs() < 0.01
+            && (x.a - y.a).abs() < 1.0
+    });
+    for (i, pole) in poles.iter().enumerate() {
+        let p = pole.p;
         out.push(Part {
             prim: Prim::Cylinder,
             mat: Mat::Pole,
             t: Transform::from_translation(ground_to_world(p, 4.25))
                 .with_scale(Vec3::new(0.3, 8.5, 0.3)),
         });
-        let arm = f.rect(0.0, 0.0, -1.15, 0.25);
-        let arm = if f.along_x {
-            Rect {
-                min: V2::new(p.x - 0.05, arm.min.y),
-                max: V2::new(p.x + 0.05, arm.max.y),
-            }
-        } else {
-            Rect {
-                min: V2::new(arm.min.x, p.y - 0.05),
-                max: V2::new(arm.max.x, p.y + 0.05),
-            }
+        // 橫擔垂直於路緣，從人行道內 1.15 公尺伸到路緣外 0.25 公尺。
+        let f = Facade {
+            along_x: pole.along_x,
+            line: pole.line,
+            normal: pole.normal,
+            lo: pole.a,
+            hi: pole.a,
         };
-        out.push(ground_box(Mat::Pole, &arm, 7.95, 8.05));
-        if i % 2 == 0 {
-            // 桿上的變壓器。
+        out.push(ground_box(
+            Mat::Pole,
+            &f.rect(pole.a - 0.05, pole.a + 0.05, -1.15, 0.25),
+            7.95,
+            8.05,
+        ));
+        if i.is_multiple_of(2) {
             out.push(Part {
                 prim: Prim::Cylinder,
                 mat: Mat::Transformer,
@@ -879,10 +924,26 @@ fn pole_decor(lv: &LevelDef, f: &Facade, arcades: &[Rect], out: &mut Vec<Part>) 
         }
     }
     for w in poles.windows(2) {
-        let (a0, a1) = (w[0].0, w[1].0);
+        let (x, y) = (&w[0], &w[1]);
+        let same_line =
+            x.along_x == y.along_x && x.normal == y.normal && (x.line - y.line).abs() < 0.01;
+        if !same_line {
+            continue;
+        }
+        let f = Facade {
+            along_x: x.along_x,
+            line: x.line,
+            normal: x.normal,
+            lo: x.a,
+            hi: y.a,
+        };
         for off in [-0.95, 0.05] {
-            let r = f.rect(a0, a1, off - 0.015, off + 0.015);
-            out.push(ground_box(Mat::Wire, &r, 7.88, 7.91));
+            out.push(ground_box(
+                Mat::Wire,
+                &f.rect(x.a, y.a, off - 0.015, off + 0.015),
+                7.88,
+                7.91,
+            ));
         }
     }
 }
@@ -945,6 +1006,7 @@ pub fn decor(lv: &LevelDef, building_roofs: &[(V2, V2, f32)]) -> Vec<Part> {
     }
     let solid: Vec<Rect> = blocked.iter().chain(&sidewalks).copied().collect();
     let arcades: Vec<Rect> = lv.arcades().into_iter().map(|(r, _)| r).collect();
+    let mut poles = Vec::new();
     for (i, s) in sidewalks.iter().enumerate() {
         for (j, f) in street_sides(s, &solid, lv.size).iter().enumerate() {
             let line = if (i + j) % 2 == 0 {
@@ -953,9 +1015,10 @@ pub fn decor(lv: &LevelDef, building_roofs: &[(V2, V2, f32)]) -> Vec<Part> {
                 Mat::YellowLine
             };
             curb_decor(lv, f, line, &mut out);
-            pole_decor(lv, f, &arcades, &mut out);
+            poles.extend(pole_sites(lv, f, &arcades));
         }
     }
+    pole_decor(poles, &mut out);
     roof_decor(building_roofs, lv.size, &mut out);
     out
 }
@@ -1042,6 +1105,23 @@ mod tests {
             let parts = vehicle_parts(VehicleKind::Bus, id);
             fits(&parts, h.x, h.y, "公車");
             assert_eq!(count(&parts, Prim::Cylinder, Mat::Tire), 4, "四個輪子");
+            // 輪軸和 core 一致：前懸 = 半長 - 軸距 / 2（core 的 front_overhang），後軸再往後一個軸距。
+            let wb = VehicleKind::Bus.wheelbase().unwrap();
+            let front = -h.x + (h.x - wb / 2.0);
+            let mut axles: Vec<f32> = parts
+                .iter()
+                .filter(|p| p.mat == Mat::Tire)
+                .map(|p| p.t.translation.z)
+                .collect();
+            axles.sort_by(f32::total_cmp);
+            axles.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+            assert_eq!(axles.len(), 2, "兩根輪軸 {axles:?}");
+            assert!(
+                (axles[0] - front).abs() < 1e-4,
+                "前軸 {} 應在 {front}",
+                axles[0]
+            );
+            assert!((axles[1] - (front + wb)).abs() < 1e-4, "後軸 {}", axles[1]);
             let sign: Vec<&Part> = parts.iter().filter(|p| p.mat == Mat::RouteSign).collect();
             assert_eq!(sign.len(), 1, "一塊路線牌");
             assert!(sign[0].bounds().0.z < -h.x + 0.2, "路線牌在車頭");
@@ -1144,13 +1224,42 @@ mod tests {
         }
     }
 
-    /// 六關合起來要看得到設計決定 8 的每一種台灣街景元素。
+    /// 六關合起來要看得到設計決定 8 的每一種台灣街景元素；電線桿與電線每關都要有：
+    /// 至少一根桿子（不在騎樓頂下），至少一段電線在 6 公尺以上跨過地圖上空。
     #[test]
     fn decor_has_taiwan_elements() {
         let mut all = Vec::new();
         for i in 0..level_count() {
             let lv = load_level_at(i).unwrap();
-            all.extend(decor(&lv, &building_roofs(&lv)));
+            let parts = decor(&lv, &building_roofs(&lv));
+            let map = Rect {
+                min: V2::default(),
+                max: lv.size,
+            };
+            let arcades: Vec<Rect> = lv.arcades().into_iter().map(|(r, _)| r).collect();
+            let poles: Vec<&Part> = parts
+                .iter()
+                .filter(|p| p.mat == Mat::Pole && p.prim == Prim::Cylinder)
+                .collect();
+            assert!(!poles.is_empty(), "{}：沒有電線桿", lv.id);
+            for p in &poles {
+                let (lo, hi) = p.bounds();
+                let g = ground(lo, hi);
+                assert!(
+                    !arcades.iter().any(|a| overlaps(&g, a)),
+                    "{}：電線桿 {g:?} 立在騎樓頂下",
+                    lv.id
+                );
+            }
+            assert!(
+                parts.iter().any(|p| {
+                    let (lo, hi) = p.bounds();
+                    p.mat == Mat::Wire && lo.y >= 6.0 && overlaps(&ground(lo, hi), &map)
+                }),
+                "{}：沒有跨過地圖上空的電線",
+                lv.id
+            );
+            all.extend(parts);
         }
         assert!(all.iter().any(|p| p.prim == Prim::Grille), "鐵窗");
         for m in [
@@ -1161,8 +1270,7 @@ mod tests {
             Mat::RedLine,
             Mat::YellowLine,
             Mat::WhiteLine,
-            Mat::Pole,
-            Mat::Wire,
+            Mat::Transformer,
         ] {
             assert!(all.iter().any(|p| p.mat == m), "缺 {m:?}");
         }
