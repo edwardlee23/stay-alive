@@ -64,6 +64,19 @@ impl Phone {
 /// 車在路線上佔的範圍：(車頭, 車尾, 會往前佔到哪)，都是沿路線的距離。
 type RouteSpan = (f32, f32, f32);
 
+/// track_crossing 用的行人位置分類（見那裡的轉移表）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// 斑馬線上，或斑馬線旁的容許帶。
+    Crossing,
+    /// 安全島上，或島旁的容許帶。
+    Island,
+    /// 一般人行道。
+    Sidewalk,
+    /// 其他地方（車道）。
+    Road,
+}
+
 /// 一局的結果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
@@ -284,50 +297,78 @@ impl World {
         &self.outcome
     }
 
-    /// 記錄這次穿越從什麼燈號開始：踏上斑馬線那一步的行人燈是恆亮綠燈才算綠燈開始；
-    /// 閃綠燈時還沒進入斑馬線的人不該再進入，當成紅燈出發。
-    /// 從安全島踏上下一段斑馬線：恆亮綠燈算綠燈開始、紅燈算紅燈開始；閃綠燈時，若是同一個綠燈週期內
-    /// 接著走（在島上沒遇到紅燈），是同一次穿越，沿用島前的記錄（綠燈出發、走不完是綠燈秒數過短）。
-    /// 在島上遇到紅燈就清掉記錄，之後從島上出發依當時的燈號重新記錄。
-    /// 回到一般人行道，或離斑馬線超過 ROAD_TOLERANCE（走進車道或其他地方）就重置：在斑馬線外被撞不算綠燈出發，
-    /// 只踩出斑馬線側邊 ROAD_TOLERANCE 內再回來仍是同一次穿越。重置之後再踏上斑馬線時依當時的燈號重新記錄。
-    /// 安全評分的「等綠燈」用同一套判定：有行人號誌時，記錄從不是紅燈出發變成紅燈出發就扣一次。
+    /// 記錄這次穿越從什麼燈號開始（crossing_on_green），死因判定與安全評分的「等綠燈」共用。
+    ///
+    /// 每一步先依行人位置分成五類（依序判斷，先符合的算）：
+    /// - 斑馬線：在任一斑馬線上。
+    /// - 人行道：在一般人行道上（不是安全島）。
+    /// - 安全島：在安全島上，或同時在安全島與斑馬線的 ROAD_TOLERANCE 內（島旁的容許帶）。
+    /// - 容許帶：不在人行道上、在斑馬線的 ROAD_TOLERANCE 內（踩出斑馬線側邊、沿斑馬線外側走）。
+    /// - 車道：其他地方。
+    ///
+    /// 再依位置與燈號（綠＝恆亮綠燈、閃＝綠燈閃爍、紅）轉移；「前」是這一步之前的記錄，「島」是 from_island：
+    ///
+    /// | 位置          | 前＝無          | 前＝有、島＝否 | 前＝有、島＝是（從島上出發）   |
+    /// |---------------|-----------------|----------------|--------------------------------|
+    /// | 斑馬線／容許帶 | 綠：是，閃紅：否 | 不變           | 綠：是，閃：不變，紅：否       |
+    /// | 安全島         | 不變（無）      | 紅：清掉，其他不變 | 紅：清掉，其他不變         |
+    /// | 人行道／車道   | 清掉            | 清掉           | 清掉                           |
+    ///
+    /// 之後的「島」：安全島是「轉移後有沒有記錄」，其他位置都是否。
+    /// 閃綠燈時還沒進入斑馬線的人不該再進入，所以從無記錄踏上時，閃綠燈當成紅燈出發；
+    /// 從島上接著走、同一個綠燈週期內（島上沒遇到紅燈）閃綠燈時沿用島前的記錄。
+    /// 安全評分：有行人號誌時，記錄從不是「否」變成「否」就扣一次等綠燈的分。
     fn track_crossing(&mut self) {
         let pos = self.ped.pos;
         let lv = &self.level;
         let before = self.crossing_on_green;
-        if lv.crosswalks.iter().any(|c| c.contains(pos)) {
-            let light = self.ped_light();
-            self.crossing_on_green = match (before, self.from_island) {
-                (None, _) => Some(light == PedLight::Green),
-                (Some(prev), true) => Some(match light {
-                    PedLight::Green => true,
-                    PedLight::Flashing => prev,
-                    _ => false,
-                }),
-                (keep, false) => keep,
-            };
-            self.from_island = false;
-        } else if lv
-            .sidewalks
+        let near_crosswalk = lv
+            .crosswalks
             .iter()
-            .any(|s| s.contains(pos) && lv.is_island(s))
-        {
-            // 在島上遇到紅燈：這個綠燈週期結束了，下一段從島上重新出發，依當時燈號重新記錄。
-            if self.ped_light() == PedLight::Red {
-                self.crossing_on_green = None;
+            .any(|c| c.expand(ROAD_TOLERANCE).contains(pos));
+        let on_crosswalk = lv.crosswalks.iter().any(|c| c.contains(pos));
+        let on_sidewalk = lv.sidewalks.iter().find(|s| s.contains(pos));
+        let island_zone = |s: &Rect| lv.is_island(s) && s.expand(ROAD_TOLERANCE).contains(pos);
+        let place = if on_crosswalk {
+            Place::Crossing
+        } else if let Some(s) = on_sidewalk {
+            if lv.is_island(s) {
+                Place::Island
+            } else {
+                Place::Sidewalk
             }
-            self.from_island = self.crossing_on_green.is_some();
-        } else if !lv.sidewalks.iter().any(|s| s.contains(pos))
-            && lv
-                .crosswalks
-                .iter()
-                .any(|c| c.expand(ROAD_TOLERANCE).contains(pos))
-        {
-            // 踩出斑馬線側邊 ROAD_TOLERANCE 內（不在人行道上）：還是同一次穿越，記錄不動。
+        } else if near_crosswalk && lv.sidewalks.iter().any(island_zone) {
+            Place::Island
+        } else if near_crosswalk {
+            Place::Crossing
         } else {
-            self.crossing_on_green = None;
-            self.from_island = false;
+            Place::Road
+        };
+        let light = self.ped_light();
+        match place {
+            Place::Crossing => {
+                self.crossing_on_green = match (before, self.from_island) {
+                    (None, _) => Some(light == PedLight::Green),
+                    (Some(prev), true) => Some(match light {
+                        PedLight::Green => true,
+                        PedLight::Flashing => prev,
+                        _ => false,
+                    }),
+                    (keep, false) => keep,
+                };
+                self.from_island = false;
+            }
+            Place::Island => {
+                // 在島上遇到紅燈：這個綠燈週期結束了，下一段從島上重新出發，依當時燈號重新記錄。
+                if light == PedLight::Red {
+                    self.crossing_on_green = None;
+                }
+                self.from_island = self.crossing_on_green.is_some();
+            }
+            Place::Sidewalk | Place::Road => {
+                self.crossing_on_green = None;
+                self.from_island = false;
+            }
         }
         if lv.signal.ped_signal && self.crossing_on_green == Some(false) && before != Some(false) {
             self.score.red_light += 1;
@@ -874,6 +915,121 @@ mod tests {
             "outcome = {:?}",
             w.outcome
         );
+    }
+
+    /// 一段走法：(朝向, 走到哪裡算到, 最早出發時間)。
+    type Leg<'a> = (f32, &'a dyn Fn(V2) -> bool, f32);
+
+    /// 依序把行人轉向 legs\[i\].0（弧度），往前走到 legs\[i\].1 回 true 為止；
+    /// legs\[i\].2 是這段最早什麼時候出發（之前站著不動）。走完最後一段就停。
+    fn walk_legs(w: &mut World, legs: &[Leg]) {
+        for &(yaw, done, after) in legs {
+            while w.time < after {
+                w.step(&PedInput::default());
+            }
+            w.ped.yaw = yaw;
+            while !done(w.ped.pos) {
+                assert_eq!(*w.step(&FWD), Outcome::Running);
+                assert!(w.time < 120.0, "走不到");
+            }
+        }
+    }
+
+    /// track_crossing 的轉移表逐格檢查（island_level：綠 0–3 秒、閃 3–6 秒、紅 6–60 秒）。
+    #[test]
+    fn track_crossing_table() {
+        let g = PedLight::Green;
+        let f = PedLight::Flashing;
+        let r = PedLight::Red;
+        let time = |l: PedLight| match l {
+            PedLight::Green => 1.0,
+            PedLight::Flashing => 4.0,
+            _ => 7.0,
+        };
+        // 各類位置的代表點。
+        let crosswalk = V2::new(17.0, 10.0);
+        let crossing_band = V2::new(17.0, 12.5);
+        let island = V2::new(20.0, 10.0);
+        let island_band = V2::new(18.7, 12.6);
+        let sidewalk = V2::new(10.0, 10.0);
+        let road = V2::new(17.0, 14.0);
+        type Row = (V2, PedLight, Option<bool>, bool, Option<bool>, bool, u32);
+        let mut rows: Vec<Row> = Vec::new();
+        // (位置, 燈, 前記錄, 前島, 後記錄, 後島, 扣分)
+        for p in [crosswalk, crossing_band] {
+            rows.extend([
+                (p, g, None, false, Some(true), false, 0),
+                (p, f, None, false, Some(false), false, 1),
+                (p, r, None, false, Some(false), false, 1),
+                (p, g, Some(true), false, Some(true), false, 0),
+                (p, f, Some(true), false, Some(true), false, 0),
+                (p, r, Some(true), false, Some(true), false, 0),
+                (p, r, Some(false), false, Some(false), false, 0),
+                (p, g, Some(false), true, Some(true), false, 0),
+                (p, f, Some(true), true, Some(true), false, 0),
+                (p, f, Some(false), true, Some(false), false, 0),
+                (p, r, Some(true), true, Some(false), false, 1),
+            ]);
+        }
+        for p in [island, island_band] {
+            rows.extend([
+                (p, g, Some(true), false, Some(true), true, 0),
+                (p, f, Some(true), false, Some(true), true, 0),
+                (p, r, Some(true), true, None, false, 0),
+                (p, r, Some(false), true, None, false, 0),
+                (p, g, None, false, None, false, 0),
+                (p, r, None, false, None, false, 0),
+            ]);
+        }
+        for p in [sidewalk, road] {
+            for l in [g, f, r] {
+                rows.push((p, l, Some(true), true, None, false, 0));
+                rows.push((p, l, Some(false), false, None, false, 0));
+            }
+        }
+        for (i, &(p, l, rec, isl, want_rec, want_isl, red)) in rows.iter().enumerate() {
+            let mut w = World::new(island_level(), Profile::ADULT);
+            w.time = time(l);
+            assert_eq!(w.ped_light(), l);
+            w.ped.pos = p;
+            w.crossing_on_green = rec;
+            w.from_island = isl;
+            w.track_crossing();
+            assert_eq!(
+                (w.crossing_on_green, w.from_island, w.score().red_light),
+                (want_rec, want_isl, red),
+                "第 {i} 列：{p:?} {l:?} 前 {rec:?}/{isl}"
+            );
+        }
+    }
+
+    #[test]
+    fn walking_beside_crosswalk_on_red_counts() {
+        // 紅燈時不踏上斑馬線，沿斑馬線外側 0.9 公尺（y 12.9，避開號誌桿）走過全程：一樣是紅燈過馬路，扣等綠燈的分。
+        let mut w = score_world((59.0, 59.5));
+        w.ped.pos = V2::new(14.5, 12.9);
+        walk_legs(&mut w, &[(0.0, &|p: V2| p.x >= 19.5, 0.0)]);
+        assert_eq!(w.score().red_light, 1);
+    }
+
+    #[test]
+    fn waiting_beside_island_through_red_is_red_start() {
+        // 恆亮綠燈踏上第一段，走到斑馬線北側、安全島旁的容許帶（不站上島），等過紅燈，
+        // 下一輪閃綠燈才走回斑馬線：和在島上等過紅燈一樣，算紅燈出發、扣分。
+        let mut w = World::new(island_level(), Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        walk_legs(
+            &mut w,
+            &[
+                (0.0, &|p: V2| p.x >= 18.7, 0.0),
+                (FRAC_PI_2, &|p: V2| p.y >= 12.6, 0.0),
+                (-FRAC_PI_2, &|p: V2| p.y <= 10.0, 63.5),
+            ],
+        );
+        assert!(w.level().crosswalks[0].contains(w.ped.pos));
+        assert_eq!(w.ped_light(), PedLight::Flashing);
+        assert_eq!(w.crossing_on_green, Some(false));
+        assert_eq!(w.score().red_light, 1);
     }
 
     #[test]
