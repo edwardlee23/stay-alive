@@ -53,9 +53,7 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      # 不另設快取：Swatinem/rust-cache 的 cache-bin（預設開）會連 ~/.cargo/bin 一起快取，但快取限於
-      # 同一個 PR，只有該 PR 重跑時已裝好、cargo install 直接略過。每個改到依賴的 PR（Dependabot 每週一次）
-      # 第一次跑會多花編譯 cargo-about 的幾分鐘；沒改到依賴的 PR 不跑這步，不受影響。
+      # 不另設快取，視為每次都要編譯 cargo-about（約數分鐘）；只在 PR 改到依賴或授權設定時發生。
       - name: 安裝 cargo-about
         if: steps.license-diff.outputs.changed == 'true'
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
