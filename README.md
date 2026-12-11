@@ -3,13 +3,13 @@
 [![CI](https://github.com/edwardlee23/stay-alive/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardlee23/stay-alive/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-![遊戲畫面](docs/media/gameplay.gif)
+![遊戲畫面](https://raw.githubusercontent.com/edwardlee23/stay-alive/main/docs/media/gameplay.gif)
 
-網頁版實際遊玩：標題 → 選關 → 第 7 關「違停擋視線」，從違停廂型車旁直接走出去被撞，死亡畫面依序是諷刺新聞標題、真實數據與來源、安全提示。
+網頁版實際遊玩：標題 → 選關 → 第 7 關「違停擋視線」，從違停廂型車旁走出去、轉頭看見來車時已經來不及，死亡畫面依序是諷刺新聞標題、真實數據與來源、安全提示。
 
 在台灣過馬路求生的 3D 第一人稱遊戲。用真實的事故型態與統計數據推廣交通安全，也諷刺「行人地獄」的現況。以 Rust 與 [Bevy](https://bevy.org) 開發。
 
-> 開發中。目前有關卡模式第 1–9 關、無盡生存與劇情模式。
+> 開發中。目前有關卡模式第 1–10 關、無盡生存與劇情模式。
 
 ## 遊戲內容
 
@@ -36,6 +36,7 @@
 | 第 7 關：違停擋視線 | 斑馬線前違停的廂型車，你看不到車、駕駛也看不到你 |
 | 第 8 關：路口無人行道 | 人行道中斷，只能貼著牆走在車道邊，機車從後面擦過 |
 | 第 9 關：倒車出停車格 | 停車場沒有人行道，停好的車隨時倒出來，車尾正後方駕駛看不到 |
+| 第 10 關：夜間無照明 | 斑馬線旁的路燈壞了，你看得到車燈，駕駛看不到暗處的你 |
 
 ## 劇情模式
 
