@@ -59,11 +59,13 @@ fn capped_difficulty_is_still_winnable() {
     );
 }
 
-/// 該關的粗心玩法與時限：第 5、7、9 關沒有號誌，用只按前進；第 3 關沒有號誌可等，用不看後方就往外繞；
+/// 該關的粗心玩法與時限：第 5、7、9、10 關沒有號誌，用只按前進；第 3 關沒有號誌可等，用不看後方就往外繞；
 /// 第 8 關不看後方就沿路邊走（斑馬線照樣等綠燈）；其他關綠燈就走。
 fn careless(lv: &LevelDef) -> (Box<dyn Fn() -> Policy>, f32) {
     match lv.id.as_str() {
-        "05-no-signal" | "07-parked-van" | "09-reversing" => (Box::new(forward_only), 60.0),
+        "05-no-signal" | "07-parked-van" | "09-reversing" | "10-night" => {
+            (Box::new(forward_only), 60.0)
+        }
         "08-no-sidewalk" => {
             let lv = lv.clone();
             (

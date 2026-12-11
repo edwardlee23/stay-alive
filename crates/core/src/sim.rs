@@ -7,7 +7,7 @@ use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
 use crate::signal::PedLight;
 use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Phase, REVERSE_AHEAD, Vehicle, VehicleCtx};
-use crate::vision::{FOV, can_see};
+use crate::vision::{FOV, NIGHT_CAR_RANGE, RANGE, StreetLight, can_see_within};
 
 /// 固定模擬步長（秒）。
 pub const DT: f32 = 1.0 / 60.0;
@@ -322,25 +322,36 @@ impl World {
         self.fov = rad;
     }
 
-    /// 行人現在看不看得到第 i 台車。
+    /// 夜間關卡的路燈；白天回 None。
+    pub fn night_lights(&self) -> Option<&[StreetLight]> {
+        self.level.night.as_ref().map(|n| n.lights.as_slice())
+    }
+
+    /// 行人現在看不看得到第 i 台車。夜間車開著燈，看得到的距離是 NIGHT_CAR_RANGE。
     pub fn vehicle_visible(&self, i: usize) -> bool {
-        can_see(
+        let range = if self.level.night.is_some() {
+            NIGHT_CAR_RANGE
+        } else {
+            RANGE
+        };
+        can_see_within(
             self.ped.pos,
             self.ped.yaw,
             self.fov,
             &self.vehicles[i].obb(),
             &self.sight_blocked,
+            range,
         )
     }
 
-    /// 看得到第 i 台車、它正在煞車或已停下，且你不在駕駛死角裡：駕駛看見你了。
+    /// 看得到第 i 台車、它正在煞車或已停下，且你不在駕駛死角裡（夜間還要被照亮）：駕駛看見你了。
     /// 低頭看手機時一律對不上眼。
     pub fn eye_contact(&self, i: usize) -> bool {
         let v = &self.vehicles[i];
         !self.phone_up()
             && self.vehicle_visible(i)
             && (v.braking || v.speed < STOPPED_SPEED)
-            && v.driver_sees(self.ped.pos)
+            && v.sees_ped(self.ped.pos, self.night_lights())
     }
 
     /// 到時間的產生器放車；同路線上有車離起點太近（新車停不住）就延到下一步。
@@ -430,6 +441,7 @@ impl World {
                 leader_back,
                 view_blocked: &self.driver_view_blocked,
                 reverse_clear,
+                night: lv.night.as_ref().map(|n| n.lights.as_slice()),
             };
             let was_parked = matches!(v.phase, Phase::Parked { .. });
             v.step(DT, &ctx);
@@ -449,9 +461,10 @@ mod tests {
     use super::*;
     use crate::death::DeathKind;
     use crate::geom::{Rect, V2};
-    use crate::level::{LevelDef, Prop, PropKind, Spawner, VehicleKind};
+    use crate::level::{LevelDef, Night, Prop, PropKind, Spawner, VehicleKind};
     use crate::pedestrian::{PedInput, Profile};
     use crate::signal::{CarPhase, SignalPlan};
+    use crate::vision::StreetLight;
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect {
@@ -505,6 +518,7 @@ mod tests {
             ped_signal_posts: vec![],
             curbs: vec![],
             ramps: vec![],
+            night: None,
         }
     }
 
@@ -838,6 +852,136 @@ mod tests {
         w.set_fov(70f32.to_radians());
         assert!(!w.vehicle_visible(0), "70 度看不到");
         assert!(!w.eye_contact(0), "70 度看不到就對不上眼");
+    }
+
+    /// 會禮讓、時速 54 公里的車道上站著一個行人（車還沒出現前就站在斑馬線上）。
+    fn ped_in_fast_lane(night: Option<Night>) -> Outcome {
+        let mut sp = lane(1.0);
+        sp.speed = 15.0;
+        // 路線起點拉遠，車出現時離斑馬線比煞車距離遠。
+        sp.route[0] = V2::new(17.0, -40.0);
+        let mut lv = level(vec![sp], far_goal());
+        lv.night = night;
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(17.0, 10.0);
+        for _ in 0..secs(10.0) {
+            if *w.step(&PedInput::default()) != Outcome::Running {
+                break;
+            }
+        }
+        w.outcome
+    }
+
+    fn lamp_at(x: f32, y: f32, broken: bool) -> StreetLight {
+        StreetLight {
+            pos: V2::new(x, y),
+            radius: 6.0,
+            broken,
+        }
+    }
+
+    /// 夜間暗處：車燈照到行人時已經停不住，會禮讓的車也撞上去；白天或站在亮著的路燈下就停得住。
+    #[test]
+    fn night_dark_ped_is_seen_too_late() {
+        assert_eq!(ped_in_fast_lane(None), Outcome::Running, "白天會停");
+        assert!(
+            matches!(
+                ped_in_fast_lane(Some(Night { lights: vec![] })),
+                Outcome::Dead { .. }
+            ),
+            "暗處：車燈照到才看到，停不住"
+        );
+        let lit = Night {
+            lights: vec![lamp_at(17.0, 10.0, false)],
+        };
+        assert_eq!(ped_in_fast_lane(Some(lit)), Outcome::Running, "路燈下會停");
+        let broken = Night {
+            lights: vec![lamp_at(17.0, 10.0, true)],
+        };
+        assert!(
+            matches!(ped_in_fast_lane(Some(broken)), Outcome::Dead { .. }),
+            "路燈壞了照樣是暗處"
+        );
+    }
+
+    /// 夜間：駕駛在車燈裡看到行人、停下來之後就記得他；行人往旁邊走出車燈範圍，只要還在斑馬線上，車照樣等。
+    #[test]
+    fn night_driver_remembers_seen_ped() {
+        let mut sp = lane(1.0);
+        sp.route[0] = V2::new(17.0, -40.0);
+        let mut lv = level(vec![sp], far_goal());
+        lv.crosswalks = vec![rect(10.0, 8.0, 30.0, 12.0)];
+        lv.night = Some(Night { lights: vec![] });
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(17.0, 10.0);
+        for _ in 0..secs(10.0) {
+            assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+        }
+        assert!(w.vehicles[0].speed < STOPPED_SPEED, "車燈照到行人，車停下");
+        let s = w.vehicles[0].s;
+        // 走到車燈照不到的地方，還在斑馬線上。
+        w.ped.pos = V2::new(23.0, 10.0);
+        let obb = w.vehicles[0].obb();
+        assert!(!crate::vision::in_headlights(&obb, w.ped.pos));
+        for _ in 0..secs(3.0) {
+            w.step(&PedInput::default());
+        }
+        assert!(
+            (w.vehicles[0].s - s).abs() < 0.01,
+            "看過的行人還在斑馬線上，車不該開走"
+        );
+        assert!(w.eye_contact(0) || !w.vehicle_visible(0));
+        // 離開斑馬線之後就放行。
+        w.ped.pos = V2::new(23.0, 20.0);
+        for _ in 0..secs(3.0) {
+            w.step(&PedInput::default());
+        }
+        assert!(w.vehicles[0].s > s + 1.0, "行人離開斑馬線後車就走");
+    }
+
+    /// 夜間：停在停止線的大客車旁、車燈照不到的暗處對不上眼；站在亮著的路燈下就對得上。
+    #[test]
+    fn night_eye_contact_needs_light() {
+        let run = |night: Option<Night>| {
+            let mut w = one_bus_world(
+                vec![V2::new(17.0, -20.0), V2::new(17.0, 50.0)],
+                20.0,
+                (30.0, 60.0),
+            );
+            w.level.night = night;
+            w.ped.pos = V2::new(14.5, -3.0);
+            w.ped.yaw = 0.0;
+            for _ in 0..secs(8.0) {
+                assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+            }
+            assert!(w.vehicles[0].speed < STOPPED_SPEED, "大客車應已停下");
+            assert!(w.vehicle_visible(0), "行人應看得到車");
+            w.eye_contact(0)
+        };
+        assert!(run(None), "白天對得上眼");
+        assert!(!run(Some(Night { lights: vec![] })), "暗處對不上眼");
+        assert!(run(Some(Night {
+            lights: vec![lamp_at(14.5, -3.0, false)]
+        })));
+    }
+
+    /// 夜間行人看車靠車燈：60 公尺外的車白天看不到，夜間看得到。
+    #[test]
+    fn night_cars_visible_farther() {
+        let run = |night: Option<Night>| {
+            let mut lv = level(vec![lane(0.0)], far_goal());
+            lv.night = night;
+            let mut w = World::new(lv, Profile::ADULT);
+            while w.vehicles.is_empty() {
+                w.step(&PedInput::default());
+            }
+            let front = w.vehicles[0].obb().center;
+            w.ped.pos = front + V2::new(0.0, 60.0);
+            w.ped.yaw = -std::f32::consts::FRAC_PI_2;
+            w.vehicle_visible(0)
+        };
+        assert!(!run(None));
+        assert!(run(Some(Night { lights: vec![] })));
     }
 
     #[test]

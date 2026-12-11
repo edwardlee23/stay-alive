@@ -19,6 +19,8 @@ pub enum DeathKind {
     NoSidewalk,
     /// 被倒車出停車格的車撞到。
     Reversing,
+    /// 夜間站在沒有照明的暗處，駕駛的車燈照到時已經停不住。
+    Unlit,
 }
 
 #[cfg(test)]
@@ -39,5 +41,7 @@ mod tests {
         assert_eq!(k, DeathKind::NoSidewalk);
         let k: DeathKind = ron::from_str("reversing").unwrap();
         assert_eq!(k, DeathKind::Reversing);
+        let k: DeathKind = ron::from_str("unlit").unwrap();
+        assert_eq!(k, DeathKind::Unlit);
     }
 }

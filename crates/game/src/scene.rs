@@ -84,10 +84,30 @@ pub(crate) fn building_roofs(lv: &LevelDef) -> Vec<(V2, V2, f32)> {
         .collect()
 }
 
+/// 白天的天空與環境光。
+const DAY_SKY: Color = Color::srgb(0.55, 0.75, 0.95);
+const DAY_AMBIENT: f32 = 600.0;
+/// 夜間（第 10 關）的天空、環境光與月光（方向光，lux，不投影）。
+const NIGHT_SKY: Color = Color::srgb(0.03, 0.04, 0.09);
+const NIGHT_AMBIENT: f32 = 40.0;
+const MOONLIGHT: f32 = 250.0;
+/// 路燈燈桿高度（公尺）與光源亮度（lumen）。光源不投影：網頁版 WebGL2 的燈數預算見夜間關卡設計文件。
+const LAMP_HEIGHT: f32 = 6.0;
+const LAMP_LUMENS: f32 = 1_500_000.0;
+const LAMP_RANGE: f32 = 20.0;
+
+/// 夜間關卡的一支路燈（燈桿與燈頭）；壞掉的也有，只是燈頭暗、沒有光源。燈桿只是畫面，不擋路。
+#[derive(Component)]
+pub struct StreetLamp;
+
+/// 路燈的光源（PointLight）：只有沒壞的路燈才有。
+#[derive(Component)]
+pub struct StreetLampLight;
+
 pub(crate) fn plugin(app: &mut App) {
-    app.insert_resource(ClearColor(Color::srgb(0.55, 0.75, 0.95)))
+    app.insert_resource(ClearColor(DAY_SKY))
         .insert_resource(GlobalAmbientLight {
-            brightness: 600.0,
+            brightness: DAY_AMBIENT,
             ..default()
         })
         .add_systems(Update, show_ped_signal);
@@ -162,6 +182,27 @@ fn spawn_world(
     world: Res<SimWorld>,
 ) {
     let lv: &LevelDef = world.0.level();
+    let night = lv.night.as_ref();
+    // 天空與環境光依關卡設定；換關時兩組都重設，不會從夜間帶回白天。
+    commands.insert_resource(ClearColor(if night.is_some() {
+        NIGHT_SKY
+    } else {
+        DAY_SKY
+    }));
+    commands.insert_resource(GlobalAmbientLight {
+        brightness: if night.is_some() {
+            NIGHT_AMBIENT
+        } else {
+            DAY_AMBIENT
+        },
+        ..default()
+    });
+    // 亮著的路燈燈頭：自己發光的暖白色。
+    let lamp_on = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.9, 0.7),
+        emissive: LinearRgba::rgb(12.0, 9.0, 5.0),
+        ..default()
+    });
     let mut mat = |c: Color| {
         materials.add(StandardMaterial {
             base_color: c,
@@ -177,16 +218,73 @@ fn spawn_world(
     let pillar = mat(srgb_hex(0xa89c8a));
     let island = mat(srgb_hex(0x8f8f8f));
 
-    // 晴天：一盞方向光（太陽）加環境光。
-    commands.spawn((
-        LevelScoped,
-        DirectionalLight {
-            illuminance: lux::AMBIENT_DAYLIGHT,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_xyz(10.0, 30.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    if let Some(night) = night {
+        // 夜間：微弱的月光（不投影）加路燈。
+        commands.spawn((
+            LevelScoped,
+            DirectionalLight {
+                illuminance: MOONLIGHT,
+                color: Color::srgb(0.7, 0.8, 1.0),
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(10.0, 30.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        let pole = meshes.add(Cuboid::new(0.15, LAMP_HEIGHT, 0.15));
+        let head = meshes.add(Cuboid::new(0.7, 0.15, 0.35));
+        let pole_mat = mat(srgb_hex(0x4a4a4a));
+        let lamp_off = mat(srgb_hex(0x2a2a2a));
+        for l in &night.lights {
+            commands
+                .spawn((
+                    LevelScoped,
+                    StreetLamp,
+                    Transform::from_translation(ground_to_world(l.pos, 0.0)),
+                    Visibility::default(),
+                ))
+                .with_children(|p| {
+                    p.spawn((
+                        Mesh3d(pole.clone()),
+                        MeshMaterial3d(pole_mat.clone()),
+                        Transform::from_xyz(0.0, LAMP_HEIGHT / 2.0, 0.0),
+                    ));
+                    let head_mat = if l.broken {
+                        lamp_off.clone()
+                    } else {
+                        lamp_on.clone()
+                    };
+                    p.spawn((
+                        Mesh3d(head.clone()),
+                        MeshMaterial3d(head_mat),
+                        Transform::from_xyz(0.0, LAMP_HEIGHT, 0.0),
+                    ));
+                    if !l.broken {
+                        p.spawn((
+                            StreetLampLight,
+                            PointLight {
+                                color: Color::srgb(1.0, 0.85, 0.65),
+                                intensity: LAMP_LUMENS,
+                                range: LAMP_RANGE,
+                                shadow_maps_enabled: false,
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, LAMP_HEIGHT - 0.3, 0.0),
+                        ));
+                    }
+                });
+        }
+    } else {
+        // 晴天：一盞方向光（太陽）加環境光。
+        commands.spawn((
+            LevelScoped,
+            DirectionalLight {
+                illuminance: lux::AMBIENT_DAYLIGHT,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::from_xyz(10.0, 30.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
 
     // 道路：整片柏油，人行道與建築蓋在上面。
     let ground = Rect {

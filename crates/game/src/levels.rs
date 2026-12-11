@@ -18,8 +18,8 @@ pub struct LoadedLevel(pub usize);
 #[derive(Component)]
 pub struct LevelScoped;
 
-/// 數字鍵 1–9 對應關卡 id 開頭的編號 1–9（不是第幾個選項；有的編號可能還沒有關卡）。
-const DIGITS: [KeyCode; 9] = [
+/// 數字鍵 1–9 對應關卡 id 開頭的編號 1–9，0 對應第 10 關（不是第幾個選項；有的編號可能還沒有關卡）。
+const DIGITS: [KeyCode; 10] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -29,6 +29,7 @@ const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
     KeyCode::Digit9,
+    KeyCode::Digit0,
 ];
 
 pub(crate) fn plugin(app: &mut App) {

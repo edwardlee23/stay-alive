@@ -4,6 +4,7 @@ use crate::death::DeathKind;
 use crate::geom::{Obb, Rect, V2, circle_hits_obb, segment_hits_rect};
 use crate::level::{Spawner, VehicleKind};
 use crate::signal::CarLight;
+use crate::vision::{StreetLight, lit_for_driver};
 
 const ACCEL: f32 = 3.0;
 /// 最大減速度（公尺/秒²）。
@@ -86,6 +87,8 @@ pub struct VehicleCtx<'a> {
     pub view_blocked: &'a [Rect],
     /// 停在格子裡的車可以開始倒車：路線上接點附近沒有車、也沒有車開過來。
     pub reverse_clear: bool,
+    /// 夜間關卡的路燈；None 是白天。夜間駕駛只看得到被照亮的行人（見 `Vehicle::driver_sees_lit`）。
+    pub night: Option<&'a [StreetLight]>,
 }
 
 /// 車輛目前的階段。一般的車一直是 Driving；倒車出停車格的車依序經過 Parked、Reversing、Driving。
@@ -126,6 +129,9 @@ pub struct Vehicle {
     /// 後軸點（地面座標）。只有有軸距的車（Some）會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
     /// 轉彎時因此切到彎道內側。沒有軸距的車是 None。用 `rear()` 讀、`set_s()` 改位置。
     rear: Option<V2>,
+    /// 夜間：駕駛已經看過這個行人（被照亮時看到），行人還在斑馬線附近就一直記得，走出車燈也照樣讓。
+    /// 行人離開斑馬線附近或沒有路權時忘記；白天不用。
+    noticed: bool,
 }
 
 impl Vehicle {
@@ -147,6 +153,7 @@ impl Vehicle {
             join: 0.0,
             drive_death: sp.death,
             rear: None,
+            noticed: false,
         };
         v.reset_rear();
         v
@@ -314,6 +321,18 @@ impl Vehicle {
         }
     }
 
+    /// 駕駛看不看得到地面上的點 p，連光線一起算：白天（night 為 None）同 `driver_sees`；
+    /// 夜間另外要 p 被照亮：在亮著的路燈下，或在這台車自己的車燈範圍內（`vision::lit_for_driver`）。
+    pub fn driver_sees_lit(&self, p: V2, night: Option<&[StreetLight]>) -> bool {
+        self.driver_sees(p) && night.is_none_or(|lights| lit_for_driver(&self.obb(), p, lights))
+    }
+
+    /// 駕駛現在知不知道行人在 p：夜間除了 `driver_sees_lit`，看過、還記得的行人（不在死角裡）也算。
+    /// 白天同 `driver_sees`。禮讓與眼神接觸都用它。
+    pub fn sees_ped(&self, p: V2, night: Option<&[StreetLight]>) -> bool {
+        self.driver_sees_lit(p, night) || (night.is_some() && self.noticed && self.driver_sees(p))
+    }
+
     /// 車尾正後方的死角（倒車時用）：後保險桿往後 REAR_BLIND 公尺、寬度同車寬。
     pub fn rear_blind(&self) -> Obb {
         let body = self.obb();
@@ -355,10 +374,10 @@ impl Vehicle {
 
     fn yield_stop(&self, ctx: &VehicleCtx) -> Option<f32> {
         // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停；
-        // 行人站在死角裡，或被違停車擋住，駕駛看不到，也不會停。
+        // 行人站在死角裡、被違停車擋住，或夜間站在暗處，駕駛看不到，也不會停。
         if !self.yields
             || !ctx.ped_has_right_of_way
-            || !self.driver_sees(ctx.ped_pos)
+            || !self.sees_ped(ctx.ped_pos, ctx.night)
             || self.view_blocked(ctx)
         {
             return None;
@@ -408,7 +427,10 @@ impl Vehicle {
 
     /// 倒車時要不要為行人停：會禮讓、看得到行人，而且行人在往後 REVERSE_LOOK 公尺的倒車路徑上。
     fn reverse_yield(&self, ctx: &VehicleCtx) -> bool {
-        if !self.yields || !ctx.ped_has_right_of_way || !self.driver_sees(ctx.ped_pos) {
+        if !self.yields
+            || !ctx.ped_has_right_of_way
+            || !self.driver_sees_lit(ctx.ped_pos, ctx.night)
+        {
             return false;
         }
         let half = self.kind.half_extents();
@@ -470,6 +492,15 @@ impl Vehicle {
         if self.phase != Phase::Driving {
             self.step_reverse(dt, ctx);
             return;
+        }
+        if ctx.night.is_some() {
+            let near = ctx
+                .crosswalks
+                .iter()
+                .any(|cw| cw.expand(PED_NEAR).contains(ctx.ped_pos));
+            self.noticed = near
+                && ctx.ped_has_right_of_way
+                && (self.noticed || self.driver_sees_lit(ctx.ped_pos, ctx.night));
         }
         let stop = [
             self.signal_stop(ctx.light),
@@ -570,6 +601,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         let r = v.route.clone();
@@ -592,6 +624,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         for speed in [15.0, 15.0 * 1.15] {
             let mut v = car(true, 100.0);
@@ -620,6 +653,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         let cruise = v.cruise;
@@ -640,6 +674,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(false, 100.0);
         let cruise = v.cruise;
@@ -659,6 +694,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 25.0);
         run(&mut v, 10.0, &ctx, |_| {});
@@ -677,6 +713,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 50.0);
         v.cruise = 18.0;
@@ -697,6 +734,7 @@ mod tests {
             leader_back: Some(20.0),
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         run(&mut v, 10.0, &ctx, |_| {});
@@ -713,6 +751,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         run(&mut v, 20.0, &ctx, |_| {});
@@ -729,6 +768,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 26.0);
         v.s = 25.0;
@@ -751,6 +791,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         v.s = 28.0;
@@ -772,6 +813,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         };
         let mut far = car(true, 25.0);
         far.s = 10.0;
@@ -827,6 +869,7 @@ mod tests {
             leader_back: None,
             view_blocked: &[],
             reverse_clear: true,
+            night: None,
         }
     }
 
@@ -1001,6 +1044,7 @@ mod tests {
     fn far_ped_ctx(reverse_clear: bool) -> VehicleCtx<'static> {
         VehicleCtx {
             reverse_clear,
+            night: None,
             ..green_ctx()
         }
     }
@@ -1087,6 +1131,7 @@ mod tests {
         let ctx = VehicleCtx {
             ped_pos: ped,
             reverse_clear: true,
+            night: None,
             ..green_ctx()
         };
         let r = 0.3;
@@ -1112,6 +1157,7 @@ mod tests {
         let ctx = VehicleCtx {
             ped_pos: ped,
             reverse_clear: true,
+            night: None,
             ..green_ctx()
         };
         let mut v = Vehicle::parked(&sp, true, 0.0);
@@ -1140,6 +1186,7 @@ mod tests {
             leader_back: None,
             view_blocked: &van,
             reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         v.s = 14.0;

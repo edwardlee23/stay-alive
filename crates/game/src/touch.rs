@@ -31,8 +31,8 @@ const TOUCH_MOUSE_GRACE_SECS: f32 = 0.5;
 /// 虛擬搖桿推到底的距離（邏輯像素）。
 const STICK_RADIUS: f32 = 70.0;
 
-/// 數字按鈕：第 n 個是數字鍵 n。
-const DIGIT_KEYS: [KeyCode; 9] = [
+/// 數字按鈕：第 n 個是數字鍵 n，第 10 個是數字鍵 0（第 10 關，同鍵盤）。
+const DIGIT_KEYS: [KeyCode; 10] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
     KeyCode::Digit3,
@@ -42,8 +42,9 @@ const DIGIT_KEYS: [KeyCode; 9] = [
     KeyCode::Digit7,
     KeyCode::Digit8,
     KeyCode::Digit9,
+    KeyCode::Digit0,
 ];
-const DIGIT_LABELS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+const DIGIT_LABELS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 
 /// 一顆觸控按鈕：點了等於按一下 key。rect 是在視窗裡的範圍，左上 (0, 0)、右下 (1, 1)。
 #[derive(Clone, Debug, PartialEq)]
@@ -347,7 +348,7 @@ fn column(entries: &[(&'static str, KeyCode)]) -> Vec<TouchButton> {
         .collect()
 }
 
-/// 數字按鈕：編號 1–9 各一顆，其他的略過。
+/// 數字按鈕：編號 1–10 各一顆（10 對應數字鍵 0），其他的略過。
 fn digit(n: usize) -> Option<(&'static str, KeyCode)> {
     let i = n.checked_sub(1)?;
     Some((*DIGIT_LABELS.get(i)?, *DIGIT_KEYS.get(i)?))
@@ -558,7 +559,7 @@ mod tests {
         AppState::Cleared,
     ];
 
-    /// 每顆按鈕的文字都是介面文字表裡的一整條（字型覆蓋測試逐字檢查那張表）；數字鈕在 DIGITS 裡。
+    /// 每顆按鈕的文字都是介面文字表裡的一整條（字型覆蓋測試逐字檢查那張表）；數字鈕（含「10」）的每個字都在 DIGITS 裡。
     #[test]
     fn button_labels_are_ui_strings() {
         let strings = crate::ui_strings();
@@ -569,7 +570,7 @@ mod tests {
             c.state = state;
             for b in buttons_for(&c) {
                 let ok = strings.contains(&b.label)
-                    || (b.label.len() == 1 && text::DIGITS.contains(b.label));
+                    || (!b.label.is_empty() && b.label.chars().all(|ch| text::DIGITS.contains(ch)));
                 assert!(ok, "{state:?} 的按鈕文字 {:?} 不在 ui_strings", b.label);
             }
         }

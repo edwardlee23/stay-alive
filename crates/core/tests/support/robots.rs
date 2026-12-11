@@ -14,6 +14,7 @@ use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
+use stay_alive_core::vision::{FOV, NIGHT_CAR_RANGE, RANGE, can_see_within};
 
 /// 難度標準（#9）：照該關安全提示玩的全知機器人，seed 1..=300 至少 99% 過關。
 pub const ROBOT_SEEDS: std::ops::RangeInclusive<u64> = 1..=300;
@@ -355,6 +356,10 @@ pub fn policy_for_profile(level: &LevelDef, profile: Profile) -> Policy {
             let mut bot = ReverseDodger::new(level);
             Box::new(move |w: &World| bot.input(w))
         }
+        "10-night" => {
+            let mut bot = Gapper::looking(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
         id => panic!("關卡 {id} 沒有全知機器人策略"),
     }
 }
@@ -365,7 +370,7 @@ pub fn limit_for(level: &LevelDef) -> f32 {
         "01-right-turn" | "02-left-turn" | "04-short-green" => OMNISCIENT_WARMUP + 180.0,
         "03-arcade" | "05-no-signal" => 180.0,
         "06-big-vehicle" => 300.0,
-        "07-parked-van" | "08-no-sidewalk" | "09-reversing" => 180.0,
+        "07-parked-van" | "08-no-sidewalk" | "09-reversing" | "10-night" => 180.0,
         id => panic!("關卡 {id} 沒有過關時限"),
     }
 }
@@ -716,6 +721,8 @@ const LOOKAHEAD: f32 = 5.0;
 pub struct Gapper {
     /// 0：人行道上等南下空檔；1：走到中線；2：中線等北上空檔；3：走到終點。
     phase: u8,
+    /// 只看看得到的車（第 10 關：轉頭看車燈，夜間看得到 NIGHT_CAR_RANGE 內沒被擋住的車）。
+    look: bool,
     mid: V2,
     goal: V2,
     /// 在人行道或中線為行駛中的車等了幾秒（只算還沒走的等待階段）。
@@ -727,16 +734,53 @@ impl Gapper {
         let cw = lv.crosswalks[0];
         Gapper {
             phase: 0,
+            look: false,
             mid: V2::new(cw.center().x, lv.start.y),
             goal: lv.goal.center(),
             waited: 0.0,
         }
     }
 
+    /// 同 new，但只看玩家看得到的車：轉頭朝每台車看，夜間車開著燈，NIGHT_CAR_RANGE 內沒被建築擋住就看得到
+    /// （白天是 vision::RANGE）。還沒開進這個距離的車看不到。
+    pub fn looking(lv: &LevelDef) -> Gapper {
+        Gapper {
+            look: true,
+            ..Gapper::new(lv)
+        }
+    }
+
+    /// 行人轉頭朝第 i 台車看，看不看得到它（距離依白天或夜間）。
+    fn seen(w: &World, i: usize) -> bool {
+        let range = if w.level().night.is_some() {
+            NIGHT_CAR_RANGE
+        } else {
+            RANGE
+        };
+        let body = w.vehicles[i].obb();
+        let look = (body.center - w.ped.pos).angle();
+        can_see_within(
+            w.ped.pos,
+            look,
+            FOV,
+            &body,
+            &w.level().sight_blocked(),
+            range,
+        )
+    }
+
     /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
     fn clear(w: &World, dir: f32) -> bool {
+        Self::clear_if(w, dir, |_| true)
+    }
+
+    /// 同 clear，只算 counts(i) 為 true 的車。
+    fn clear_if(w: &World, dir: f32, counts: impl Fn(usize) -> bool) -> bool {
         let cw = w.level().crosswalks[0];
-        !w.vehicles.iter().any(|v| {
+        !w.vehicles.iter().enumerate().any(|(i, v)| {
+            if !counts(i) {
+                return false;
+            }
             let heading = (v.route[v.route.len() - 1] - v.route[0]).y.signum();
             if heading != dir || v.speed < 0.5 {
                 return false;
@@ -764,8 +808,17 @@ impl Gapper {
         }
     }
 
+    /// 往 dir 的車道有沒有空檔；look 為 true 時只看看得到的車。
+    fn gap(&self, w: &World, dir: f32) -> bool {
+        if self.look {
+            Self::clear_if(w, dir, |i| Self::seen(w, i))
+        } else {
+            Self::clear(w, dir)
+        }
+    }
+
     pub fn input(&mut self, w: &World) -> PedInput {
-        if self.phase == 0 && Self::clear(w, -1.0) {
+        if self.phase == 0 && self.gap(w, -1.0) {
             self.phase = 1;
         } else if self.phase == 0 {
             self.waited += DT;
@@ -773,7 +826,7 @@ impl Gapper {
         if self.phase == 1 && (self.mid - w.ped.pos).len() < 0.1 {
             self.phase = 2;
         }
-        if self.phase == 2 && Self::clear(w, 1.0) {
+        if self.phase == 2 && self.gap(w, 1.0) {
             self.phase = 3;
         } else if self.phase == 2 {
             self.waited += DT;

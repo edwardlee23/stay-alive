@@ -5,6 +5,7 @@ use crate::geom::{Rect, V2};
 use crate::pedestrian::Profile;
 use crate::signal::SignalPlan;
 use crate::vehicle::{point_at, route_len};
+use crate::vision::StreetLight;
 use serde::Deserialize;
 use std::fmt;
 
@@ -35,10 +36,21 @@ pub const LEVEL8_RON: &str = include_str!("../../../assets/levels/08-no-sidewalk
 /// 第 9 關的 RON 原文。
 pub const LEVEL9_RON: &str = include_str!("../../../assets/levels/09-reversing.ron");
 
+/// 第 10 關的 RON 原文。
+pub const LEVEL10_RON: &str = include_str!("../../../assets/levels/10-night.ron");
+
 /// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
 pub const LEVELS: &[&str] = &[
-    LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON, LEVEL6_RON, LEVEL7_RON, LEVEL8_RON,
+    LEVEL1_RON,
+    LEVEL2_RON,
+    LEVEL3_RON,
+    LEVEL4_RON,
+    LEVEL5_RON,
+    LEVEL6_RON,
+    LEVEL7_RON,
+    LEVEL8_RON,
     LEVEL9_RON,
+    LEVEL10_RON,
 ];
 
 /// 關卡總數。
@@ -153,6 +165,13 @@ pub struct Prop {
     pub rect: Rect,
 }
 
+/// 夜間：路燈清單。駕駛只看得到被照亮的行人（路燈下或自己的車燈裡），行人看車燈看得比白天遠；
+/// 規則見 docs/superpowers/specs/2026-12-11-night-level-design.md。
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Night {
+    pub lights: Vec<StreetLight>,
+}
+
 /// 一個關卡的完整定義；地圖範圍為 (0,0)..size。
 #[derive(Clone, Debug, Deserialize)]
 pub struct LevelDef {
@@ -190,6 +209,9 @@ pub struct LevelDef {
     /// 路面高低差變化位置應設置警示帶）。不擋任何人，不能和高低差重疊。
     #[serde(default)]
     pub ramps: Vec<Rect>,
+    /// 夜間關卡的照明；沒寫（None）是白天，視線與禮讓走原本的規則。
+    #[serde(default)]
+    pub night: Option<Night>,
 }
 
 /// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
@@ -560,6 +582,17 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         }
     }
 
+    if let Some(night) = &lv.night {
+        for (i, l) in night.lights.iter().enumerate() {
+            if !(l.radius.is_finite() && l.radius > 0.0) {
+                return invalid(format!("路燈 {i} 的照亮半徑必須是大於 0 的有限數"));
+            }
+            if !in_map(l.pos) {
+                return invalid(format!("路燈 {i} 不在地圖範圍內"));
+            }
+        }
+    }
+
     if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
         return invalid("暖機秒數必須是 >= 0 的有限數".into());
     }
@@ -762,6 +795,40 @@ mod tests {
             load_level(&with("(min: (x: 5.4, y: 4.0), max: (x: 7.0, y: 6.0))")).is_ok(),
             "離起點超過半徑就合法"
         );
+    }
+
+    /// 夜間（night）沒寫時是白天；寫了就照路燈清單載入，壞掉的路燈預設 false。
+    #[test]
+    fn night_is_optional_and_loads_lights() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).unwrap();
+        assert!(lv.night.is_none(), "沒寫 night 時是白天");
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    night: Some((lights: [(pos: (x: 10.0, y: 10.0), radius: 6.0), (pos: (x: 20.0, y: 10.0), radius: 6.0, broken: true)])),",
+        );
+        let lv = load_level(&t).expect("應該能載入");
+        let night = lv.night.expect("有寫 night");
+        assert_eq!(night.lights.len(), 2);
+        assert!(!night.lights[0].broken);
+        assert!(night.lights[1].broken);
+    }
+
+    #[test]
+    fn bad_street_light_is_invalid() {
+        for bad in [
+            "(pos: (x: 10.0, y: 10.0), radius: 0.0)",
+            "(pos: (x: 10.0, y: 10.0), radius: NaN)",
+            "(pos: (x: 50.0, y: 10.0), radius: 6.0)",
+        ] {
+            let t = text(0.5, 0, ROUTE2).replace(
+                "seed: 1,",
+                &format!("seed: 1,\n    night: Some((lights: [{bad}])),"),
+            );
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "路燈 {bad}"
+            );
+        }
     }
 
     /// 高低差（curbs）沒寫時是空的；寫了只擋要斜坡的身體（輪椅），其他人照走。

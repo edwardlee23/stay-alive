@@ -8,11 +8,12 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
-    AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
-    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, RampBand, ReverseLight,
-    Round, SaveStore, SimPlugin, SimWorld, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons,
-    TouchState, VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin,
-    screens_plugin, touch_ui_plugin, vehicles_plugin, yaw_to_rotation,
+    AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, Headlight,
+    LevelScenePlugin, LevelScoped, LoadedLevel, MAX_HEADLIGHTS, PedInputRes, PedSignalPost,
+    ProgressRes, RampBand, ReverseLight, Round, SaveStore, SimPlugin, SimWorld, StreetLamp,
+    StreetLampLight, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons, TouchState, VehicleTag,
+    WheelchairHands, about_pages, camera_plugin, input_plugin, screens_plugin, touch_ui_plugin,
+    vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -494,7 +495,7 @@ fn switching_level_rebuilds_scene() {
     assert_eq!(hud_titles(&mut app), vec![title5]);
 }
 
-/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal、按 9 開 09-reversing。
+/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal、按 9 開 09-reversing、按 0 開第 10 關。
 #[test]
 fn digit_matches_level_number() {
     for (key, want) in [
@@ -502,6 +503,7 @@ fn digit_matches_level_number() {
         (KeyCode::Digit7, "07-parked-van"),
         (KeyCode::Digit8, "08-no-sidewalk"),
         (KeyCode::Digit9, "09-reversing"),
+        (KeyCode::Digit0, "10-night"),
     ] {
         let mut app = app();
         press(&mut app, KeyCode::Enter);
@@ -665,6 +667,87 @@ fn reversing_car_shows_reverse_lights() {
     app.world_mut().resource_mut::<SimWorld>().0.vehicles[0].phase = Phase::Reversing { hold: 1.0 };
     app.update();
     assert_eq!(lit(&mut app), (cars, 1), "倒車中的那一台要亮");
+}
+
+fn level_index(number: u32) -> usize {
+    (0..level_count())
+        .find(|&i| number_of(i) == number)
+        .unwrap_or_else(|| panic!("要有第 {number} 關"))
+}
+
+fn count_with<T: Component>(app: &mut App) -> usize {
+    let w = app.world_mut();
+    w.query_filtered::<Entity, With<T>>().iter(w).count()
+}
+
+/// 天空夠不夠暗：sRGB 三個分量加起來。
+fn sky_brightness(app: &App) -> f32 {
+    let c = app.world().resource::<ClearColor>().0.to_srgba();
+    c.red + c.green + c.blue
+}
+
+/// 第 10 關是夜間：每盞路燈都有燈桿，只有沒壞的有光源；天空是夜色。換回白天的關卡，天空與路燈都換回來。
+#[test]
+fn night_level_has_street_lamps_and_dark_sky() {
+    let idx = level_index(10);
+    let mut app = scene_app_at(Some(idx));
+    let lights = load_level_at(idx).unwrap().night.unwrap().lights;
+    let working = lights.iter().filter(|l| !l.broken).count();
+    assert!(working < lights.len(), "要有壞掉的路燈");
+    assert_eq!(count_with::<StreetLamp>(&mut app), lights.len());
+    assert_eq!(count_with::<StreetLampLight>(&mut app), working);
+    assert!(sky_brightness(&app) < 0.5, "夜間天空要暗");
+    // 從選關畫面換到白天的第 1 關：重建場景。
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
+    assert_eq!(count_with::<StreetLamp>(&mut app), 0);
+    assert_eq!(count_with::<StreetLampLight>(&mut app), 0);
+    assert!(sky_brightness(&app) > 1.5, "白天天空要亮");
+}
+
+/// 夜間每台車都有車燈，但真的照亮路面的聚光燈最多只開 MAX_HEADLIGHTS 個（網頁版 WebGL2 的燈數預算）；
+/// 白天的車沒有車燈。
+#[test]
+fn night_headlights_are_capped() {
+    let lit = |app: &mut App| {
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<&Visibility, With<Headlight>>();
+        let all: Vec<Visibility> = q.iter(w).copied().collect();
+        (
+            all.len(),
+            all.iter().filter(|v| **v != Visibility::Hidden).count(),
+        )
+    };
+    let mut app = scene_app_at(Some(level_index(10)));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    app.update();
+    // 讓車流跑到場上的車比上限多。
+    for _ in 0..3600 {
+        if app.world().resource::<SimWorld>().0.vehicles.len() > MAX_HEADLIGHTS {
+            break;
+        }
+        app.world_mut()
+            .resource_mut::<SimWorld>()
+            .0
+            .step(&Default::default());
+    }
+    app.update();
+    let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+    assert!(
+        cars > MAX_HEADLIGHTS,
+        "要有比上限多的車才測得出上限（{cars} 台）"
+    );
+    assert_eq!(lit(&mut app), (cars, MAX_HEADLIGHTS));
+
+    let mut day = scene_app_at(Some(0));
+    day.add_plugins(vehicles_plugin);
+    day.world_mut().run_schedule(Startup);
+    day.update();
+    assert!(!day.world().resource::<SimWorld>().0.vehicles.is_empty());
+    assert_eq!(lit(&mut day), (0, 0), "白天不開車燈");
 }
 
 /// 換關時舊關卡的實體要先移除：假裝場景建的是別關，再進第 1 關，數量不能變成兩份。
@@ -2699,7 +2782,7 @@ fn touch_buttons_walk_title_to_level_and_back() {
     assert_eq!(state(&app), AppState::Title);
 }
 
-/// 觸控選關：每一關（含第 7–9 關）都有自己的數字按鈕，點第 n 關的按鈕開始第 n 關。
+/// 觸控選關：每一關（含第 7–10 關）都有自己的數字按鈕，點第 n 關的按鈕開始第 n 關（第 10 關是數字鍵 0）。
 #[test]
 fn touch_level_select_reaches_every_level() {
     for i in 0..level_count() {
@@ -2714,6 +2797,7 @@ fn touch_level_select_reaches_every_level() {
             KeyCode::Digit7,
             KeyCode::Digit8,
             KeyCode::Digit9,
+            KeyCode::Digit0,
         ][n as usize - 1];
         let mut app = touch_app();
         tap(&mut app, KeyCode::Enter);
