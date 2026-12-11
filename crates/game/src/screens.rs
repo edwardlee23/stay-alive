@@ -213,8 +213,6 @@ struct LevelRow(usize);
 const SELECTED: Color = Color::srgba(1.0, 0.85, 0.3, 0.25);
 const UNSELECTED: Color = Color::NONE;
 
-/// 選關畫面：列出每關的標題與簡介，目前選的那一列加底色。
-/// 標題與簡介解析一次就存在 Local，之後每次進選關畫面不再重解析 RON。
 /// 選關畫面的外框；觸控啟用時右邊讓出觸控按鈕直排。
 #[derive(Component)]
 pub struct LevelSelectRoot;
@@ -236,6 +234,8 @@ fn fit_level_select_to_touch(
     }
 }
 
+/// 選關畫面：列出每關的標題與簡介，目前選的那一列加底色。
+/// 標題與簡介解析一次就存在 Local，之後每次進選關畫面不再重解析 RON。
 fn spawn_level_select(
     mut commands: Commands,
     font: Res<UiFont>,
