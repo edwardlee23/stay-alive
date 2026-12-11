@@ -154,6 +154,10 @@ pub struct LevelDef {
     /// 行人號誌桿的位置；空的話在每條斑馬線兩端各放一支。燈面朝向最近那條斑馬線的另一端。
     #[serde(default)]
     pub ped_signal_posts: Vec<V2>,
+    /// 高低差：人行道、騎樓與車道之間沒有斜坡的路緣。輪椅（`Profile::needs_ramp`）當牆，
+    /// 其他人跨得過去；沒畫到的路緣就是斜坡。
+    #[serde(default)]
+    pub curbs: Vec<Rect>,
 }
 
 /// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
@@ -393,6 +397,15 @@ impl LevelDef {
             .collect()
     }
 
+    /// 這個身體走不過去的範圍：walk_blocked，要斜坡的（輪椅）再加上高低差。
+    pub fn walk_blocked_for(&self, profile: &Profile) -> Vec<Rect> {
+        let mut out = self.walk_blocked();
+        if profile.needs_ramp {
+            out.extend(self.curbs.iter().copied());
+        }
+        out
+    }
+
     /// 擋視線的範圍：occluders 加上攤販；機車與雜物矮於眼睛，不擋。
     pub fn sight_blocked(&self) -> Vec<Rect> {
         self.occluders
@@ -473,6 +486,21 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         }
         if r.contains(goal_center) {
             return invalid(format!("道具 {i} 蓋住終點中心"));
+        }
+    }
+
+    for (i, r) in lv.curbs.iter().enumerate() {
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("高低差 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("高低差 {i} 不在地圖範圍內"));
+        }
+        if r.expand(Profile::WHEELCHAIR.radius).contains(lv.start) {
+            return invalid(format!("高低差 {i} 蓋住起點（含輪椅半徑）"));
+        }
+        if r.contains(goal_center) {
+            return invalid(format!("高低差 {i} 蓋住終點中心"));
         }
     }
 
@@ -635,6 +663,46 @@ mod tests {
             load_level(&with("(min: (x: 5.4, y: 4.0), max: (x: 7.0, y: 6.0))")).is_ok(),
             "離起點超過半徑就合法"
         );
+    }
+
+    /// 高低差（curbs）沒寫時是空的；寫了只擋要斜坡的身體（輪椅），其他人照走。
+    #[test]
+    fn curbs_block_only_wheelchair() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).unwrap();
+        assert!(lv.curbs.is_empty(), "沒寫 curbs 時預設空");
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    curbs: [(min: (x: 20.0, y: 0.0), max: (x: 20.2, y: 40.0))],",
+        );
+        let lv = load_level(&t).expect("應該能載入");
+        assert_eq!(lv.curbs.len(), 1);
+        let n = lv.walk_blocked().len();
+        assert_eq!(lv.walk_blocked_for(&Profile::ADULT).len(), n);
+        assert_eq!(lv.walk_blocked_for(&Profile::PARENT).len(), n);
+        let w = lv.walk_blocked_for(&Profile::WHEELCHAIR);
+        assert_eq!(w.len(), n + 1);
+        assert!(w.contains(&lv.curbs[0]));
+    }
+
+    #[test]
+    fn bad_curb_is_invalid() {
+        for curb in [
+            // min 不小於 max
+            "(min: (x: 20.2, y: 0.0), max: (x: 20.0, y: 40.0))",
+            // 超出地圖
+            "(min: (x: 20.0, y: -1.0), max: (x: 20.2, y: 40.0))",
+            // 蓋住起點（含輪椅半徑）
+            "(min: (x: 5.2, y: 0.0), max: (x: 5.4, y: 10.0))",
+            // 蓋住終點中心
+            "(min: (x: 32.0, y: 30.0), max: (x: 33.0, y: 35.0))",
+        ] {
+            let t = text(0.5, 0, ROUTE2)
+                .replace("seed: 1,", &format!("seed: 1,\n    curbs: [{curb}],"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "{curb}"
+            );
+        }
     }
 
     #[test]

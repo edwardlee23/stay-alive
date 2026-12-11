@@ -217,6 +217,19 @@ fn spawn_world(
         commands.spawn((LevelScoped, Mesh3d(meshes.add(shape)), MeshMaterial3d(m), t));
     }
 
+    // 路緣石（高低差）：比人行道高出一點的灰色石條，看得出哪裡沒有斜坡；沒畫到的路緣是斜坡。
+    let curb_stone = mat(srgb_hex(0x7d7d78));
+    for c in &lv.curbs {
+        let (shape, t) = rect_box(c, 0.0, CURB + 0.03);
+        commands.spawn((
+            LevelScoped,
+            CurbStone,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(curb_stone.clone()),
+            t,
+        ));
+    }
+
     // 安全島外的中央分隔：沿安全島長邊、從島的兩端畫雙黃線到地圖外（延伸 EXTEND），只是畫面。
     let yellow = mat(srgb_hex(0xe8b830));
     for s in lv.sidewalks.iter().filter(|s| lv.is_island(s)) {
@@ -315,6 +328,10 @@ fn spawn_world(
 /// 行人號誌桿的根實體；沒有行人號誌的關卡不會有。
 #[derive(Component)]
 pub struct PedSignalPost;
+
+/// 一段路緣石：關卡的高低差（curbs），輪椅上下不了；沒有路緣石的路緣是斜坡。
+#[derive(Component)]
+pub struct CurbStone;
 
 /// 行人號誌的紅燈或綠燈燈箱。
 #[derive(Component)]

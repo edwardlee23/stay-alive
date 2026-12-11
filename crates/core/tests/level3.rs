@@ -118,3 +118,37 @@ fn arcade_is_actually_blocked() {
         "騎樓不應該有一路只走人行道、不碰道具就到終點的路"
     );
 }
+
+/// 輪椅（#55）：東側騎樓與車道之間的高低差只在斜坡上下得去；第一段堵死那裡的斜坡（y 12.2–15.8）
+/// 被違停機車整個擋住，輪椅擠不過去；它前後的斜坡（y 10、y 18）上下得去。成年人哪裡都跨得過去。
+#[test]
+fn wheelchair_needs_ramps_and_one_is_blocked() {
+    let lv = level3();
+    let r = Profile::WHEELCHAIR.radius;
+    let hits = |blocked: &[Rect], c: V2, r: f32| {
+        blocked.iter().any(|b| {
+            let n = V2::new(c.x.clamp(b.min.x, b.max.x), c.y.clamp(b.min.y, b.max.y));
+            (c - n).len() < r
+        })
+    };
+    let wheel = lv.walk_blocked_for(&Profile::WHEELCHAIR);
+    let adult = lv.walk_blocked_for(&Profile::ADULT);
+    // 站在路緣線（x 21.05）上：輪椅只有在斜坡上才不會撞到東西。
+    let at = |y: f32| V2::new(21.05, y);
+    for y in [10.0, 18.0, 26.0, 34.0, 42.0, 50.0] {
+        assert!(!hits(&wheel, at(y), r), "y {y} 應該是斜坡");
+    }
+    // 都離柱子（y = 4k）2 公尺，也沒有道具：擋住輪椅的只有高低差。
+    for y in [6.0, 22.0, 38.0, 54.0, 66.0] {
+        assert!(hits(&wheel, at(y), r), "y {y} 應該是高低差");
+        assert!(!hits(&adult, at(y), R), "成年人在 y {y} 跨得過路緣");
+    }
+    let mut y = 12.2;
+    while y <= 15.8 {
+        assert!(
+            hits(&wheel, at(y), r),
+            "y {y}：被機車擋住的斜坡，輪椅不該過得去"
+        );
+        y += 0.05;
+    }
+}

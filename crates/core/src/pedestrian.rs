@@ -11,6 +11,10 @@ pub struct Profile {
     pub turn_speed: f32,
     /// 身體半徑（公尺）。
     pub radius: f32,
+    /// 眼睛高度（公尺）：站著 1.6，坐輪椅較低。只影響畫面的鏡頭高度。
+    pub eye_height: f32,
+    /// 上下不了沒有斜坡的高低差（關卡的 curbs 當牆）：輪椅。其他人跨得過路緣。
+    pub needs_ramp: bool,
 }
 
 impl Profile {
@@ -19,6 +23,8 @@ impl Profile {
         walk_speed: 1.4,
         turn_speed: 6.0,
         radius: 0.3,
+        eye_height: 1.6,
+        needs_ramp: false,
     };
 
     /// 長輩（劇情第一章）：閃爍秒數依法以每秒 1 公尺算，長輩走不到；高雄對長者路口改用 0.8。
@@ -26,6 +32,8 @@ impl Profile {
         walk_speed: 0.8,
         turn_speed: 1.5,
         radius: 0.3,
+        eye_height: 1.6,
+        needs_ramp: false,
     };
 
     /// 推嬰兒車的家長（劇情第二章）：連嬰兒車算進身體（寬 0.8 公尺），騎樓裡 0.7 公尺的縫擠不過去。
@@ -33,10 +41,23 @@ impl Profile {
         walk_speed: 1.1,
         turn_speed: 4.0,
         radius: 0.4,
+        eye_height: 1.6,
+        needs_ramp: false,
     };
 
     /// 學生（劇情第三章）：身體和成年人一樣，另有手機分心（見 `World::with_phone`，只影響畫面與眼神接觸）。
     pub const STUDENT: Profile = Profile::ADULT;
+
+    /// 輪椅使用者（劇情第四章）：連輪椅算進身體寬 0.9 公尺（市區道路無障礙坡道的最小淨寬），比嬰兒車寬；
+    /// 自己推輪椅，速度取每秒 1 公尺；轉向要轉整台輪椅，比走路慢；坐著，眼睛高度約 1.2 公尺。
+    /// 上下不了沒有斜坡的路緣與騎樓高低差，只能從斜坡進出。
+    pub const WHEELCHAIR: Profile = Profile {
+        walk_speed: 1.0,
+        turn_speed: 2.0,
+        radius: 0.45,
+        eye_height: 1.2,
+        needs_ramp: true,
+    };
 }
 
 /// 一步的操作輸入。

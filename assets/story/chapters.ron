@@ -1,4 +1,4 @@
-// 劇情模式章節檔（第 4 階段）。每章一個角色、兩段現有關卡的路。
+// 劇情模式章節檔（第 4 階段；輪椅使用者章節見 #55）。每章一個角色、兩段現有關卡的路。
 // level：關卡 id；before：走這一段之前的串場文字；traffic：這一段的車流倍率（可省略，見 endless::Difficulty）。
 // fact_ids：章末顯示的數據，對應 assets/data/facts.toml 的 id。
 (
@@ -58,6 +58,28 @@
             ],
             ending: "到家了。新聞說，要行人別滑手機。",
             fact_ids: ["child-ped-casualties-2024", "walking-phone-survey-2019"],
+        ),
+        (
+            id: "wheelchair-rehab",
+            title: "去復健",
+            role: Wheelchair,
+            intro: "坐輪椅十年了。每週二下班，自己推去醫院復健。",
+            legs: [
+                (
+                    level: "03-arcade",
+                    // 騎樓與車道之間的高低差只在幾處有斜坡（03-arcade.ron 的 curbs），其中一處被違停機車擋住。
+                    before: "騎樓比車道高一階，只能從斜坡上下。最近的那個斜坡，停滿了機車。",
+                    // 輪椅只能從斜坡進出，在車道上待得比推嬰兒車更久、也閃不回騎樓；照安全提示玩仍要過得去，
+                    // 車流間隔放長 1.5 倍、車速放慢到 0.7 倍（設計決定 4）。
+                    traffic: Some((interval: 1.5, yield_chance: 1.0, speed: 0.7)),
+                ),
+                (
+                    level: "06-big-vehicle",
+                    before: "斜坡在轉角。公車也要從這個轉角轉過去。",
+                ),
+            ],
+            ending: "復健做完了。下週二，斜坡口大概還停著那幾台機車。",
+            fact_ids: ["accessible-ramp-rule", "sidewalk-narrow-2024", "mobility-aid-sidewalk-exemption"],
         ),
     ],
     phone_messages: [

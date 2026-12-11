@@ -11,7 +11,7 @@ use stay_alive_core::geom::V2;
 use stay_alive_core::vision::FOV;
 use std::f32::consts::TAU;
 
-/// 眼睛高度（公尺）。
+/// 站著的眼睛高度（公尺），開機時鏡頭的高度；遊玩時改用角色的 `Profile::eye_height`。
 pub const EYE_HEIGHT: f32 = 1.6;
 /// 倒地後的眼睛高度（公尺）。
 const FALLEN_HEIGHT: f32 = 0.25;
@@ -38,6 +38,19 @@ pub(crate) struct CameraPitch(pub f32);
 #[derive(Component)]
 pub(crate) struct PlayerCamera;
 
+/// 輪椅的手：鏡頭的子實體，畫面下緣左右各一個手輪圈與一隻手（自製模型）。
+/// 只有要斜坡的角色（輪椅使用者）在遊玩中看得到。
+#[derive(Component)]
+pub struct WheelchairHands;
+
+/// 手輪圈的中心（鏡頭座標，-Z 朝前）：左右各一，只有上緣露在畫面下緣。
+const RIM_CENTER: Vec3 = Vec3::new(0.38, -0.5, -0.45);
+/// 手輪圈的半徑與管徑（公尺）。
+const RIM_RADIUS: f32 = 0.3;
+const RIM_TUBE: f32 = 0.012;
+/// 握在手輪圈上緣的手（半徑，公尺）。
+const HAND_RADIUS: f32 = 0.045;
+
 /// 鏡頭外掛；死亡計時自己初始化，無頭測試不加畫面外掛也能用。
 pub fn plugin(app: &mut App) {
     app.init_resource::<CameraPitch>()
@@ -48,10 +61,12 @@ pub fn plugin(app: &mut App) {
             (
                 reset_pitch.run_if(resource_changed::<Round>),
                 follow_ped.after(SimStep),
+                show_hands,
                 fit_fov,
             )
                 .chain(),
-        );
+        )
+        .add_systems(Update, build_hands);
 }
 
 fn spawn_camera(mut commands: Commands) {
@@ -64,7 +79,73 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         }),
         Transform::from_xyz(0.0, EYE_HEIGHT, 0.0),
+        children![(WheelchairHands, Transform::default(), Visibility::Hidden)],
     ));
+}
+
+/// 有網格與材質容器時（畫面層，或帶素材的無頭測試）替輪椅的手加上零件：左右各一個手輪圈與一隻手。
+fn build_hands(
+    mut commands: Commands,
+    hands: Query<Entity, (With<WheelchairHands>, Without<Children>)>,
+    meshes: Option<ResMut<Assets<Mesh>>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+) {
+    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
+        return;
+    };
+    for e in &hands {
+        let rim = meshes.add(Torus::new(RIM_RADIUS - RIM_TUBE, RIM_RADIUS + RIM_TUBE));
+        let hand = meshes.add(Sphere::new(HAND_RADIUS));
+        let metal = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.6, 0.6, 0.62),
+            metallic: 0.8,
+            perceptual_roughness: 0.4,
+            ..default()
+        });
+        let skin = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.85, 0.65, 0.49),
+            perceptual_roughness: 0.8,
+            ..default()
+        });
+        commands.entity(e).with_children(|p| {
+            for side in [-1.0, 1.0] {
+                let c = RIM_CENTER * Vec3::new(side, 1.0, 1.0);
+                // Torus 預設躺在 XZ 平面；轉成直立、沿視線方向的輪圈（軸朝左右）。
+                p.spawn((
+                    Mesh3d(rim.clone()),
+                    MeshMaterial3d(metal.clone()),
+                    Transform::from_translation(c)
+                        .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+                ));
+                p.spawn((
+                    Mesh3d(hand.clone()),
+                    MeshMaterial3d(skin.clone()),
+                    Transform::from_translation(c + Vec3::Y * RIM_RADIUS),
+                ));
+            }
+        });
+    }
+}
+
+/// 遊玩（含暫停、過關畫面）時，輪椅使用者看得到自己的手；死亡、標題背景與其他角色看不到。
+fn show_hands(
+    world: Res<SimWorld>,
+    state: Res<State<AppState>>,
+    from: Res<SettingsFrom>,
+    mut hands: Query<&mut Visibility, With<WheelchairHands>>,
+) {
+    let seated = world.0.ped.profile.needs_ramp
+        && world.0.ped.pos != PARKED
+        && !is_title_background(state.get(), &from)
+        && *state.get() != AppState::Dead;
+    let want = if seated {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut hands {
+        v.set_if_neq(want);
+    }
 }
 
 fn reset_pitch(mut pitch: ResMut<CameraPitch>) {
@@ -98,7 +179,7 @@ pub(crate) fn orbit_transform(center: V2, t: f32) -> Transform {
         .looking_at(ground_to_world(center, 0.0), Vec3::Y)
 }
 
-/// 鏡頭跟著行人；死亡時在 FALL_SECS 內往側邊倒下；開啟走路晃動時有移動輸入就上下晃
+/// 鏡頭跟著行人，高度是角色的眼睛高度（坐輪椅較低）；死亡時在 FALL_SECS 內往側邊倒下；開啟走路晃動時有移動輸入就上下晃
 /// （看輸入不看位置：更新率比模擬快時，有些幀模擬沒走，晃動也不能歸零）。
 /// 標題畫面（含從標題進的設定畫面），以及行人還放在地圖外的選關、選章、開場、關於畫面，改成在路口上空繞圈。
 #[allow(clippy::too_many_arguments)]
@@ -125,12 +206,13 @@ fn follow_ped(
     let playing = *state.get() == AppState::Playing;
     let moving = playing && (input.0.forward != 0.0 || input.0.strafe != 0.0);
     let bob = bob.offset(settings.0.head_bob, moving, time.delta_secs());
+    let eye = ped.profile.eye_height;
     let (height, roll) = if *state.get() == AppState::Dead {
         let k = (death.0 / FALL_SECS).min(1.0);
         let k = k * k;
-        (EYE_HEIGHT + (FALLEN_HEIGHT - EYE_HEIGHT) * k, FALL_ROLL * k)
+        (eye + (FALLEN_HEIGHT - eye) * k, FALL_ROLL * k)
     } else {
-        (EYE_HEIGHT + bob, 0.0)
+        (eye + bob, 0.0)
     };
     for mut t in &mut cams {
         t.translation = ground_to_world(ped.pos, height);
