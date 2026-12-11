@@ -85,6 +85,8 @@ enum Finger {
 #[derive(Resource, Default)]
 pub struct TouchState {
     pub active: bool,
+    /// 網頁版主要指標是觸控（手機、平板）：這時觸控筆等走滑鼠路徑的事件不會把觸控關掉。
+    pub coarse_pointer: bool,
     fingers: HashMap<u64, Finger>,
     release: Vec<KeyCode>,
     /// 最後一次收到觸控事件的真實時間（開機後經過的秒數）。
@@ -143,6 +145,7 @@ fn detect_coarse_pointer(mut touch: ResMut<TouchState>) {
         .is_some_and(|m| m.matches());
     if coarse {
         touch.active = true;
+        touch.coarse_pointer = true;
     }
 }
 
@@ -264,7 +267,8 @@ fn read_touches(
         .last_touch
         .is_some_and(|t| now_secs - t < TOUCH_MOUSE_GRACE_SECS);
     // 混用裝置：觸控之後改用真的滑鼠，就收起按鈕，下次進遊玩時照常鎖游標。
-    if mouse_used && !touch.mouse_is_touch() {
+    // 主要指標是觸控的裝置（手機、平板）上的滑鼠事件多半是觸控筆，不算改用滑鼠。
+    if mouse_used && !touch.mouse_is_touch() && !touch.coarse_pointer {
         touch.active = false;
     }
     let stick = touch

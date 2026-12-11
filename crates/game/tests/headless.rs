@@ -2778,3 +2778,16 @@ fn cursor_lock_follows_touch_state() {
     enter_playing(&mut app);
     assert_eq!(grab(&app), CursorGrabMode::Locked);
 }
+
+/// 網頁版主要指標是觸控（手機、平板）時，觸控筆等走滑鼠路徑的事件不會把觸控關掉。
+#[test]
+fn coarse_pointer_keeps_touch_on_mouse_events() {
+    let mut app = touch_app();
+    app.world_mut().resource_mut::<TouchState>().coarse_pointer = true;
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<TouchState>().active);
+}
