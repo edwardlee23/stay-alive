@@ -168,6 +168,27 @@ impl Vehicle {
         matches!(self.phase, Phase::Reversing { .. })
     }
 
+    /// 停在格子裡、還沒開始動的車（停著，或倒車燈剛亮、還在停 hold 秒）。
+    /// 這種車只是行人走不過去的障礙，碰到不算被撞；開始倒車才會撞人。
+    pub fn standing(&self) -> bool {
+        match self.phase {
+            Phase::Parked { .. } => true,
+            Phase::Reversing { hold } => hold > 0.0,
+            Phase::Driving => false,
+        }
+    }
+
+    /// 車身在地面上的外接矩形（軸對齊），給行人走路擋路用。
+    pub fn bounds(&self) -> Rect {
+        let c = self.obb().corners();
+        let (mut min, mut max) = (c[0], c[0]);
+        for p in &c[1..] {
+            min = V2::new(min.x.min(p.x), min.y.min(p.y));
+            max = V2::new(max.x.max(p.x), max.y.max(p.y));
+        }
+        Rect { min, max }
+    }
+
     /// 這台車在路線上佔的範圍 (車頭, 車尾)，給同路線的車跟車、判斷能不能生車與倒車用：
     /// 往前開時是車身；倒車時是倒完會佔的那一段（後面的車先停下來等）；停在格子裡不佔路線。
     pub fn route_span(&self) -> Option<(f32, f32)> {

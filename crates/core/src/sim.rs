@@ -220,8 +220,20 @@ impl World {
         }
         let scale = if self.phone_up() { PHONE_SLOWDOWN } else { 1.0 };
         let lv = &self.level;
-        self.ped
-            .step_scaled(DT, input, lv.size, &self.walk_blocked, scale);
+        // 停在格子裡的車也走不過去（車身外接矩形）；開始倒車才拿掉，改由下面的碰撞判定。
+        let standing: Vec<Rect> = self
+            .vehicles
+            .iter()
+            .filter(|v| v.standing())
+            .map(Vehicle::bounds)
+            .collect();
+        if standing.is_empty() {
+            self.ped
+                .step_scaled(DT, input, lv.size, &self.walk_blocked, scale);
+        } else {
+            let blocked = [self.walk_blocked.as_slice(), &standing].concat();
+            self.ped.step_scaled(DT, input, lv.size, &blocked, scale);
+        }
         self.track_crossing();
         self.spawn();
         self.drive(true);
@@ -231,7 +243,7 @@ impl World {
         if let Some(v) = self
             .vehicles
             .iter()
-            .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
+            .find(|v| !v.standing() && circle_hits_obb(self.ped.pos, r, &v.obb()))
         {
             // 綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
             // 紅燈時踏上斑馬線、被撞時仍是紅燈：是闖紅燈，不論哪台車、哪種車型撞到。
@@ -1304,6 +1316,35 @@ mod tests {
                 ),
                 "seed {seed}：{:?}",
                 w.outcome
+            );
+        }
+    }
+
+    /// 停在格子裡（還沒亮倒車燈）的車只是走不過去的障礙：走進車尾會被擋住，不會死。
+    #[test]
+    fn walking_into_parked_car_does_not_kill() {
+        let lv = crate::level::load_level(crate::level::LEVEL9_RON).unwrap();
+        for seed in 1..=10 {
+            let mut lv = lv.clone();
+            lv.seed = seed;
+            let mut w = World::new(lv, Profile::ADULT);
+            w.ped.pos = V2::new(12.6, 12.4);
+            w.ped.yaw = std::f32::consts::FRAC_PI_2;
+            let north = PedInput {
+                forward: 1.0,
+                ..Default::default()
+            };
+            for _ in 0..secs(1.0) {
+                w.step(&north);
+            }
+            assert_eq!(w.outcome, Outcome::Running, "seed {seed}");
+            let r = w.ped.profile.radius;
+            assert!(
+                w.vehicles
+                    .iter()
+                    .all(|v| !circle_hits_obb(w.ped.pos, r * 0.9, &v.obb())),
+                "seed {seed}：行人走進了車身 {:?}",
+                w.ped.pos
             );
         }
     }
