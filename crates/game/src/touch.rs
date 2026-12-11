@@ -82,10 +82,11 @@ enum Finger {
 
 /// 觸控狀態：觸控是否啟用（顯示按鈕、遊玩時不鎖游標）、每根手指在做什麼、下一幀要放開的鍵。
 /// 摸螢幕就啟用；之後改用真的滑鼠（沒有手指按著、離上次觸控夠久）就關掉。
+/// 網頁版主要指標是觸控時（手機、平板），滑鼠事件（觸控筆或外接滑鼠）不會關掉觸控，遊玩也不鎖游標。
 #[derive(Resource, Default)]
 pub struct TouchState {
     pub active: bool,
-    /// 網頁版主要指標是觸控（手機、平板）：這時觸控筆等走滑鼠路徑的事件不會把觸控關掉。
+    /// 網頁版主要指標是觸控（手機、平板）：這時滑鼠事件（觸控筆或外接滑鼠）都不會把觸控關掉。
     pub coarse_pointer: bool,
     fingers: HashMap<u64, Finger>,
     release: Vec<KeyCode>,
