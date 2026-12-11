@@ -181,6 +181,63 @@ period = "2019-07-01 至 07-05 電話訪問，有效樣本 1,517 份"
 verified_on = "2026-12-10"
 # 原文：「每百人有73人次跟家人朋友吃飯時滑手機，……37人次邊走路邊滑手機，22人次開車騎車時滑手機。」
 
+[[facts]]
+id = "red-line-no-stopping"
+text = "路緣畫紅線是禁止臨時停車的路段，連臨時停車都不行，更不能停車。"
+source_name = "全國法規資料庫：道路交通安全規則第 111 條第 1 項第 3 款、第 112 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=111"
+period = "2026-12-11 查閱的現行條文"
+verified_on = "2026-12-11"
+# 第 111 條第 1 項第 3 款：「設有禁止臨時停車標誌、標線處所不得臨時停車。」
+# 第 112 條第 1 項第 1 款：「禁止臨時停車處所不得停車。」
+# 紅線就是禁止臨時停車線：道路交通標誌標線號誌設置規則第 169 條「本標線為紅色實線」
+# （https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040014&flno=169，2026-12-11 查閱）。
+
+[[facts]]
+id = "illegal-parking-fine"
+text = "在禁止臨時停車的地方停車，罰汽車駕駛人 600 至 1,200 元。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 56 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=56"
+period = "2026-12-11 查閱的現行條文"
+verified_on = "2026-12-11"
+# 原文：「汽車駕駛人停車時，有下列情形之一者，處新臺幣六百元以上一千二百元以下罰鍰：一、在禁止臨時停車處所停車。」
+
+[[facts]]
+id = "walk-at-edge-rule"
+text = "沒有劃設人行道的道路，法律要行人「靠邊行走」。"
+source_name = "全國法規資料庫：道路交通安全規則第 133 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=133"
+period = "2026-12-11 查閱的現行條文"
+verified_on = "2026-12-11"
+# 原文：「行人應在劃設之人行道行走，在未劃設人行道之道路，應靠邊行走」
+
+[[facts]]
+id = "walk-at-edge-fine"
+text = "沒有正當理由，在沒有人行道的道路不靠邊走，罰的是行人：500 元。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 78 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=78"
+period = "2026-12-11 查閱的現行條文"
+verified_on = "2026-12-11"
+# 原文：「行人在道路上有下列情形之一者，處新臺幣五百元罰鍰：……二、不在劃設之人行道通行，或無正當理由，在未劃設人行道之道路不靠邊通行。」
+
+[[facts]]
+id = "reversing-rule"
+text = "汽車倒車時，應顯示倒車燈光或手勢，謹慎緩慢後倒，並注意其他車輛及行人。"
+source_name = "全國法規資料庫：道路交通安全規則第 110 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=110"
+period = "2026-12-11 查閱的現行條文"
+verified_on = "2026-12-11"
+# 原文：「二、應顯示倒車燈光或手勢後，謹慎緩慢後倒，並應注意其他車輛及行人。」
+
+[[facts]]
+id = "reversing-fine"
+text = "倒車前沒亮倒車燈，或倒車時不注意其他車輛或行人，罰汽車駕駛人 600 至 1,200 元。"
+source_name = "全國法規資料庫：道路交通管理處罰條例第 50 條"
+source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040012&flno=50"
+period = "2026-12-11 查閱的現行條文"
+verified_on = "2026-12-11"
+# 原文：「汽車駕駛人倒車時，有下列情形之一者，處新臺幣六百元以上一千二百元以下罰鍰：……二、倒車前未顯示倒車燈光，或倒車時不注意其他車輛或行人。」
+
 [[deaths]]
 kind = "right_turn_no_yield"
 headlines = [
@@ -290,3 +347,51 @@ driver_lines = [
 ]
 fact_ids = ["big-vehicle-turn-ped-2025", "big-vehicle-offtracking", "vision-aid-rule"]
 tip = "大車轉彎時後輪會往內切（大貨車 3.5 至 4.5 公尺，聯結車更多），駕駛的視野死角也很多。退離路緣，停在大車後輪之後，等車尾完全過彎再走。"
+
+[[deaths]]
+kind = "parked_blocks_view"
+headlines = [
+  "行人從違停車後走出遭撞　駕駛：人是突然冒出來的",
+  "斑馬線前違停一整天　警方：未接獲檢舉",
+  "專家呼籲：行人應具備透視能力",
+]
+driver_lines = [
+  "幹！從車子後面衝出來是要死喔！",
+  "靠北，突然跑出來誰看得到啦！",
+  "看三小，我又沒看到你！",
+  "找死喔！不會先看一下喔？",
+]
+fact_ids = ["red-line-no-stopping", "illegal-parking-fine", "no-yield-share-2024h1"]
+tip = "違停車擋住視線時，你看不到車，駕駛也看不到你。先走到車頭邊緣停一下，探頭看清楚兩邊來車，再走。"
+
+[[deaths]]
+kind = "no_sidewalk"
+headlines = [
+  "行人路邊遭機車擦撞　警方：行人應靠邊行走",
+  "人行道走到一半消失　市府：會再研議",
+  "機車騎士：路邊本來就是我在騎的",
+]
+driver_lines = [
+  "幹！走路不會走旁邊喔！",
+  "靠北，擋在路邊是要死喔！",
+  "看三小，閃啦！",
+  "走那麼慢，路是你家的喔？",
+]
+fact_ids = ["sidewalk-coverage-2023", "walk-at-edge-rule", "walk-at-edge-fine"]
+tip = "沒有人行道、只能走在車道邊時，先回頭看後方來車，等一段空檔再走，盡量貼著路邊，走到人行道再放慢。"
+
+[[deaths]]
+kind = "reversing"
+headlines = [
+  "停車場倒車撞倒行人　駕駛：倒車雷達沒有叫",
+  "駕駛：後照鏡裡沒有人啊",
+  "市場前倒車事故頻傳　業者：請顧客自行小心",
+]
+driver_lines = [
+  "幹！我在倒車你還走後面！",
+  "靠北，沒看到倒車燈喔！",
+  "看三小，後面誰看得到啦！",
+  "閃啦！要倒出去了啦！",
+]
+fact_ids = ["reversing-rule", "reversing-fine"]
+tip = "停好的車隨時可能倒出來，車尾正後方駕駛看不到。看到倒車燈亮就停下，等車倒出去；從停車格後面經過時快速通過，別停在車尾。"
