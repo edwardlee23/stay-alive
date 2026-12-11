@@ -116,7 +116,7 @@ crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型測試：遊戲會顯示的字都要在子集字型裡、子集只含 charset.txt、不用保留名稱
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
-scripts/check-web-size.sh       網頁版 wasm 大小（原始與 gzip）預算檢查，pages.yml 建置後執行
+scripts/check-web-size.sh       網頁版 wasm 大小（原始與 gzip）預算檢查，pages.yml 建置後與 ci.yml 的 check job（改到依賴、Rust 版本或網頁建置腳本時）執行
 scripts/subset-font.py          產生字集 charset.txt 與子集字型 stay-alive-pixel.ttf（uv run，fonttools）
 scripts/measure-fps.js          網頁版 FPS 量測（Playwright 的 page 函式）
 assets/levels/01-right-turn.ron

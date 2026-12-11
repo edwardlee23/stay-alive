@@ -63,7 +63,8 @@ fn game_texts() -> Vec<String> {
 }
 
 /// Rust 原始碼裡字串與字元字面值中的非 ASCII 字元（`\u{…}` 跳脫會解碼）。跳過註解，
-/// 也跳過 `#[cfg(test)]` 標記的那一個項目（到它的 `;` 或配對的 `}` 為止），之後的程式碼照收。
+/// 也跳過 `#[cfg(test)]` 標記的那一個項目（到它的 `;` 或配對的 `}` 為止），之後的程式碼照收；
+/// 標在 match arm、欄位或 variant 上的 `#[cfg(test)]` 不跳過（寧可多收字）。
 /// 程式裡直接組出的畫面文字（例如全形空白分隔的標題）不在 ui_strings，靠這裡收進字集。
 fn literal_chars(src: &str) -> BTreeSet<char> {
     let cs: Vec<char> = src.chars().collect();
@@ -83,9 +84,12 @@ fn literal_chars(src: &str) -> BTreeSet<char> {
         let c = cs[i];
         let next = cs.get(i + 1).copied();
         if cs[i..].starts_with(&attr) {
-            skipping = true;
-            depth = 0;
             i += attr.len();
+            // 只跳過項目（mod、fn 等）；標在 match arm、欄位或 variant 上的不跳，免得一路跳到外層的 }。
+            if !skipping && item_follows(&cs, i) {
+                skipping = true;
+                depth = 0;
+            }
         } else if c == '/' && next == Some('/') {
             while i < cs.len() && cs[i] != '\n' {
                 i += 1;
@@ -162,6 +166,42 @@ fn literal_chars(src: &str) -> BTreeSet<char> {
         }
     }
     out
+}
+
+/// cs[i..] 略過空白與其他 `#[...]` 屬性後，是不是以項目關鍵字開頭。
+fn item_follows(cs: &[char], mut i: usize) -> bool {
+    const ITEM_KEYWORDS: [&str; 14] = [
+        "mod", "fn", "use", "impl", "const", "static", "struct", "enum", "pub", "trait", "type",
+        "unsafe", "async", "extern",
+    ];
+    loop {
+        while cs.get(i).is_some_and(|c| c.is_whitespace()) {
+            i += 1;
+        }
+        if cs.get(i) == Some(&'#') && cs.get(i + 1) == Some(&'[') {
+            let mut depth = 0usize;
+            while let Some(&c) = cs.get(i) {
+                i += 1;
+                match c {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    let word: String = cs[i.min(cs.len())..]
+        .iter()
+        .take_while(|c| c.is_alphanumeric() || **c == '_')
+        .collect();
+    ITEM_KEYWORDS.contains(&word.as_str())
 }
 
 /// cs[i] 是反斜線：回傳跳脫代表的字元（`\u{…}` 解碼）與跳脫之後的位置。
@@ -276,6 +316,14 @@ fn literal_chars_skips_only_the_test_item() {
 mod tests { fn t() { let s = "}"; let c = '{'; "略過" } }
 fn b() { "後" }"#;
     assert_eq!(literal_chars(src), BTreeSet::from(['前', '後']));
+}
+
+#[test]
+fn literal_chars_keeps_text_after_test_only_match_arm() {
+    let src = r#"fn f(x: K) -> &'static str { match x { #[cfg(test)] K::A => "略", K::B => "字" } }
+#[cfg(test)] #[allow(dead_code)] fn t() { "測" }
+fn g() { "後" }"#;
+    assert_eq!(literal_chars(src), BTreeSet::from(['略', '字', '後']));
 }
 
 #[test]
