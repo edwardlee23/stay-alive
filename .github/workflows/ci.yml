@@ -28,6 +28,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # PR 時 HEAD 是合併 commit，第一個 parent 是 base；多抓一層才比得出 PR 改了哪些檔案。
+          fetch-depth: 2
       - name: 安裝 Bevy 的 Linux 系統依賴
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       # 依 rust-toolchain.toml 安裝釘住的版本、元件與 wasm target。
@@ -37,3 +39,29 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo check -p stay-alive --target wasm32-unknown-unknown
+      # 授權允許清單：PR 改到 Cargo.lock、Cargo.toml、crates/*/Cargo.toml、about.toml 或 about.hbs
+      # 才跑（Cargo.toml 改 features 或本專案 crate 的 license 時 Cargo.lock 不一定變），與 release.yml 同一個
+      # cargo-about 指令，兩個發佈平台各一次、輸出丟掉。Dependabot 的 PR 只等這個 job 就自動合併，
+      # 所以新依賴帶進不在清單的授權時在這裡失敗，不必等打 tag。沒改到就跳過，不拉長一般 CI。
+      - name: 判斷 PR 是否改到依賴或授權設定
+        id: license-diff
+        if: github.event_name == 'pull_request'
+        run: |
+          # 比不出來（exit 128）也當成有改，寧可多跑一次。
+          if git diff --quiet HEAD^1 HEAD -- Cargo.lock Cargo.toml 'crates/*/Cargo.toml' about.toml about.hbs; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      # 不另設快取，視為每次都要編譯 cargo-about（約數分鐘）；只在 PR 改到依賴或授權設定時發生。
+      - name: 安裝 cargo-about
+        if: steps.license-diff.outputs.changed == 'true'
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - name: 檢查第三方授權都在允許清單
+        if: steps.license-diff.outputs.changed == 'true'
+        run: |
+          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            echo "::group::$target"
+            cargo about generate -m crates/game/Cargo.toml --locked --fail --target "$target" -o /dev/null about.hbs
+            echo "::endgroup::"
+          done
