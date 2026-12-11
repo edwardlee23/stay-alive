@@ -8,11 +8,11 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
-    AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
-    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
-    SimWorld, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons, TouchState, VehicleTag,
-    about_pages, camera_plugin, input_plugin, screens_plugin, touch_ui_plugin, vehicles_plugin,
-    yaw_to_rotation,
+    AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
+    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, RampBand, Round, SaveStore,
+    SimPlugin, SimWorld, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons, TouchState,
+    VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin, screens_plugin,
+    touch_ui_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -394,6 +394,42 @@ fn scene_app_with(level: Option<usize>, store: SaveStore) -> App {
     }
     app.update();
     app
+}
+
+/// 同 story_app，另有第一人稱鏡頭（鏡頭外掛要在第一次 update 前加，開機時才會產生鏡頭）。
+fn story_camera_app() -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Font>()
+        .init_asset::<WorldAsset>()
+        .add_plugins((SimPlugin, LevelScenePlugin, camera_plugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    app.update();
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    app
+}
+
+/// 輪椅的手（鏡頭底下的子實體）現在的可見性與零件數。
+fn hands(app: &mut App) -> (Visibility, usize) {
+    let w = app.world_mut();
+    let (v, children) = w
+        .query_filtered::<(&Visibility, Option<&Children>), With<WheelchairHands>>()
+        .single(w)
+        .expect("鏡頭底下要有一組輪椅的手");
+    (*v, children.map_or(0, |c| c.len()))
 }
 
 fn scoped_count(app: &mut App) -> usize {
@@ -941,7 +977,12 @@ fn story_app() -> App {
     app
 }
 
-const CHAPTER_KEYS: [KeyCode; 3] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
+const CHAPTER_KEYS: [KeyCode; 4] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+];
 
 /// 標題按 T 進選章、按數字鍵選第 n 章（0 起算）看開場、Enter 開始走第 1 段。
 fn start_chapter(app: &mut App, n: usize) {
@@ -980,7 +1021,7 @@ fn title_t_opens_story_select() {
     assert_eq!(state(&app), AppState::StorySelect);
     let story = load_story().unwrap();
     assert!(has_text(&mut app, "劇情模式"));
-    assert!(has_text(&mut app, "1–3 選章　　Esc 回標題"));
+    assert!(has_text(&mut app, "1–4 選章　　Esc 回標題"));
     for c in &story.chapters {
         assert!(has_text(&mut app, &c.title), "{:?}", all_texts(&mut app));
         assert!(has_text(&mut app, c.role.name()));
@@ -1024,7 +1065,7 @@ fn story_chapter_uses_role_profile() {
 
 #[test]
 fn story_phone_only_for_student() {
-    for n in 0..3 {
+    for n in 0..4 {
         let mut app = story_app();
         start_chapter(&mut app, n);
         let rang = phone_rings_within(&app, 13.0);
@@ -2316,6 +2357,110 @@ fn scooter_model_matches_parts() {
     assert!(checked > 10, "只檢查到 {checked} 次機車");
 }
 
+// ---- 輪椅使用者（#55） ----
+
+/// 輪椅章節：用輪椅的身體走 03-arcade，鏡頭降到坐姿眼高，畫面下緣有輪椅的手；
+/// 其他章節照常站著，看不到手。
+#[test]
+fn wheelchair_chapter_sits_lower_and_shows_hands() {
+    let story = load_story().unwrap();
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    let mut app = story_camera_app();
+    start_chapter(&mut app, n);
+    assert_eq!(level_id(&app), "03-arcade");
+    assert_eq!(profile_of(&app), tuple(Profile::WHEELCHAIR));
+    app.update();
+    let y = camera_transform(&mut app).translation.y;
+    assert!(
+        (y - Profile::WHEELCHAIR.eye_height).abs() < 1e-4,
+        "坐姿眼高：{y}"
+    );
+    let (v, parts) = hands(&mut app);
+    assert_ne!(v, Visibility::Hidden, "輪椅章節要看得到手");
+    assert!(parts >= 4, "兩段手輪圈加兩隻手，只有 {parts} 個零件");
+    let titles = hud_titles(&mut app).join("\n");
+    assert!(titles.contains("輪椅使用者"), "{titles}");
+
+    let mut app = story_camera_app();
+    start_chapter(&mut app, 0);
+    app.update();
+    let y = camera_transform(&mut app).translation.y;
+    assert!((y - 1.6).abs() < 1e-4, "長輩站著：{y}");
+    assert_eq!(
+        hands(&mut app).0,
+        Visibility::Hidden,
+        "站著的角色看不到輪椅的手"
+    );
+}
+
+/// 輪椅的手只在遊玩（含暫停）時看得到：被撞進死亡畫面就收起來，回標題也看不到。
+#[test]
+fn wheelchair_hands_hidden_when_dead_and_on_title() {
+    let mut app = story_camera_app();
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "開機的標題畫面");
+    let story = load_story().unwrap();
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    start_chapter(&mut app, n);
+    app.update();
+    assert_ne!(hands(&mut app).0, Visibility::Hidden, "遊玩中");
+    // 站到北上內側車道（x 16.5）中央等車撞。
+    for _ in 0..(120.0 / DT) as usize {
+        if state(&app) != AppState::Playing {
+            break;
+        }
+        app.world_mut().resource_mut::<SimWorld>().0.ped.pos = V2::new(16.5, 20.0);
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Dead);
+    app.update();
+    assert!(
+        app.world().resource::<SimWorld>().0.ped.profile.needs_ramp,
+        "死亡畫面仍是輪椅的世界"
+    );
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "死亡畫面");
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "回到標題");
+}
+
+/// 斜坡畫成黃色警示帶：每個斜坡一個 RampBand。
+#[test]
+fn ramps_are_drawn() {
+    for i in [2, 5] {
+        let lv = load_level_at(i).unwrap();
+        assert!(!lv.ramps.is_empty(), "{} 有斜坡", lv.id);
+        let mut app = scene_app_at(Some(i));
+        let n = app
+            .world_mut()
+            .query_filtered::<Entity, With<RampBand>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(n, lv.ramps.len(), "{}", lv.id);
+    }
+}
+
+/// 關卡的高低差（路緣石）畫在場景裡：每一段一個 CurbStone。
+#[test]
+fn curbs_are_drawn() {
+    let lv = load_level_at(2).unwrap();
+    assert!(!lv.curbs.is_empty(), "第 3 關有高低差");
+    let mut app = scene_app_at(Some(2));
+    let n = app
+        .world_mut()
+        .query_filtered::<Entity, With<CurbStone>>()
+        .iter(app.world())
+        .count();
+    assert_eq!(n, lv.curbs.len());
+}
+
 // ── 觸控（網頁版的手機與平板）──────────────────────────────
 
 /// 有 Bevy InputPlugin 的無頭 App：鍵盤狀態每幀由 InputPlugin 清掉，觸控按鈕送出的按鍵跟真的視窗一樣。
@@ -2790,4 +2935,36 @@ fn coarse_pointer_keeps_touch_on_mouse_events() {
     mouse_motion(&mut app, Vec2::new(5.0, 0.0));
     app.update();
     assert!(app.world().resource::<TouchState>().active);
+}
+
+/// 選章畫面的觸控按鈕依章數產生：每章一顆數字鍵，點第 4 顆開輪椅使用者那一章。
+#[test]
+fn touch_story_select_has_button_per_chapter() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::KeyT);
+    assert_eq!(state(&app), AppState::StorySelect);
+    let story = load_story().unwrap();
+    let keys = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+    ];
+    let buttons = app.world().resource::<TouchButtons>().0.clone();
+    for (i, k) in keys.iter().enumerate() {
+        let has = buttons.iter().any(|b| b.key == *k);
+        assert_eq!(has, i < story.chapters.len(), "{k:?}：{buttons:?}");
+    }
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    tap(&mut app, keys[n]);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(mode(&app), GameMode::Story { chapter: n, leg: 0 });
+    assert!(app.world().resource::<SimWorld>().0.ped.profile.needs_ramp);
 }

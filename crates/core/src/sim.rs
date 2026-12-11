@@ -76,7 +76,7 @@ pub struct World {
     pub ped: Pedestrian,
     pub vehicles: Vec<Vehicle>,
     pub outcome: Outcome,
-    /// 行人走不過去的範圍（blocked 加道具），開局算一次。
+    /// 行人走不過去的範圍（blocked 加道具，輪椅再加高低差），開局算一次。
     walk_blocked: Vec<Rect>,
     /// 擋視線的範圍（occluders 加攤販），開局算一次。
     sight_blocked: Vec<Rect>,
@@ -124,7 +124,7 @@ impl World {
             })
             .collect();
         let ped = Pedestrian::new(level.start, level.start_yaw, profile);
-        let walk_blocked = level.walk_blocked();
+        let walk_blocked = level.walk_blocked_for(&profile);
         let sight_blocked = level.sight_blocked();
         let mut world = World {
             level,
@@ -426,6 +426,8 @@ mod tests {
             warm_up: 0.0,
             start_yaw: 0.0,
             ped_signal_posts: vec![],
+            curbs: vec![],
+            ramps: vec![],
         }
     }
 
@@ -1041,6 +1043,28 @@ mod tests {
         w.advance(3.5 * DT, &input);
         let turned = crate::geom::angle_diff(w.ped.yaw, before);
         assert!((turned + 3.0 * max_step).abs() < 1e-5, "轉了 {turned}");
+    }
+
+    // ---- 高低差 ----
+
+    /// 往東走 3 秒，路上 x 12.0–12.15 有一道高低差：輪椅被擋在前面，成年人照走過去。
+    #[test]
+    fn curb_stops_wheelchair_only() {
+        let walk = |profile: Profile| {
+            let mut lv = level(vec![], far_goal());
+            lv.curbs = vec![rect(12.0, 0.0, 12.15, 40.0)];
+            let mut w = World::new(lv, profile);
+            for _ in 0..secs(3.0) {
+                w.step(&FWD);
+            }
+            w.ped.pos.x
+        };
+        assert!(walk(Profile::ADULT) > 13.0, "成年人跨得過路緣");
+        let x = walk(Profile::WHEELCHAIR);
+        assert!(
+            x <= 12.0 - Profile::WHEELCHAIR.radius + 1e-4,
+            "輪椅應被高低差擋下：x = {x}"
+        );
     }
 
     // ---- 手機分心 ----
