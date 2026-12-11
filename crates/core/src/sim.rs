@@ -318,9 +318,10 @@ impl World {
     /// | 人行道／車道   | 清掉            | 清掉           | 清掉                           |
     ///
     /// 之後的「島」：安全島是「轉移後有沒有記錄」，其他位置都是否。
-    /// 例外（起點路緣，比上表優先）：在斑馬線／容許帶、燈號紅，而行人還在起點路緣（start_curb：最後站過的
-    /// 人行道或安全島）的 ROAD_TOLERANCE 內，記錄清掉、不扣分：只把腳尖踩上斑馬線等著，還沒出發。
-    /// 紅燈時離開這 1 公尺才依「前＝無」記成紅燈出發並扣分；退回人行道則沒有穿越、不扣分。
+    /// 例外（起點路緣，比上表優先）：在斑馬線／容許帶、燈號紅（或前＝無、燈號閃），而行人還在起點路緣
+    /// （start_curb：最後站過的人行道或安全島）的 ROAD_TOLERANCE 內，記錄清掉、不扣分：只把腳尖踩上斑馬線
+    /// 等著，還沒出發。紅燈或閃綠燈時離開這 1 公尺才依「前＝無」記成紅燈出發並扣分；等到下一輪恆亮綠燈
+    /// 才走是綠燈出發；退回人行道則沒有穿越、不扣分。前＝有的閃綠燈（綠燈出發、從島上接著走）照上表。
     /// 過了起點路緣才轉紅的不受影響（仍是綠燈出發、走不完是綠燈秒數過短）。
     /// 離開斑馬線超過 ROAD_TOLERANCE（走到車道或人行道）記錄就清掉，回來時算另一次穿越。
     /// 閃綠燈時還沒進入斑馬線的人不該再進入，所以從無記錄踏上時，閃綠燈當成紅燈出發；
@@ -357,14 +358,20 @@ impl World {
         let light = self.ped_light();
         match place {
             Place::Crossing => {
-                // 紅燈時還在起點路緣 ROAD_TOLERANCE 內：只是腳尖踩上去等，還沒出發；
-                // 清掉記錄、不扣分，離開這 1 公尺時再依當時燈號記錄（紅燈就扣）。
+                // 紅燈（或從無記錄、閃綠燈）時還在起點路緣 ROAD_TOLERANCE 內：只是腳尖踩上去等，還沒出發；
+                // 清掉記錄、不扣分，離開這 1 公尺時再依當時燈號記錄（紅燈或閃綠燈就扣）。
+                // 從島上同一個綠燈週期接著走（前＝有）的閃綠燈不在此列，照上表沿用。
                 let at_start_curb = self
                     .start_curb
                     .and_then(|i| lv.sidewalks.get(i))
                     .is_some_and(|s| s.expand(ROAD_TOLERANCE).contains(pos));
                 self.crossing_on_green = match (before, self.from_island) {
-                    _ if light == PedLight::Red && at_start_curb => None,
+                    _ if at_start_curb
+                        && (light == PedLight::Red
+                            || (light == PedLight::Flashing && before.is_none())) =>
+                    {
+                        None
+                    }
                     (None, _) => Some(light == PedLight::Green),
                     (Some(prev), true) => Some(match light {
                         PedLight::Green => true,
@@ -861,8 +868,9 @@ mod tests {
 
     #[test]
     fn waiting_on_island_through_red_then_flashing_is_red_start() {
-        // 在島上等過整個紅燈，到下一輪閃綠燈（63–66 秒）才走：不是同一個綠燈週期，算紅燈出發、扣分。
-        let w = island_walk(&[(20.0, 0.0), (21.5, 64.0)]);
+        // 在島上等過整個紅燈，到下一輪閃綠燈（63–66 秒）才走出島的 1 公尺（x 22.1）：
+        // 不是同一個綠燈週期，算紅燈出發、扣分。
+        let w = island_walk(&[(20.0, 0.0), (22.1, 64.0)]);
         assert!(w.level().crosswalks[1].contains(w.ped.pos));
         assert_eq!(w.crossing_on_green, Some(false));
         assert_eq!(w.score().red_light, 1);
@@ -1044,6 +1052,22 @@ mod tests {
             ),
             (V2::new(15.5, 10.0), PedLight::Red, Some(0), None, None, 0),
             (
+                V2::new(15.5, 10.0),
+                PedLight::Flashing,
+                Some(0),
+                None,
+                None,
+                0,
+            ),
+            (
+                V2::new(16.5, 10.0),
+                PedLight::Flashing,
+                Some(0),
+                None,
+                Some(false),
+                1,
+            ),
+            (
                 V2::new(21.5, 10.0),
                 PedLight::Red,
                 Some(1),
@@ -1168,6 +1192,35 @@ mod tests {
         assert_eq!(w.ped_light(), PedLight::Red);
         assert_eq!(w.crossing_on_green, None);
         assert_eq!(w.score().red_light, 0);
+    }
+
+    #[test]
+    fn toe_on_during_flashing_then_next_green_does_not_count() {
+        // 閃綠燈（3–6 秒）時只把腳尖踩上斑馬線（x 15.2），等到下一輪恆亮綠燈（60 秒起）才走：
+        // 閃綠燈時沒有出發，綠燈才出發，不扣等綠燈的分。
+        let mut w = World::new(island_level(), Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        walk_legs(
+            &mut w,
+            &[
+                (0.0, &|p: V2| p.x >= 15.2, 4.0),
+                (0.0, &|p: V2| p.x >= 17.0, 60.5),
+            ],
+        );
+        assert_eq!(w.ped_light(), PedLight::Green);
+        assert_eq!(w.crossing_on_green, Some(true));
+        assert_eq!(w.score().red_light, 0);
+    }
+
+    #[test]
+    fn walking_past_start_curb_during_flashing_counts_once() {
+        // 閃綠燈時從人行道走出起點路緣的 1 公尺（x 16.5）：閃綠燈才出發，扣一次等綠燈的分。
+        let mut w = World::new(island_level(), Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        walk_legs(&mut w, &[(0.0, &|p: V2| p.x >= 16.5, 4.0)]);
+        assert_eq!(w.ped_light(), PedLight::Flashing);
+        assert_eq!(w.crossing_on_green, Some(false));
+        assert_eq!(w.score().red_light, 1);
     }
 
     #[test]
