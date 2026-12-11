@@ -50,7 +50,18 @@ fn every_death_kind_has_copy() {
         let lv = load_level_at(i).unwrap();
         // 有行人號誌的關卡：綠燈踏上斑馬線、紅燈時被撞，死因是 ShortGreen，不看產生器。
         let short_green = lv.signal.ped_signal.then_some(DeathKind::ShortGreen);
-        for kind in lv.spawners.iter().map(|sp| sp.death).chain(short_green) {
+        // 倒完往前開的車撞到人用倒車路線的 drive_death。
+        let drive = lv
+            .spawners
+            .iter()
+            .filter_map(|sp| sp.reverse.as_ref().map(|r| r.drive_death));
+        for kind in lv
+            .spawners
+            .iter()
+            .map(|sp| sp.death)
+            .chain(drive)
+            .chain(short_green)
+        {
             let copy = book
                 .death(kind)
                 .unwrap_or_else(|| panic!("{}：{kind:?} 沒有死亡文案", lv.id));

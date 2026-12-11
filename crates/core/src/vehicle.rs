@@ -121,6 +121,8 @@ pub struct Vehicle {
     reverse_path: Vec<V2>,
     /// 倒完後接上路線的位置（沿路線的距離）。
     join: f32,
+    /// 倒完、接上路線往前開之後撞到人的死因（倒車時用 death）。
+    drive_death: DeathKind,
     /// 後軸點（地面座標）。只有有軸距的車（Some）會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
     /// 轉彎時因此切到彎道內側。沒有軸距的車是 None。用 `rear()` 讀、`set_s()` 改位置。
     rear: Option<V2>,
@@ -143,6 +145,7 @@ impl Vehicle {
             phase: Phase::Driving,
             reverse_path: Vec::new(),
             join: 0.0,
+            drive_death: sp.death,
             rear: None,
         };
         v.reset_rear();
@@ -156,6 +159,7 @@ impl Vehicle {
         if let Some(rev) = &sp.reverse {
             v.reverse_path = rev.path.clone();
             v.join = rev.join;
+            v.drive_death = rev.drive_death;
             v.s = route_len(&rev.path);
             v.speed = 0.0;
             v.phase = Phase::Parked { wait };
@@ -449,8 +453,9 @@ impl Vehicle {
                 }
                 self.s -= self.speed * dt;
                 if self.s <= 0.0 {
-                    // 倒完：接上路線，停著再往前開。
+                    // 倒完：接上路線，停著再往前開；之後撞到人不是倒車，死因換成 drive_death。
                     self.phase = Phase::Driving;
+                    self.death = self.drive_death;
                     self.s = self.join;
                     self.speed = 0.0;
                     self.braking = false;
@@ -985,7 +990,11 @@ mod tests {
             signal_group: 0,
             stop_line: 1000.0,
             death: DeathKind::Reversing,
-            reverse: Some(crate::level::Reverse { path, join }),
+            reverse: Some(crate::level::Reverse {
+                path,
+                join,
+                drive_death: DeathKind::NoSidewalk,
+            }),
         }
     }
 

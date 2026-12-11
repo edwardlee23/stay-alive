@@ -131,6 +131,8 @@ pub struct Reverse {
     pub path: Vec<V2>,
     /// 接點沿路線的距離（公尺）：倒完後從這裡往前開。
     pub join: f32,
+    /// 倒完、往前開之後撞到人的死因（倒車時撞到人用產生器的 death）。
+    pub drive_death: DeathKind,
 }
 
 /// 道具種類：路上的違停機車、攤販、雜物與違停廂型車。
@@ -908,7 +910,7 @@ mod tests {
     /// 倒車路線：第一點要在路線的接點上、方向相同；大客車不倒車。
     #[test]
     fn reverse_path_is_validated() {
-        let ok = "death: right_turn_no_yield,\n        reverse: Some((path: [(x: 4.0, y: 0.0), (x: 6.0, y: 0.0), (x: 6.0, y: 5.0)], join: 4.0)),";
+        let ok = "death: right_turn_no_yield,\n        reverse: Some((path: [(x: 4.0, y: 0.0), (x: 6.0, y: 0.0), (x: 6.0, y: 5.0)], join: 4.0, drive_death: no_sidewalk)),";
         let t = text(0.5, 0, ROUTE2).replace("death: right_turn_no_yield,", ok);
         let lv = load_level(&t).expect("應該能載入");
         assert_eq!(lv.spawners[0].reverse.as_ref().unwrap().join, 4.0);
@@ -919,16 +921,16 @@ mod tests {
         );
         for bad in [
             // 第一點不在接點上
-            "reverse: Some((path: [(x: 5.0, y: 0.0), (x: 6.0, y: 0.0)], join: 4.0)),",
+            "reverse: Some((path: [(x: 5.0, y: 0.0), (x: 6.0, y: 0.0)], join: 4.0, drive_death: no_sidewalk)),",
             // 方向和路線相反
-            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 2.0, y: 0.0)], join: 4.0)),",
+            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 2.0, y: 0.0)], join: 4.0, drive_death: no_sidewalk)),",
             // 接點超出路線
-            "reverse: Some((path: [(x: 40.0, y: 0.0), (x: 42.0, y: 0.0)], join: 40.0)),",
+            "reverse: Some((path: [(x: 40.0, y: 0.0), (x: 42.0, y: 0.0)], join: 40.0, drive_death: no_sidewalk)),",
             // 只有一點
-            "reverse: Some((path: [(x: 4.0, y: 0.0)], join: 4.0)),",
+            "reverse: Some((path: [(x: 4.0, y: 0.0)], join: 4.0, drive_death: no_sidewalk)),",
             // 倒車路線超出接點太多（8 公尺加半車寬 0.9 > REVERSE_AHEAD）：
             // sim 判斷能不能倒車只看接點前 REVERSE_AHEAD 內的來車，超出的部分會被沒看到的車撞上
-            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 12.0, y: 0.0), (x: 12.0, y: 5.0)], join: 4.0)),",
+            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 12.0, y: 0.0), (x: 12.0, y: 5.0)], join: 4.0, drive_death: no_sidewalk)),",
         ] {
             let t = text(0.5, 0, ROUTE2).replace(
                 "death: right_turn_no_yield,",

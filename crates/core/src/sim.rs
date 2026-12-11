@@ -1320,6 +1320,30 @@ mod tests {
         }
     }
 
+    /// 倒完車往前開的車撞到走在車道上的行人，死因是倒車路線設定的 drive_death，不是倒車。
+    #[test]
+    fn car_driving_off_after_reversing_is_not_reversing_death() {
+        let lv = crate::level::load_level(crate::level::LEVEL9_RON).unwrap();
+        let mut deaths = 0;
+        for seed in 1..=20 {
+            let mut lv = lv.clone();
+            lv.seed = seed;
+            let mut w = World::new(lv, Profile::ADULT);
+            // 站在停車格東邊的車道上：倒車掃不到，只會被倒完往前開的車撞。
+            w.ped.pos = V2::new(33.0, 9.0);
+            for _ in 0..secs(120.0) {
+                if *w.step(&PedInput::default()) != Outcome::Running {
+                    break;
+                }
+            }
+            if let Outcome::Dead { kind, .. } = w.outcome {
+                assert_eq!(kind, DeathKind::NoSidewalk, "seed {seed}");
+                deaths += 1;
+            }
+        }
+        assert!(deaths > 0, "20 局都沒被往前開的車撞到");
+    }
+
     /// 停在格子裡（還沒亮倒車燈）的車只是走不過去的障礙：走進車尾會被擋住，不會死。
     #[test]
     fn walking_into_parked_car_does_not_kill() {
