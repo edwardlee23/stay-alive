@@ -1,14 +1,13 @@
-//! 3D 路口：道路、人行道、斑馬線、建築、騎樓、行人號誌桿與光線。都依 LevelDef 產生。
+//! 3D 路口：道路、人行道、斑馬線、建築、騎樓、道具、街景裝飾、行人號誌桿與光線。都依 LevelDef 產生。
 
 use crate::camera::{ground_to_world, yaw_to_rotation};
 use crate::levels::{LevelScoped, LoadedLevel};
+use crate::props::{self, Decor, PropAssets, decor, prop_parts};
 use crate::sim_plugin::SimWorld;
 use bevy::light::light_consts::lux;
 use bevy::prelude::*;
 use stay_alive_core::geom::{Rect, V2};
-use stay_alive_core::level::{
-    LevelDef, PILLAR, PropKind, SCENE_EXTEND, SIGNAL_POLE, extend_to_outside,
-};
+use stay_alive_core::level::{LevelDef, PILLAR, SCENE_EXTEND, SIGNAL_POLE, extend_to_outside};
 use stay_alive_core::signal::PedLight;
 
 /// 地圖邊緣的建築與人行道往外延伸多遠（公尺），讓路看起來繼續延伸。延伸的部分只是畫面；
@@ -24,14 +23,66 @@ const BUILDING_CELL: f32 = 7.0;
 const ARCADE_HEIGHT: f32 = 3.4;
 
 /// Kenney City Kit (Commercial) 的建築與模型的底面大小（x, z，模型單位）。
-const BUILDINGS: [(&str, f32, f32); 6] = [
-    ("building-a", 0.884, 0.94),
-    ("building-b", 0.97, 0.94),
-    ("building-d", 0.84, 0.9),
-    ("building-f", 0.84, 1.03),
-    ("building-g", 0.97, 0.922),
-    ("building-h", 0.884, 1.008),
+/// 第四欄是模型高度（模型單位，取自 .glb 的頂點範圍），頂樓加蓋放在它上面。
+const BUILDINGS: [(&str, f32, f32, f32); 6] = [
+    ("building-a", 0.884, 0.94, 1.293),
+    ("building-b", 0.97, 0.94, 1.293),
+    ("building-d", 0.84, 0.9, 1.293),
+    ("building-f", 0.84, 1.03, 1.693),
+    ("building-g", 0.97, 0.922, 1.693),
+    ("building-h", 0.884, 1.008, 1.293),
 ];
+
+/// 一格建築模型：哪個模型、地面中心、格子大小、縮放與屋頂高度（公尺）。
+struct BuildingCell {
+    name: &'static str,
+    center: V2,
+    size: V2,
+    scale: Vec3,
+    roof: f32,
+}
+
+/// blocked（往地圖外延伸後）切成約 BUILDING_CELL 見方的格子，每格放一棟模型。
+fn building_cells(lv: &LevelDef) -> Vec<BuildingCell> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    for b in lv.blocked.iter().map(|b| extend_to_outside(b, lv.size)) {
+        let d = b.max - b.min;
+        let (nx, ny) = (
+            (d.x / BUILDING_CELL).ceil().max(1.0),
+            (d.y / BUILDING_CELL).ceil().max(1.0),
+        );
+        let (cw, ch) = (d.x / nx, d.y / ny);
+        for i in 0..nx as usize {
+            for j in 0..ny as usize {
+                let (name, mx, mz, my) = BUILDINGS[(k * 7 + j * 3) % BUILDINGS.len()];
+                k += 1;
+                let center = V2::new(
+                    b.min.x + cw * (i as f32 + 0.5),
+                    b.min.y + ch * (j as f32 + 0.5),
+                );
+                let (sx, sz) = (cw / mx, ch / mz);
+                let sy = (sx + sz) / 2.0 * 1.2;
+                out.push(BuildingCell {
+                    name,
+                    center,
+                    size: V2::new(cw, ch),
+                    scale: Vec3::new(sx, sy, sz),
+                    roof: my * sy,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// 每格建築的（地面中心、格子大小、屋頂高度），給頂樓加蓋用。
+pub(crate) fn building_roofs(lv: &LevelDef) -> Vec<(V2, V2, f32)> {
+    building_cells(lv)
+        .into_iter()
+        .map(|c| (c.center, c.size, c.roof))
+        .collect()
+}
 
 pub(crate) fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.55, 0.75, 0.95)))
@@ -82,6 +133,7 @@ fn median_lines(island: &Rect, size: V2) -> Vec<Rect> {
 
 /// 關卡場景：開始時與換關時（LoadedLevel 改變）依目前關卡產生。舊的實體由開新一局時移除。
 pub(crate) fn level_plugin(app: &mut App) {
+    props::init(app);
     app.add_systems(
         Update,
         (spawn_world, spawn_signals).run_if(resource_changed::<LoadedLevel>),
@@ -106,6 +158,7 @@ fn spawn_world(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<AssetServer>,
+    shared: Res<PropAssets>,
     world: Res<SimWorld>,
 ) {
     let lv: &LevelDef = world.0.level();
@@ -208,13 +261,7 @@ fn spawn_world(
     }
 
     // 建築：blocked 範圍先放一個實心方塊（模型之間的縫不會透出後面的車），再鋪 Kenney 模型。
-    let blocked: Vec<Rect> = lv
-        .blocked
-        .iter()
-        .map(|b| extend_to_outside(b, lv.size))
-        .collect();
-    let mut k = 0;
-    for b in &blocked {
+    for b in lv.blocked.iter().map(|b| extend_to_outside(b, lv.size)) {
         let (shape, t) = rect_box(&b.expand(-0.3), 0.0, 9.0);
         commands.spawn((
             LevelScoped,
@@ -222,71 +269,26 @@ fn spawn_world(
             MeshMaterial3d(wall.clone()),
             t,
         ));
-        let d = b.max - b.min;
-        let (nx, ny) = (
-            (d.x / BUILDING_CELL).ceil().max(1.0),
-            (d.y / BUILDING_CELL).ceil().max(1.0),
-        );
-        let (cw, ch) = (d.x / nx, d.y / ny);
-        for i in 0..nx as usize {
-            for j in 0..ny as usize {
-                let (name, mx, mz) = BUILDINGS[(k * 7 + j * 3) % BUILDINGS.len()];
-                k += 1;
-                let center = V2::new(
-                    b.min.x + cw * (i as f32 + 0.5),
-                    b.min.y + ch * (j as f32 + 0.5),
-                );
-                let (sx, sz) = (cw / mx, ch / mz);
-                let sy = (sx + sz) / 2.0 * 1.2;
-                commands.spawn((
-                    LevelScoped,
-                    WorldAssetRoot(
-                        assets.load(
-                            GltfAssetLabel::Scene(0).from_asset(format!(
-                                "models/kenney/city-kit-commercial/{name}.glb"
-                            )),
-                        ),
-                    ),
-                    Transform::from_translation(ground_to_world(center, 0.0))
-                        .with_scale(Vec3::new(sx, sy, sz)),
-                ));
-            }
-        }
     }
-
-    // 道具：程式產生的方塊，不新增模型檔。
-    let mut prop_box = |commands: &mut Commands, r: &Rect, y0: f32, y1: f32, color: u32| {
-        let (shape, t) = rect_box(r, y0, y1);
+    for cell in building_cells(lv) {
         commands.spawn((
             LevelScoped,
-            Mesh3d(meshes.add(shape)),
-            MeshMaterial3d(mat(srgb_hex(color))),
-            t,
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!(
+                "models/kenney/city-kit-commercial/{}.glb",
+                cell.name
+            )))),
+            Transform::from_translation(ground_to_world(cell.center, 0.0)).with_scale(cell.scale),
         ));
-    };
-    for p in &lv.props {
-        let r = &p.rect;
-        match p.kind {
-            PropKind::ParkedScooter => {
-                prop_box(&mut commands, r, 0.0, 1.1, 0x3c3f44);
-                // 座墊：車身上面偏中間的一塊色塊。
-                let c = r.center();
-                let half = (r.max - r.min) * 0.3;
-                let seat = Rect {
-                    min: c - half,
-                    max: c + half,
-                };
-                prop_box(&mut commands, &seat, 1.1, 1.25, 0x7a2e2e);
-            }
-            PropKind::Stall => {
-                // 0–2.2 m 整個範圍都實心，和判定的擋視線一致：
-                // 桌面（0–0.9 m）、堆滿貨品的貨架（0.9–2.0 m）、彩色棚子（2.0–2.2 m）。
-                prop_box(&mut commands, r, 0.0, 0.9, 0x8a6a3a);
-                prop_box(&mut commands, r, 0.9, 2.0, 0xc9a24a);
-                prop_box(&mut commands, r, 2.0, 2.2, 0xd8433a);
-            }
-            PropKind::Clutter => prop_box(&mut commands, r, 0.0, 0.6, 0xb08a54),
+    }
+
+    // 道具（違停機車、攤販、紙箱堆）與台灣街景裝飾：共用網格與材質的自製模型，只是畫面。
+    for (k, prop) in lv.props.iter().enumerate() {
+        for part in prop_parts(prop, k as u32) {
+            commands.spawn((LevelScoped, Decor, shared.bundle(&part)));
         }
+    }
+    for part in decor(lv, &building_roofs(lv)) {
+        commands.spawn((LevelScoped, Decor, shared.bundle(&part)));
     }
 
     // 騎樓：建築臨人行道的一側，柱子在路緣那一側，斑馬線前後不放柱子。

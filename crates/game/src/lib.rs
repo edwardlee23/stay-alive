@@ -7,6 +7,7 @@ pub mod endless;
 mod hud;
 mod input;
 pub mod levels;
+pub mod props;
 pub mod save;
 mod scene;
 mod screens;
@@ -28,6 +29,7 @@ pub use camera::{
 pub use endless::GameMode;
 pub use input::plugin as input_plugin;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
+pub use props::{Decor, Mat, Prim, PropAssets};
 pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
 pub use scene::PedSignalPost;
 pub use screens::plugin as screens_plugin;

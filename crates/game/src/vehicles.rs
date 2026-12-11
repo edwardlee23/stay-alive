@@ -1,6 +1,8 @@
 //! 車輛：每台 core Vehicle 對應一個實體，每幀依 obb() 的中心與角度更新位置；駕駛看見你時擋風玻璃上方浮出眼睛。
+//! 汽車用 Kenney 模型；機車（含騎士）與公車是 props 的自製模型。
 
 use crate::camera::{ground_to_world, yaw_to_rotation};
+use crate::props::{self, PropAssets, vehicle_parts};
 use crate::sim_plugin::{Round, SimStep, SimWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -24,21 +26,16 @@ struct EyeIcon;
 /// Kenney Car Kit 的車款：檔名、模型的寬（x）與長（z）。模型車頭朝 +Z。
 const CAR_MODELS: [(&str, f32, f32); 2] = [("sedan", 1.5, 2.55), ("taxi", 1.5, 2.75)];
 
+/// 汽車的 Kenney 模型與眼神接觸圖示；機車與公車是 props 的自製模型（共用網格與材質）。
 #[derive(Resource)]
 struct VehicleAssets {
     cars: Vec<Handle<WorldAsset>>,
     eye: Handle<Mesh>,
     eye_mat: Handle<StandardMaterial>,
-    scooter_body: Handle<Mesh>,
-    scooter_wheel: Handle<Mesh>,
-    rider: Handle<Mesh>,
-    helmet: Handle<Mesh>,
-    bus: Handle<Mesh>,
-    paint: [Handle<StandardMaterial>; 3],
-    dark: Handle<StandardMaterial>,
 }
 
 pub fn plugin(app: &mut App) {
+    props::init(app);
     app.add_systems(Startup, load_assets).add_systems(
         Update,
         (
@@ -71,17 +68,6 @@ fn load_assets(
             unlit: true,
             ..default()
         }),
-        scooter_body: meshes.add(Cuboid::new(0.45, 0.45, 1.5)),
-        scooter_wheel: meshes.add(Cylinder::new(0.25, 0.12)),
-        rider: meshes.add(Cuboid::new(0.42, 0.6, 0.3)),
-        helmet: meshes.add(Sphere::new(0.15)),
-        bus: meshes.add(Cuboid::new(2.5, 3.0, 12.0)),
-        paint: [
-            materials.add(Color::srgb(0.85, 0.85, 0.82)),
-            materials.add(Color::srgb(0.7, 0.12, 0.1)),
-            materials.add(Color::srgb(0.15, 0.3, 0.6)),
-        ],
-        dark: materials.add(Color::srgb(0.1, 0.1, 0.1)),
     });
 }
 
@@ -96,6 +82,7 @@ fn despawn_all(mut commands: Commands, vehicles: Query<Entity, With<VehicleTag>>
 fn spawn_vehicle(
     commands: &mut Commands,
     a: &VehicleAssets,
+    shared: &PropAssets,
     id: u64,
     kind: VehicleKind,
     t: Transform,
@@ -103,7 +90,6 @@ fn spawn_vehicle(
     let half = kind.half_extents();
     let (len, width) = (2.0 * half.x, 2.0 * half.y);
     let mut root = commands.spawn((VehicleTag(id), t, Visibility::default()));
-    let paint = a.paint[(id % 3) as usize].clone();
     // 眼睛的高度與前後位置（區域座標）。
     let eye_at = match kind {
         VehicleKind::Car => {
@@ -116,45 +102,17 @@ fn spawn_vehicle(
             ));
             Vec3::new(0.0, 1.95, -0.35 * half.x)
         }
-        VehicleKind::Scooter => {
+        VehicleKind::Scooter | VehicleKind::Bus => {
             root.with_children(|p| {
-                p.spawn((
-                    Mesh3d(a.scooter_body.clone()),
-                    MeshMaterial3d(paint.clone()),
-                    Transform::from_xyz(0.0, 0.5, 0.0),
-                ));
-                for z in [-0.65, 0.65] {
-                    p.spawn((
-                        Mesh3d(a.scooter_wheel.clone()),
-                        MeshMaterial3d(a.dark.clone()),
-                        Transform::from_xyz(0.0, 0.25, z)
-                            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-                    ));
+                for part in vehicle_parts(kind, id) {
+                    p.spawn(shared.bundle(&part));
                 }
-                p.spawn((
-                    Mesh3d(a.rider.clone()),
-                    MeshMaterial3d(a.dark.clone()),
-                    Transform::from_xyz(0.0, 1.05, 0.2),
-                ));
-                p.spawn((
-                    Mesh3d(a.helmet.clone()),
-                    MeshMaterial3d(paint.clone()),
-                    Transform::from_xyz(0.0, 1.5, 0.15),
-                ));
             });
-            Vec3::new(0.0, 1.9, 0.0)
-        }
-        VehicleKind::Bus => {
-            root.with_child((
-                Mesh3d(a.bus.clone()),
-                MeshMaterial3d(paint.clone()),
-                Transform::from_xyz(0.0, 1.6, 0.0).with_scale(Vec3::new(
-                    width / 2.5,
-                    1.0,
-                    len / 12.0,
-                )),
-            ));
-            Vec3::new(0.0, 3.4, -0.8 * half.x)
+            if kind == VehicleKind::Bus {
+                Vec3::new(0.0, 3.6, -0.8 * half.x)
+            } else {
+                Vec3::new(0.0, 2.0, 0.0)
+            }
         }
     };
     root.with_children(|p| {
@@ -179,10 +137,11 @@ fn sync_vehicles(
     mut commands: Commands,
     world: Res<SimWorld>,
     assets: Option<Res<VehicleAssets>>,
+    shared: Option<Res<PropAssets>>,
     mut vehicles: Query<(Entity, &VehicleTag, &mut Transform, &Children)>,
     mut eyes: Query<&mut Visibility, With<EyeIcon>>,
 ) {
-    let Some(assets) = assets else {
+    let (Some(assets), Some(shared)) = (assets, shared) else {
         return;
     };
     let w = &world.0;
@@ -220,7 +179,7 @@ fn sync_vehicles(
     }
     for (i, v) in w.vehicles.iter().enumerate() {
         if !seen.contains(&v.id) {
-            spawn_vehicle(&mut commands, &assets, v.id, v.kind, pose(i));
+            spawn_vehicle(&mut commands, &assets, &shared, v.id, v.kind, pose(i));
         }
     }
 }
