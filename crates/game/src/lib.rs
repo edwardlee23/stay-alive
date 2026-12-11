@@ -248,7 +248,8 @@ impl Plugin for GamePlugin {
 }
 
 /// 字型編進執行檔：原生與 wasm 走同一條路，不依賴執行時的 assets 目錄位置。
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
+/// 公開給測試用遊戲實際內嵌的字型估算字寬。
+pub const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
 
 #[cfg(test)]
 mod tests {

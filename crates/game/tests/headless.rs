@@ -497,7 +497,6 @@ fn old_unlocked_save_keeps_endless() {
     assert!(texts.iter().any(|t| t == HINT), "{texts:?}");
 }
 
-/// 選關畫面依版面數字估算的高度放得進設計解析度的 720 像素：目前全部關卡，
 /// 選關畫面放得進設計解析度的 720 像素高：在支援的最窄視窗比例下，依內嵌字型的實際字寬
 /// 估算每關標題與簡介折成幾行（中文逐字可斷、英數字連在一起不斷），目前全部關卡，
 /// 以及每關再多一行字（例如最佳分數）時都要放得下。Bevy 無頭測試不排版，這是依版面數字的估算。
@@ -505,12 +504,13 @@ fn old_unlocked_save_keeps_endless() {
 fn level_select_fits_screen() {
     use stay_alive::select_layout as sl;
     assert!(level_count() >= 9);
-    let face = ttf_parser::Face::parse(FONT, 0).expect("字型應該能解析");
+    // 用遊戲實際內嵌的字型（之後換成子集也跟著換）。
+    let face = ttf_parser::Face::parse(stay_alive::FONT, 0).expect("字型應該能解析");
     let em = face.units_per_em() as f32;
     let advance = |c: char, size: f32| {
         face.glyph_index(c)
             .and_then(|g| face.glyph_hor_advance(g))
-            .unwrap_or(0) as f32
+            .unwrap_or_else(|| panic!("遊戲字型沒有 {c:?} 的字形，無法估算字寬")) as f32
             * size
             / em
     };
@@ -1055,8 +1055,6 @@ fn story_app() -> App {
     app.update();
     app
 }
-
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
 
 const CHAPTER_KEYS: [KeyCode; 3] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
 
