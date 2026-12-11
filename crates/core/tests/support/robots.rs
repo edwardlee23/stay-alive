@@ -13,7 +13,7 @@ use stay_alive_core::level::{LevelDef, VehicleKind};
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
-use stay_alive_core::vehicle::{Phase, Vehicle, point_at, route_len};
+use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
 
 /// 難度標準（#9）：照該關安全提示玩的全知機器人，seed 1..=300 至少 99% 過關。
 pub const ROBOT_SEEDS: std::ops::RangeInclusive<u64> = 1..=300;
@@ -934,30 +934,31 @@ fn edge_route(lv: &LevelDef) -> Vec<(V2, bool)> {
     ]
 }
 
-/// 全知機器人規劃路段時往後模擬的上限（秒）。
-const PLAN_LIMIT: f32 = 40.0;
-/// 等候時多久重新模擬一次（步數）。
-const PLAN_EVERY: usize = 15;
-
-/// 第 8 關機器人：沿 edge_route 走。look 為 true 是全知機器人：在等候點複製世界、模擬照路線走到下一個等候點，
-/// 一路平安才出發（回頭看後方來車、等到空檔）；過斑馬線還要行人綠燈剩至少 12 秒。
+/// 第 8 關機器人：沿 edge_route 走。look 為 true 照安全提示玩、只看看得到的東西：
+/// 在起點回頭看路邊（貼著建築那條線上）的機車，等一台剛騎過去、後面也還沒有下一台，馬上出發；
+/// 過斑馬線看行人號誌，綠燈剩至少 MIN_GREEN_LEFT 秒才走。
 /// look 為 false 是粗心玩法：不看後方就沿路邊走，只在斑馬線等綠燈。
 pub struct EdgeWalker {
     points: Vec<(V2, bool)>,
     next: usize,
     look: bool,
-    tick: usize,
+    /// 路邊那條線：車身伸到這個 x 以東的車就是貼著路邊騎的。
+    edge_x: f32,
     /// 在等候點等了幾秒。
     pub waited: f32,
 }
 
+/// 路邊機車騎過行人多遠之內算「剛騎過去」（公尺，車尾到行人）。
+const JUST_PASSED: f32 = 8.0;
+
 impl EdgeWalker {
     pub fn new(lv: &LevelDef, look: bool) -> EdgeWalker {
+        let points = edge_route(lv);
         EdgeWalker {
-            points: edge_route(lv),
+            edge_x: points[1].0.x - Profile::ADULT.radius - 0.3,
+            points,
             next: 0,
             look,
-            tick: 0,
             waited: 0.0,
         }
     }
@@ -976,46 +977,38 @@ impl EdgeWalker {
         })
     }
 
-    /// 從等候點 self.next 出發、照路線走到下一個等候點（或過關）會不會平安。
-    fn safe_to_go(&self, w: &World) -> bool {
-        let mut sim = w.clone();
-        let mut bot = EdgeWalker {
-            points: self.points.clone(),
-            next: self.next + 1,
-            look: false,
-            tick: 0,
-            waited: 0.0,
-        };
-        for _ in 0..steps(PLAN_LIMIT) {
-            let Some(input) = bot.walk(&sim) else {
-                return true;
-            };
-            match sim.step(&input) {
-                Outcome::Running => {}
-                Outcome::Cleared { .. } => return true,
-                Outcome::Dead { .. } => return false,
+    /// 回頭看路邊：有一台貼著路邊騎的車剛騎過去（車尾在前方 JUST_PASSED 公尺內），後面也沒有下一台。
+    fn edge_just_cleared(&self, w: &World) -> bool {
+        let y = w.ped.pos.y;
+        let mut passed = false;
+        for v in &w.vehicles {
+            let body = v.obb();
+            let east = body.corners().iter().map(|c| c.x).fold(f32::MIN, f32::max);
+            if east < self.edge_x {
+                continue;
             }
+            let back = body.corners().iter().map(|c| c.y).fold(f32::MAX, f32::min);
+            if back <= y {
+                return false;
+            }
+            passed |= back - y < JUST_PASSED;
         }
-        false
+        passed
     }
 
     pub fn input(&mut self, w: &World) -> PedInput {
         if let Some(input) = self.walk(w) {
             return input;
         }
-        // 在等候點：過斑馬線（不是起點）要綠燈剩夠久。
-        let crossing = self.next > 0;
-        let green_enough = w.ped_light() == PedLight::Green
-            && w.ped_remaining().is_some_and(|r| r >= MIN_GREEN_LEFT);
-        let mut go = !crossing || green_enough;
-        if go && self.look {
-            // 每 PLAN_EVERY 步重新模擬一次，其餘時間照上次的結論等。
-            go = self.tick.is_multiple_of(PLAN_EVERY) && self.safe_to_go(w);
-            self.tick += 1;
-        }
+        // 在等候點：起點要等路邊機車剛過；過斑馬線要綠燈剩夠久。
+        let go = if self.next == 0 {
+            !self.look || self.edge_just_cleared(w)
+        } else {
+            w.ped_light() == PedLight::Green
+                && w.ped_remaining().is_some_and(|r| r >= MIN_GREEN_LEFT)
+        };
         if go {
             self.next += 1;
-            self.tick = 0;
             return self.walk(w).unwrap_or_default();
         }
         self.waited += DT;
@@ -1027,17 +1020,15 @@ impl EdgeWalker {
 
 /// 第 9 關行人走的那條線上，一格停車格倒車時車身會掃到的範圍（沿 x，相對車位中心，含行人半徑與餘裕）。
 const SWEEP: (f32, f32) = (-2.5, 1.8);
-/// 停著的車還要停多久才倒，機器人才敢從它後面經過：比走出它掃到的範圍多留的秒數。
-const REVERSE_MARGIN: f32 = 0.5;
 
-/// 第 9 關全知機器人：沿起點那條線往東走到終點。出發前看每一格：車已經倒走了，
-/// 或還要停到機器人走出那一格的範圍之後再多 REVERSE_MARGIN 秒，才出發；有車亮著倒車燈就等。
+/// 第 9 關機器人：照安全提示玩、只看倒車燈。沿起點那條線往東走到終點；
+/// 前面那一格的車亮著倒車燈（還沒倒出去開走）就停在它掃到的範圍外等；
+/// 已經走進某一格的範圍時那台車亮倒車燈，往離範圍邊緣近的那一頭快走出去。
 pub struct ReverseDodger {
-    /// 每一格的車位中心 x 與那一格的車在倒車路線上的接點（沿路線的距離，用來認車）。
+    /// 每一格的車位中心 x 與那一格的車在倒車路線上的接點（沿路線的距離，用來認是哪一格的車）。
     spots: Vec<(f32, f32)>,
     goal: V2,
-    started: bool,
-    /// 在起點等了幾秒。
+    /// 走了多久（含等）。
     pub waited: f32,
 }
 
@@ -1052,37 +1043,55 @@ impl ReverseDodger {
         ReverseDodger {
             spots,
             goal: lv.goal.center(),
-            started: false,
             waited: 0.0,
         }
     }
 
-    /// 從現在的位置直走到終點時，每一格停著的車都不會在機器人經過時倒出來。
-    fn clear(&self, w: &World) -> bool {
-        let x0 = w.ped.pos.x;
-        let speed = w.ped.profile.walk_speed;
-        w.vehicles.iter().all(|v| {
-            let Some(&(xc, _)) = self.spots.iter().find(|&&(_, j)| v.join() == Some(j)) else {
-                return true;
-            };
-            match v.phase {
-                Phase::Driving => true,
-                Phase::Reversing { .. } => false,
-                Phase::Parked { wait } => {
-                    let leave = ((xc + SWEEP.1) - x0) / speed;
-                    leave < 0.0 || wait > leave + REVERSE_MARGIN
-                }
-            }
-        })
+    /// 亮著倒車燈的那幾格掃到的範圍。
+    fn danger(&self, w: &World) -> Vec<(f32, f32)> {
+        w.vehicles
+            .iter()
+            .filter(|v| v.reversing())
+            .filter_map(|v| self.spots.iter().find(|&&(_, j)| v.join() == Some(j)))
+            .map(|&(xc, _)| (xc + SWEEP.0, xc + SWEEP.1))
+            .collect()
     }
 
     pub fn input(&mut self, w: &World) -> PedInput {
-        if !self.started {
-            self.started = self.clear(w);
-            if !self.started {
-                self.waited += DT;
-                return PedInput::default();
+        let x = w.ped.pos.x;
+        let zones = self.danger(w);
+        // 已經在亮倒車燈那一格的範圍裡：把相連的範圍併起來，往近的那一頭走出去。
+        let (mut lo, mut hi) = (x, x);
+        let mut inside = false;
+        loop {
+            let mut grew = false;
+            for &(a, b) in &zones {
+                if a <= hi && b >= lo && (a < lo || b > hi || !inside) {
+                    if a < lo || b > hi {
+                        grew = true;
+                    }
+                    lo = lo.min(a);
+                    hi = hi.max(b);
+                    inside = true;
+                }
             }
+            if !grew {
+                break;
+            }
+        }
+        if inside && lo < x && x < hi {
+            let target = if hi - x <= x - lo {
+                V2::new(hi + 0.2, w.ped.pos.y)
+            } else {
+                V2::new(lo - 0.2, w.ped.pos.y)
+            };
+            return walk_to(w, target);
+        }
+        // 往前一步會走進亮倒車燈那一格的範圍：先等。
+        let step = w.ped.profile.walk_speed * DT * 2.0;
+        if zones.iter().any(|&(a, b)| x < a && x + step >= a && b > x) {
+            self.waited += DT;
+            return PedInput::default();
         }
         walk_to(w, self.goal)
     }

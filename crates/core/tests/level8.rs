@@ -62,7 +62,7 @@ fn level8_is_winnable_for_many_seeds() {
             (seed, outcome)
         })
         .collect();
-    assert_robot_clears("第 8 關全知機器人", &outcomes);
+    assert_robot_clears("第 8 關回頭看路邊的機器人", &outcomes);
     assert!(waited_total > 1.0, "機器人加起來只等了 {waited_total} 秒");
 }
 

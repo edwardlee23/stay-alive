@@ -52,7 +52,7 @@
             kind: scooter,
             route: [(x: 25.2, y: -35), (x: 25.2, y: 79)],
             speed: 11.0,
-            interval: (11.0, 30.0),
+            interval: (14.0, 30.0),
             yield_chance: 0.5,
             signal_group: 0,
             stop_line: 67.5,
