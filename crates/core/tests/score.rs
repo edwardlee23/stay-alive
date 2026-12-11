@@ -81,3 +81,43 @@ fn level9_empty_parking_bay_is_not_road() {
         "車道中央仍算車道"
     );
 }
+
+/// 第 1 關：綠燈時只把腳尖踩上斑馬線（x 13.2），原地等到紅燈才走完全程：等於紅燈過馬路，
+/// 每局都扣等綠燈的分；被撞的話判闖紅燈，不是綠燈秒數過短。
+#[test]
+fn toe_on_crosswalk_waiting_for_red_loses_points() {
+    use stay_alive_core::death::DeathKind;
+    use stay_alive_core::geom::angle_diff;
+    use stay_alive_core::pedestrian::PedInput;
+    use stay_alive_core::signal::PedLight;
+    use stay_alive_core::sim::World;
+    let lv = load_level(LEVEL1_RON).expect("第 1 關應該能載入");
+    for seed in 1..=10 {
+        let (mut stepped, mut saw_green, mut go) = (false, false, false);
+        let mut policy = move |w: &World| {
+            let light = w.ped_light();
+            saw_green |= light == PedLight::Green;
+            let target = if !stepped {
+                V2::new(13.2, w.level().start.y)
+            } else {
+                w.level().goal.center()
+            };
+            if !stepped && (target - w.ped.pos).len() < 0.05 {
+                stepped = true;
+            }
+            go |= stepped && light == PedLight::Red;
+            let turn = angle_diff((target - w.ped.pos).angle(), w.ped.yaw);
+            let walk = (saw_green && !stepped) || go;
+            PedInput {
+                turn,
+                forward: if walk && turn.abs() < 0.05 { 1.0 } else { 0.0 },
+                ..PedInput::default()
+            }
+        };
+        let (outcome, score) = run_robot_scored(&lv, seed, &mut policy, 180.0);
+        assert!(score.red_light >= 1, "seed {seed}：{score:?}，{outcome:?}");
+        if let Outcome::Dead { kind, .. } = outcome {
+            assert_eq!(kind, DeathKind::Jaywalk, "seed {seed}");
+        }
+    }
+}

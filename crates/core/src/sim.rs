@@ -117,6 +117,8 @@ pub struct World {
     /// （踩出斑馬線側邊 ROAD_TOLERANCE 內仍保留）。站上安全島時保留，
     /// 同一個綠燈週期內接著走下一段沿用；在島上遇到紅燈才清掉。
     crossing_on_green: Option<bool>,
+    /// 最後站過的一般人行道（不是安全島）在 level.sidewalks 的索引：這次穿越的起點路緣。
+    start_curb: Option<usize>,
     /// 穿越途中站上了安全島、還沒遇到紅燈（crossing_on_green 保留著），下一次踏上斑馬線時依燈號重新判斷。
     from_island: bool,
     /// 手機分心；None（預設）表示沒有手機。
@@ -174,6 +176,7 @@ impl World {
             acc: 0.0,
             crossing_on_green: None,
             from_island: false,
+            start_curb: None,
             phone: None,
             fov: FOV,
             score: Score::default(),
@@ -310,11 +313,14 @@ impl World {
     ///
     /// | 位置          | 前＝無          | 前＝有、島＝否 | 前＝有、島＝是（從島上出發）   |
     /// |---------------|-----------------|----------------|--------------------------------|
-    /// | 斑馬線／容許帶 | 綠：是，閃紅：否 | 不變           | 綠：是，閃：不變，紅：否       |
+    /// | 斑馬線／容許帶 | 綠：是，閃紅：否 | 不變（例外見下）| 綠：是，閃：不變，紅：否       |
     /// | 安全島         | 不變（無）      | 紅：清掉，其他不變 | 紅：清掉，其他不變         |
     /// | 人行道／車道   | 清掉            | 清掉           | 清掉                           |
     ///
     /// 之後的「島」：安全島是「轉移後有沒有記錄」，其他位置都是否。
+    /// 例外（起點路緣）：前＝是、島＝否、燈號紅，而行人還在起點路緣（start_curb：最後站過的一般人行道）
+    /// 的 ROAD_TOLERANCE 內，改成否：綠燈時只把腳尖踩上斑馬線、原地等到紅燈才走，等於紅燈才出發。
+    /// 過了起點路緣才轉紅的不受影響（仍是綠燈出發、走不完是綠燈秒數過短）。
     /// 閃綠燈時還沒進入斑馬線的人不該再進入，所以從無記錄踏上時，閃綠燈當成紅燈出發；
     /// 從島上接著走、同一個綠燈週期內（島上沒遇到紅燈）閃綠燈時沿用島前的記錄。
     /// 安全評分：有行人號誌時，記錄從不是「否」變成「否」就扣一次等綠燈的分。
@@ -327,14 +333,15 @@ impl World {
             .iter()
             .any(|c| c.expand(ROAD_TOLERANCE).contains(pos));
         let on_crosswalk = lv.crosswalks.iter().any(|c| c.contains(pos));
-        let on_sidewalk = lv.sidewalks.iter().find(|s| s.contains(pos));
+        let on_sidewalk = lv.sidewalks.iter().position(|s| s.contains(pos));
         let island_zone = |s: &Rect| lv.is_island(s) && s.expand(ROAD_TOLERANCE).contains(pos);
         let place = if on_crosswalk {
             Place::Crossing
-        } else if let Some(s) = on_sidewalk {
-            if lv.is_island(s) {
+        } else if let Some(i) = on_sidewalk {
+            if lv.is_island(&lv.sidewalks[i]) {
                 Place::Island
             } else {
+                self.start_curb = Some(i);
                 Place::Sidewalk
             }
         } else if near_crosswalk && lv.sidewalks.iter().any(island_zone) {
@@ -347,6 +354,11 @@ impl World {
         let light = self.ped_light();
         match place {
             Place::Crossing => {
+                // 綠燈出發、紅燈時還在起點路緣 ROAD_TOLERANCE 內：只是腳尖踩上去等，等於紅燈才出發。
+                let at_start_curb = self
+                    .start_curb
+                    .and_then(|i| lv.sidewalks.get(i))
+                    .is_some_and(|s| s.expand(ROAD_TOLERANCE).contains(pos));
                 self.crossing_on_green = match (before, self.from_island) {
                     (None, _) => Some(light == PedLight::Green),
                     (Some(prev), true) => Some(match light {
@@ -354,6 +366,7 @@ impl World {
                         PedLight::Flashing => prev,
                         _ => false,
                     }),
+                    (Some(true), false) if light == PedLight::Red && at_start_curb => Some(false),
                     (keep, false) => keep,
                 };
                 self.from_island = false;
@@ -1001,6 +1014,86 @@ mod tests {
                 "第 {i} 列：{p:?} {l:?} 前 {rec:?}/{isl}"
             );
         }
+    }
+
+    /// 轉移表的「起點路緣」那一格：綠燈出發、紅燈時還在起點那條一般人行道的 ROAD_TOLERANCE 內，
+    /// 等於沒出發，改記紅燈出發並扣分；離開起點路緣以後才轉紅的不受影響。
+    #[test]
+    fn track_crossing_start_curb() {
+        // (位置, 燈, 起點路緣, 後記錄, 扣分)；前記錄都是綠燈出發、不是從島上出發。
+        let rows = [
+            (V2::new(15.5, 10.0), PedLight::Red, Some(0), Some(false), 1),
+            (V2::new(14.5, 12.5), PedLight::Red, Some(0), Some(false), 1),
+            (
+                V2::new(15.5, 10.0),
+                PedLight::Flashing,
+                Some(0),
+                Some(true),
+                0,
+            ),
+            (V2::new(17.0, 10.0), PedLight::Red, Some(0), Some(true), 0),
+            (V2::new(15.5, 10.0), PedLight::Red, None, Some(true), 0),
+        ];
+        for (i, &(p, l, curb, want, red)) in rows.iter().enumerate() {
+            let mut w = World::new(island_level(), Profile::ADULT);
+            w.time = if l == PedLight::Red { 7.0 } else { 4.0 };
+            assert_eq!(w.ped_light(), l);
+            w.ped.pos = p;
+            w.crossing_on_green = Some(true);
+            w.from_island = false;
+            w.start_curb = curb;
+            w.track_crossing();
+            assert_eq!(
+                (w.crossing_on_green, w.score().red_light),
+                (want, red),
+                "第 {i} 列：{p:?} {l:?} 起點路緣 {curb:?}"
+            );
+        }
+        // 站在一般人行道上會記下起點路緣，站上安全島不會改掉它。
+        let mut w = World::new(island_level(), Profile::ADULT);
+        w.ped.pos = V2::new(10.0, 10.0);
+        w.track_crossing();
+        assert_eq!(w.start_curb, Some(0));
+        w.ped.pos = V2::new(20.0, 10.0);
+        w.track_crossing();
+        assert_eq!(w.start_curb, Some(0));
+    }
+
+    #[test]
+    fn toe_on_crosswalk_then_waiting_through_red_is_jaywalk() {
+        // 恆亮綠燈（0–2 秒）時只把腳尖踩上斑馬線（x 15.2），原地等到紅燈（3 秒）才走進車道：
+        // 等於紅燈才出發，扣等綠燈的分，被撞判闖紅燈而不是綠燈秒數過短。
+        let mut lv = level(vec![lane(0.0)], far_goal());
+        lv.signal.ped_green = (0.0, 2.0);
+        lv.signal.ped_flash_last = 0.0;
+        lv.sidewalks = vec![rect(5.0, 8.0, 15.0, 12.0)];
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        walk_legs(&mut w, &[(0.0, &|p: V2| p.x >= 15.2, 0.0)]);
+        while w.time < 3.0 {
+            w.step(&PedInput::default());
+        }
+        assert_eq!(w.ped_light(), PedLight::Red);
+        while w.outcome == Outcome::Running && w.time < 60.0 {
+            let input = if w.ped.pos.x < 17.0 {
+                FWD
+            } else {
+                PedInput::default()
+            };
+            w.step(&input);
+        }
+        assert_eq!(w.score().red_light, 1);
+        assert!(
+            matches!(
+                w.outcome,
+                Outcome::Dead {
+                    kind: DeathKind::Jaywalk,
+                    ..
+                }
+            ),
+            "outcome = {:?}",
+            w.outcome
+        );
     }
 
     #[test]
