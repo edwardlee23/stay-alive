@@ -11,7 +11,7 @@ cargo test --workspace
 cargo check -p stay-alive --target wasm32-unknown-unknown
 ```
 
-**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑的就是這四個。
+**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑這四個；PR 改到依賴或授權設定時另加授權清單檢查（見下方「合併、發佈與依賴更新」）。
 
 Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；升級 Rust 用獨立的 PR。
 
