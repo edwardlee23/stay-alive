@@ -20,6 +20,7 @@ use bevy::prelude::*;
 use stay_alive_core::level::VehicleKind;
 use stay_alive_core::rng::Rng;
 use stay_alive_core::signal::PedLight;
+use stay_alive_core::vehicle::{Phase, Vehicle};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::time::Duration;
@@ -605,19 +606,7 @@ fn engine_voices(
             .next()
             .map(|g| g.translation())
             .unwrap_or_else(|| ground_to_world(w.ped.pos, 1.6));
-        let mut near: Vec<(f32, u64)> = w
-            .vehicles
-            .iter()
-            .map(|v| {
-                let c = v.obb().center;
-                (
-                    ground_to_world(c, ENGINE_HEIGHT).distance_squared(ear),
-                    v.id,
-                )
-            })
-            .collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.iter().take(ENGINE_VOICES).map(|(_, id)| *id).collect()
+        engine_candidates(&w.vehicles, ear)
     } else {
         Vec::new()
     };
@@ -697,9 +686,41 @@ fn ui_sounds(
     }
 }
 
+/// 要發引擎聲的車：離耳朵最近的 ENGINE_VOICES 台。停在格子裡、引擎沒發動的車（Phase::Parked）不算，
+/// 不然第 9 關一排停著的車會佔掉聲道，蓋掉倒車與開走的車。
+fn engine_candidates(vehicles: &[Vehicle], ear: Vec3) -> Vec<u64> {
+    let mut near: Vec<(f32, u64)> = vehicles
+        .iter()
+        .filter(|v| !matches!(v.phase, Phase::Parked { .. }))
+        .map(|v| {
+            let c = v.obb().center;
+            (
+                ground_to_world(c, ENGINE_HEIGHT).distance_squared(ear),
+                v.id,
+            )
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.iter().take(ENGINE_VOICES).map(|(_, id)| *id).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 第 9 關開局一排車都停著：引擎聲不挑停著的車；有一台開始倒車就挑它。
+    #[test]
+    fn parked_cars_take_no_engine_voice() {
+        let i = (0..stay_alive_core::level::level_count())
+            .find(|&i| stay_alive_core::level::level_number_at(i) == Some(9))
+            .expect("要有第 9 關");
+        let mut w = crate::sim_plugin::new_world(i, 0);
+        let ear = ground_to_world(w.ped.pos, 1.6);
+        assert!(w.vehicles.len() > ENGINE_VOICES);
+        assert!(engine_candidates(&w.vehicles, ear).is_empty());
+        w.vehicles[3].phase = Phase::Reversing { hold: 1.0 };
+        assert_eq!(engine_candidates(&w.vehicles, ear), vec![w.vehicles[3].id]);
+    }
 
     /// Goertzel：樣本在頻率 freq 上的振幅（約略等於該頻率正弦波的振幅）。
     fn magnitude(samples: &[f32], freq: f32) -> f32 {

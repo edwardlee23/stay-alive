@@ -13,6 +13,12 @@ pub enum DeathKind {
     NoPedSignal,
     Jaywalk,
     BlindSpot,
+    /// 從違停車後面走出來，駕駛和行人互相看不到。
+    ParkedBlocksView,
+    /// 沒有人行道，走在路邊被同向車擦撞。
+    NoSidewalk,
+    /// 被倒車出停車格的車撞到。
+    Reversing,
 }
 
 #[cfg(test)]
@@ -27,5 +33,11 @@ mod tests {
         assert_eq!(k, DeathKind::BlindSpot);
         let k: DeathKind = ron::from_str("jaywalk").unwrap();
         assert_eq!(k, DeathKind::Jaywalk);
+        let k: DeathKind = ron::from_str("parked_blocks_view").unwrap();
+        assert_eq!(k, DeathKind::ParkedBlocksView);
+        let k: DeathKind = ron::from_str("no_sidewalk").unwrap();
+        assert_eq!(k, DeathKind::NoSidewalk);
+        let k: DeathKind = ron::from_str("reversing").unwrap();
+        assert_eq!(k, DeathKind::Reversing);
     }
 }

@@ -34,7 +34,7 @@ pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use props::{Decor, Mat, Prim, PropAssets, vehicle_parts};
 pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
 pub use scene::{CurbStone, PedSignalPost, RampBand};
-pub use screens::plugin as screens_plugin;
+pub use screens::{LevelSelectRoot, design_height, plugin as screens_plugin, select_layout};
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
@@ -42,7 +42,7 @@ pub use touch::{
     TOUCH_FALLBACK_VIEWPORT, TouchButton, TouchButtonUi, TouchButtons, TouchState,
     ui_plugin as touch_ui_plugin,
 };
-pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
+pub use vehicles::{ReverseLight, VehicleTag, plugin as vehicles_plugin};
 
 /// 介面上寫死的文字。
 pub(crate) mod text {
@@ -300,7 +300,8 @@ impl Plugin for GamePlugin {
 }
 
 /// 字型編進執行檔：原生與 wasm 走同一條路，不依賴執行時的 assets 目錄位置。
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
+/// 公開給測試用遊戲實際內嵌的字型估算字寬。
+pub const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
 
 #[cfg(test)]
 mod tests {

@@ -6,7 +6,7 @@ use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
 use crate::signal::PedLight;
-use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx};
+use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Phase, REVERSE_AHEAD, Vehicle, VehicleCtx};
 use crate::vision::{FOV, can_see};
 
 /// 固定模擬步長（秒）。
@@ -58,6 +58,9 @@ impl Phone {
     }
 }
 
+/// 車在路線上佔的範圍：(車頭, 車尾, 會往前佔到哪)，都是沿路線的距離。
+type RouteSpan = (f32, f32, f32);
+
 /// 一局的結果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
@@ -78,8 +81,10 @@ pub struct World {
     pub outcome: Outcome,
     /// 行人走不過去的範圍（blocked 加道具，輪椅再加高低差），開局算一次。
     walk_blocked: Vec<Rect>,
-    /// 擋視線的範圍（occluders 加攤販），開局算一次。
+    /// 擋視線的範圍（occluders 加攤販與違停廂型車），開局算一次。
     sight_blocked: Vec<Rect>,
+    /// 擋駕駛看行人的範圍（違停廂型車），開局算一次。
+    driver_view_blocked: Vec<Rect>,
     rng: Rng,
     /// 每個產生器下一次放車的時間。
     next_spawn: Vec<f32>,
@@ -126,6 +131,7 @@ impl World {
         let ped = Pedestrian::new(level.start, level.start_yaw, profile);
         let walk_blocked = level.walk_blocked_for(&profile);
         let sight_blocked = level.sight_blocked();
+        let driver_view_blocked = level.driver_view_blocked();
         let mut world = World {
             level,
             time: 0.0,
@@ -134,6 +140,7 @@ impl World {
             outcome: Outcome::Running,
             walk_blocked,
             sight_blocked,
+            driver_view_blocked,
             rng,
             next_spawn,
             vehicle_spawner: Vec::new(),
@@ -144,8 +151,26 @@ impl World {
             phone: None,
             fov: FOV,
         };
+        world.park();
         world.warm_up();
         world
+    }
+
+    /// 有倒車路線的產生器：開局（暖機前）就在格子裡放一台停著的車，停 interval 內的隨機秒數後倒車；之後不再放車。
+    fn park(&mut self) {
+        for (i, sp) in self.level.spawners.iter().enumerate() {
+            if sp.reverse.is_none() {
+                continue;
+            }
+            let yields = self.rng.next_f32() < sp.yield_chance;
+            let wait = self.rng.range(sp.interval.0, sp.interval.1);
+            let mut v = Vehicle::parked(sp, yields, wait);
+            v.id = self.next_vehicle_id;
+            self.next_vehicle_id += 1;
+            self.vehicles.push(v);
+            self.vehicle_spawner.push(i);
+            self.next_spawn[i] = f32::INFINITY;
+        }
     }
 
     /// 開啟手機分心（劇情模式學生章節）：從現在起 PHONE_INTERVAL 秒內響第一次。
@@ -195,8 +220,20 @@ impl World {
         }
         let scale = if self.phone_up() { PHONE_SLOWDOWN } else { 1.0 };
         let lv = &self.level;
-        self.ped
-            .step_scaled(DT, input, lv.size, &self.walk_blocked, scale);
+        // 停在格子裡的車也走不過去（車身外接矩形）；開始倒車才拿掉，改由下面的碰撞判定。
+        let standing: Vec<Rect> = self
+            .vehicles
+            .iter()
+            .filter(|v| v.standing())
+            .map(Vehicle::bounds)
+            .collect();
+        if standing.is_empty() {
+            self.ped
+                .step_scaled(DT, input, lv.size, &self.walk_blocked, scale);
+        } else {
+            let blocked = [self.walk_blocked.as_slice(), &standing].concat();
+            self.ped.step_scaled(DT, input, lv.size, &blocked, scale);
+        }
         self.track_crossing();
         self.spawn();
         self.drive(true);
@@ -206,7 +243,7 @@ impl World {
         if let Some(v) = self
             .vehicles
             .iter()
-            .find(|v| circle_hits_obb(self.ped.pos, r, &v.obb()))
+            .find(|v| !v.standing() && circle_hits_obb(self.ped.pos, r, &v.obb()))
         {
             // 綠燈時踏上斑馬線、紅燈時還在路上被撞：是綠燈秒數不夠，不是闖紅燈。
             // 紅燈時踏上斑馬線、被撞時仍是紅燈：是闖紅燈，不論哪台車、哪種車型撞到。
@@ -319,7 +356,10 @@ impl World {
                 .vehicles
                 .iter()
                 .zip(&self.vehicle_spawner)
-                .any(|(v, &k)| self.route_id[k] == route && v.back_s() < clearance);
+                .any(|(v, &k)| {
+                    self.route_id[k] == route
+                        && v.route_span().is_some_and(|(_, back)| back < clearance)
+                });
             if blocked {
                 continue;
             }
@@ -338,29 +378,65 @@ impl World {
     fn drive(&mut self, ped_present: bool) {
         let lv = &self.level;
         let ped_light = self.ped_light();
-        // 先記下這一步開始時每台車的路線與位置，前車一律用步進前的狀態。
-        let snapshot: Vec<(usize, f32, f32)> = self
+        // 先記下這一步開始時每台車的路線、在路線上佔的範圍 (車頭, 車尾) 與會往前佔到哪
+        // （往前開的車：車頭加煞停距離；倒車的車：接點前 REVERSE_AHEAD），前車一律用步進前的狀態。
+        // 停在格子裡的車不佔路線。
+        let mut snapshot: Vec<(usize, Option<RouteSpan>)> = self
             .vehicles
             .iter()
             .zip(&self.vehicle_spawner)
-            .map(|(v, &k)| (self.route_id[k], v.s, v.back_s()))
+            .map(|(v, &k)| {
+                let reach = |s: f32| {
+                    if v.reversing() {
+                        s + REVERSE_AHEAD
+                    } else {
+                        s + v.speed * v.speed / (2.0 * MAX_DECEL) + 1.0
+                    }
+                };
+                (
+                    self.route_id[k],
+                    v.route_span().map(|(s, back)| (s, back, reach(s))),
+                )
+            })
             .collect();
-        for (i, v) in self.vehicles.iter_mut().enumerate() {
-            let (route, s, _) = snapshot[i];
-            let leader_back = snapshot
-                .iter()
-                .enumerate()
-                .filter(|&(j, &(r, sj, _))| j != i && r == route && sj > s)
-                .min_by(|a, b| a.1.1.total_cmp(&b.1.1))
-                .map(|(_, &(_, _, back))| back);
+        for i in 0..self.vehicles.len() {
+            let (route, span) = snapshot[i];
+            let others = || {
+                snapshot
+                    .iter()
+                    .enumerate()
+                    .filter(move |&(j, &(r, _))| j != i && r == route)
+                    .filter_map(|(_, &(_, sp))| sp)
+            };
+            let v = &mut self.vehicles[i];
+            let leader_back = span.and_then(|(s, _, _)| {
+                others()
+                    .filter(|&(sj, _, _)| sj > s)
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, back, _)| back)
+            });
+            // 停在格子裡的車要倒出來：接點後方一個車身加跟車距離、到接點前 REVERSE_AHEAD 之間，
+            // 沒有車佔著，也沒有車會在煞停前開進來。
+            let reverse_clear = v.join().is_some_and(|join| {
+                let lo = join - 2.0 * v.kind.half_extents().x - FOLLOW_GAP;
+                let hi = join + REVERSE_AHEAD;
+                !others().any(|(_, back, reach)| back < hi && reach > lo)
+            });
             let ctx = VehicleCtx {
                 light: lv.signal.car(v.signal_group, self.time),
                 ped_pos: self.ped.pos,
                 ped_has_right_of_way: ped_present && ped_light != PedLight::Red,
                 crosswalks: &lv.crosswalks,
                 leader_back,
+                view_blocked: &self.driver_view_blocked,
+                reverse_clear,
             };
+            let was_parked = matches!(v.phase, Phase::Parked { .. });
             v.step(DT, &ctx);
+            // 這一步開始倒車的車，後面的車馬上看得到：同一步不會有兩台相鄰的車一起倒出來。
+            if was_parked && v.reversing() {
+                snapshot[i].1 = v.route_span().map(|(s, back)| (s, back, s + REVERSE_AHEAD));
+            }
         }
         let mut keep = self.vehicles.iter().map(|v| !v.finished());
         self.vehicle_spawner.retain(|_| keep.next().unwrap_or(true));
@@ -395,6 +471,7 @@ mod tests {
             signal_group: 0,
             stop_line: 0.0,
             death: DeathKind::RightTurnNoYield,
+            reverse: None,
         }
     }
 
@@ -902,6 +979,7 @@ mod tests {
             signal_group: 0,
             stop_line: 40.0,
             death: DeathKind::RightTurnNoYield,
+            reverse: None,
         };
         let scooter = Spawner {
             kind: VehicleKind::Scooter,
@@ -1220,5 +1298,123 @@ mod tests {
         }
         let s = |w: &World| w.vehicles.iter().map(|v| v.s).collect::<Vec<_>>();
         assert_eq!(s(&plain), s(&phone));
+    }
+
+    // ---- 倒車出停車格 ----
+
+    /// 第 9 關：行人站在第一格停好的車正後方 1.2 公尺（駕駛的死角裡）不動，車倒出來就撞上，死因是倒車。
+    #[test]
+    fn reversing_car_hits_pedestrian_behind() {
+        let lv = crate::level::load_level(crate::level::LEVEL9_RON).unwrap();
+        let spot = lv.spawners[0]
+            .reverse
+            .as_ref()
+            .unwrap()
+            .path
+            .last()
+            .copied()
+            .unwrap();
+        for seed in 1..=10 {
+            let mut lv = lv.clone();
+            lv.seed = seed;
+            let mut w = World::new(lv, Profile::ADULT);
+            let parked = w
+                .vehicles
+                .iter()
+                .filter(|v| v.route_span().is_none())
+                .count();
+            assert_eq!(parked, w.level().spawners.len(), "開局每一格都停著一台車");
+            w.ped.pos = V2::new(spot.x, 12.8);
+            for _ in 0..secs(80.0) {
+                if *w.step(&PedInput::default()) != Outcome::Running {
+                    break;
+                }
+            }
+            assert!(
+                matches!(
+                    w.outcome,
+                    Outcome::Dead {
+                        kind: DeathKind::Reversing,
+                        ..
+                    }
+                ),
+                "seed {seed}：{:?}",
+                w.outcome
+            );
+        }
+    }
+
+    /// 倒完車往前開的車撞到走在車道上的行人，死因是倒車路線設定的 drive_death，不是倒車。
+    #[test]
+    fn car_driving_off_after_reversing_is_not_reversing_death() {
+        let lv = crate::level::load_level(crate::level::LEVEL9_RON).unwrap();
+        let mut deaths = 0;
+        for seed in 1..=20 {
+            let mut lv = lv.clone();
+            lv.seed = seed;
+            let mut w = World::new(lv, Profile::ADULT);
+            // 站在停車格東邊的車道上：倒車掃不到，只會被倒完往前開的車撞。
+            w.ped.pos = V2::new(33.0, 9.0);
+            for _ in 0..secs(120.0) {
+                if *w.step(&PedInput::default()) != Outcome::Running {
+                    break;
+                }
+            }
+            if let Outcome::Dead { kind, .. } = w.outcome {
+                assert_eq!(kind, DeathKind::NoSidewalk, "seed {seed}");
+                deaths += 1;
+            }
+        }
+        assert!(deaths > 0, "20 局都沒被往前開的車撞到");
+    }
+
+    /// 停在格子裡（還沒亮倒車燈）的車只是走不過去的障礙：走進車尾會被擋住，不會死。
+    #[test]
+    fn walking_into_parked_car_does_not_kill() {
+        let lv = crate::level::load_level(crate::level::LEVEL9_RON).unwrap();
+        for seed in 1..=10 {
+            let mut lv = lv.clone();
+            lv.seed = seed;
+            let mut w = World::new(lv, Profile::ADULT);
+            w.ped.pos = V2::new(12.6, 12.4);
+            w.ped.yaw = std::f32::consts::FRAC_PI_2;
+            let north = PedInput {
+                forward: 1.0,
+                ..Default::default()
+            };
+            for _ in 0..secs(1.0) {
+                w.step(&north);
+            }
+            assert_eq!(w.outcome, Outcome::Running, "seed {seed}");
+            let r = w.ped.profile.radius;
+            assert!(
+                w.vehicles
+                    .iter()
+                    .all(|v| !circle_hits_obb(w.ped.pos, r * 0.9, &v.obb())),
+                "seed {seed}：行人走進了車身 {:?}",
+                w.ped.pos
+            );
+        }
+    }
+
+    /// 違停廂型車：從第 7 關的起點看不到北上車道遠處的車，走到車頭旁探頭就看得到。
+    #[test]
+    fn parked_van_hides_northbound_lane() {
+        use crate::vision::can_see;
+        let lv = crate::level::load_level(crate::level::LEVEL7_RON).unwrap();
+        let sight = lv.sight_blocked();
+        let car = crate::geom::Obb {
+            center: V2::new(21.6, -2.0),
+            half: VehicleKind::Car.half_extents(),
+            angle: std::f32::consts::FRAC_PI_2,
+        };
+        let look = (car.center - lv.start).angle();
+        assert!(
+            !can_see(lv.start, look, FOV, &car, &sight),
+            "起點看得到被廂型車擋住的車"
+        );
+        let peek = V2::new(24.4, lv.start.y);
+        let look = (car.center - peek).angle();
+        assert!(can_see(peek, look, FOV, &car, &sight), "探頭還是看不到");
     }
 }

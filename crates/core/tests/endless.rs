@@ -5,11 +5,13 @@
 mod robots;
 
 use robots::{
-    Policy, forward_only, limit_for, policy_for, run_robot, tally, walk_on_green, walker,
+    EdgeWalker, Policy, forward_only, limit_for, policy_for, run_robot, tally, walk_on_green,
+    walker,
 };
 use stay_alive_core::endless::{apply, difficulty};
 use stay_alive_core::level::{LevelDef, level_count, load_level_at};
 use stay_alive_core::sim::Outcome;
+use stay_alive_core::sim::World;
 
 /// 封頂之後的任一天（第 9 天起三個倍率都封頂）。
 const CAPPED_DAY: u32 = 40;
@@ -57,11 +59,21 @@ fn capped_difficulty_is_still_winnable() {
     );
 }
 
-/// 該關的粗心玩法與時限：第 5 關沒有號誌，用只按前進；第 3 關沒有號誌可等，用不看後方就往外繞；
-/// 其他關綠燈就走。
+/// 該關的粗心玩法與時限：第 5、7、9 關沒有號誌，用只按前進；第 3 關沒有號誌可等，用不看後方就往外繞；
+/// 第 8 關不看後方就沿路邊走（斑馬線照樣等綠燈）；其他關綠燈就走。
 fn careless(lv: &LevelDef) -> (Box<dyn Fn() -> Policy>, f32) {
     match lv.id.as_str() {
-        "05-no-signal" => (Box::new(forward_only), 60.0),
+        "05-no-signal" | "07-parked-van" | "09-reversing" => (Box::new(forward_only), 60.0),
+        "08-no-sidewalk" => {
+            let lv = lv.clone();
+            (
+                Box::new(move || -> Policy {
+                    let mut bot = EdgeWalker::new(&lv, false);
+                    Box::new(move |w: &World| bot.input(w))
+                }),
+                120.0,
+            )
+        }
         "03-arcade" => {
             let lv = lv.clone();
             (

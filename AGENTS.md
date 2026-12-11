@@ -64,12 +64,12 @@ crates/core/src/lib.rs          模組宣告、re-export
 crates/core/src/geom.rs         V2、Rect、Obb、相交判定、角度差
 crates/core/src/rng.rs          可重現的 xorshift 亂數
 crates/core/src/signal.rs       號誌時相
-crates/core/src/death.rs        DeathKind
-crates/core/src/level.rs        LevelDef（RON）與驗證、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）
-crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
+crates/core/src/death.rs        DeathKind（第 7–9 關加違停擋視線、無人行道、倒車）
+crates/core/src/level.rs        LevelDef（RON）與驗證、違停廂型車（擋視線也擋駕駛視線）、倒車路線、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）
+crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓；倒車出停車格（停著、倒車燈、倒車中 s 遞減、車尾死角）
 crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭、Profile（步速、轉頭、身寬、眼高、要不要斜坡）
-crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無盡生存解鎖規則
+crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無盡生存解鎖規則（解鎖過就記住，新增關卡不重新上鎖）
 crates/core/src/settings.rs     Settings：視野角、走路晃動、音量、滑鼠靈敏度（RON；壞檔用預設、超出範圍夾回）
 crates/core/src/sim.rs          World：一步模擬、結果判定
 crates/core/src/facts.rs        FactBook（TOML）與驗證
@@ -82,6 +82,9 @@ crates/core/tests/level3.rs     第 3 關（騎樓被佔）整合測試
 crates/core/tests/level4.rs     第 4 關（綠燈秒數過短）整合測試
 crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/level6.rs     第 6 關（大車轉彎：內輪差與死角）整合測試
+crates/core/tests/level7.rs     第 7 關（違停擋視線）整合測試
+crates/core/tests/level8.rs     第 8 關（路口無人行道）整合測試
+crates/core/tests/level9.rs     第 9 關（倒車出停車格）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
 crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
 crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩、家長與輪椅使用者的粗心玩法比成年人容易死
@@ -97,8 +100,8 @@ crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update �
 crates/game/src/input.rs        鍵盤與滑鼠（加上觸控搖桿與拖曳）→ PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock；觸控啟用時不鎖）
 crates/game/src/touch.rs        觸控（手機與平板）：各畫面的觸控按鈕送出同一個按鍵、遊玩中左半虛擬搖桿右半拖曳轉頭、按鈕與搖桿圖示
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）、斜坡警示帶；產生道具模型與街景裝飾
-crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記（汽車用 Kenney 模型，機車與公車用 props）
-crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線、機車格、電線桿）
+crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記、倒車燈（汽車用 Kenney 模型，機車與公車用 props）
+crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆、違停廂型車，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線（違停廂型車靠著的路緣畫紅線）、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
 crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
 crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面
@@ -115,6 +118,9 @@ assets/levels/03-arcade.ron
 assets/levels/04-short-green.ron
 assets/levels/05-no-signal.ron
 assets/levels/06-big-vehicle.ron
+assets/levels/07-parked-van.ron
+assets/levels/08-no-sidewalk.ron
+assets/levels/09-reversing.ron
 assets/data/facts.toml
 assets/story/chapters.ron       劇情模式四章的角色、段落、串場文字、章末與手機訊息
 assets/fonts/Cubic_11.ttf
@@ -135,3 +141,4 @@ web/index.html                  wasm 載入頁（viewport 禁止縮放、觸控�
 - 第 3 階段完成：PR #36（存檔與解鎖）、#37（無盡生存 core）、#39（無盡生存遊玩）已合併。
 - 第 4 階段完成：PR #41（劇情模式 core）、#42（劇情模式遊玩：選章、開場、段落推進、手機畫面）已合併。
 - 第 5 階段完成：PR #44（設定選單與標題畫面）、#45（程式合成音效）、#46（自製機車、公車與台灣街景裝飾）已合併。
+- 關卡追加：第 7–9 關（違停擋視線、路口無人行道、倒車出停車格，#50）。夜間無照明另開 #51。

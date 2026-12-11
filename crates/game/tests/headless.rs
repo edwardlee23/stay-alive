@@ -9,10 +9,10 @@ use bevy::window::WindowFocused;
 use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
     AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
-    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, RampBand, Round, SaveStore,
-    SimPlugin, SimWorld, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons, TouchState,
-    VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin, screens_plugin,
-    touch_ui_plugin, vehicles_plugin, yaw_to_rotation,
+    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, RampBand, ReverseLight,
+    Round, SaveStore, SimPlugin, SimWorld, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons,
+    TouchState, VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin,
+    screens_plugin, touch_ui_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -22,6 +22,7 @@ use stay_alive_core::progress::Progress;
 use stay_alive_core::settings::Settings;
 use stay_alive_core::sim::{DT, Outcome};
 use stay_alive_core::story::load_story;
+use stay_alive_core::vehicle::Phase;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -493,21 +494,177 @@ fn switching_level_rebuilds_scene() {
     assert_eq!(hud_titles(&mut app), vec![title5]);
 }
 
-/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal，沒有的編號（9）沒反應。
+/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal、按 9 開 09-reversing。
 #[test]
 fn digit_matches_level_number() {
-    let mut app = app();
-    press(&mut app, KeyCode::Enter);
+    for (key, want) in [
+        (KeyCode::Digit5, "05-no-signal"),
+        (KeyCode::Digit7, "07-parked-van"),
+        (KeyCode::Digit8, "08-no-sidewalk"),
+        (KeyCode::Digit9, "09-reversing"),
+    ] {
+        let mut app = app();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "{want}");
+        let id = app.world().resource::<SimWorld>().0.level().id.clone();
+        assert_eq!(id, want);
+    }
+}
+
+/// 第 7–9 關加入前已經解鎖無盡生存的舊存檔：讀進來後標題畫面仍顯示無盡生存可玩。
+#[test]
+fn old_unlocked_save_keeps_endless() {
+    const HINT: &str = "E 無盡生存";
+    let old = r#"(version: 1, cleared: ["01-right-turn", "02-left-turn", "03-arcade", "04-short-green", "05-no-signal", "06-big-vehicle"], best_days: 3)"#;
+    let store = SaveStore::Memory(Arc::new(Mutex::new(Some(old.to_string()))));
+    let mut app = scene_app_with(None, store);
     assert!(
-        (0..level_count()).all(|i| number_of(i) != 9),
-        "這個測試假設第 9 關不存在"
+        app.world().resource::<ProgressRes>().0.endless_unlocked(),
+        "舊存檔已解鎖，加了新關卡也不該重新上鎖"
     );
-    press(&mut app, KeyCode::Digit9);
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == HINT), "{texts:?}");
+}
+
+/// 選關畫面放得進設計解析度的 720 像素高：在支援的最窄視窗比例下，依內嵌字型的實際字寬
+/// 估算每關標題與簡介折成幾行（中文逐字可斷、英數字連在一起不斷），目前全部關卡，
+/// 以及每關再多一行字（例如最佳分數）時都要放得下。Bevy 無頭測試不排版，這是依版面數字的估算。
+#[test]
+fn level_select_fits_screen() {
+    use stay_alive::select_layout as sl;
+    assert!(level_count() >= 9);
+    // 用遊戲實際內嵌的字型（之後換成子集也跟著換）。
+    let face = ttf_parser::Face::parse(stay_alive::FONT, 0).expect("字型應該能解析");
+    let em = face.units_per_em() as f32;
+    let advance = |c: char, size: f32| {
+        face.glyph_index(c)
+            .and_then(|g| face.glyph_hor_advance(g))
+            .unwrap_or_else(|| panic!("遊戲字型沒有 {c:?} 的字形，無法估算字寬")) as f32
+            * size
+            / em
+    };
+    // 貪婪折行：英數字連成一塊不斷，其他字元各自一塊。
+    let lines = |s: &str, size: f32, width: f32| -> usize {
+        let mut chunks: Vec<f32> = Vec::new();
+        let mut word = false;
+        for c in s.chars() {
+            let w = advance(c, size);
+            if c.is_ascii_alphanumeric() && word {
+                *chunks.last_mut().unwrap() += w;
+            } else {
+                chunks.push(w);
+            }
+            word = c.is_ascii_alphanumeric();
+        }
+        let (mut n, mut x) = (1, 0.0);
+        for w in chunks {
+            if x > 0.0 && x + w > width {
+                n += 1;
+                x = 0.0;
+            }
+            x += w;
+        }
+        n
+    };
+    // 觸控啟用時右側是觸控按鈕直排，格子區只用左邊；兩種情況都要放得下。
+    for touch in [false, true] {
+        let screen = stay_alive::design_height() * sl::NARROWEST_ASPECT;
+        let cell = sl::cell_text_width(screen, touch);
+        let full = sl::full_text_width(screen, touch);
+        let keys = lines(sl::KEYS_TEXT, sl::KEYS_SIZE, full);
+        assert_eq!(lines(sl::TITLE_TEXT, sl::TITLE_SIZE, full), 1);
+        for extra in [0, 1] {
+            let cells: Vec<(usize, usize)> = (0..level_count())
+                .map(|i| {
+                    let lv = load_level_at(i).unwrap();
+                    (
+                        lines(&lv.title, sl::ROW_TITLE, cell),
+                        lines(&lv.intro, sl::ROW_LINE, cell) + extra,
+                    )
+                })
+                .collect();
+            let h = sl::height(&cells, keys);
+            assert!(
+                h <= stay_alive::design_height(),
+                "觸控 {touch}、{} 關、每關多 {extra} 行：選關畫面高 {h}（每關行數 {cells:?}、按鍵說明 {keys} 行），超過 {}",
+                level_count(),
+                stay_alive::design_height()
+            );
+        }
+    }
+}
+
+/// 觸控啟用時，選關畫面右側讓出觸控按鈕直排的寬度：外框右邊 padding 是畫面寬的 TOUCH_RESERVED，
+/// 每顆觸控按鈕都在那一段裡，不蓋到第 6–9 關的文字；觸控關掉時恢復一般 padding。
+#[test]
+fn level_select_leaves_room_for_touch_buttons() {
+    use stay_alive::select_layout as sl;
+    let mut app = scene_app();
+    app.init_resource::<UiScale>()
+        .add_plugins((screens_plugin, touch_ui_plugin));
+    app.world_mut().resource_mut::<TouchState>().active = true;
+    press(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::LevelSelect);
-    press(&mut app, KeyCode::Digit5);
-    assert_eq!(state(&app), AppState::Playing);
-    let id = app.world().resource::<SimWorld>().0.level().id.clone();
-    assert_eq!(id, "05-no-signal");
+    app.update();
+    let right = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<&Node, With<stay_alive::LevelSelectRoot>>()
+            .single(app.world())
+            .expect("選關畫面的外框")
+            .padding
+            .right
+    };
+    assert_eq!(right(&mut app), Val::Percent(sl::TOUCH_RESERVED * 100.0));
+    let buttons = &app.world().resource::<TouchButtons>().0;
+    assert!(!buttons.is_empty());
+    for b in buttons {
+        assert!(
+            b.rect.min.x >= 1.0 - sl::TOUCH_RESERVED,
+            "觸控按鈕 {} 在 x {} 起，伸進選關格子區",
+            b.label,
+            b.rect.min.x
+        );
+    }
+    app.world_mut().resource_mut::<TouchState>().active = false;
+    app.update();
+    assert_eq!(right(&mut app), Val::Px(sl::OVERLAY_PAD));
+}
+
+/// 第 9 關：倒車中的車亮倒車燈，停在格子裡的車不亮。
+#[test]
+fn reversing_car_shows_reverse_lights() {
+    let idx9 = (0..level_count())
+        .find(|&i| number_of(i) == 9)
+        .expect("要有第 9 關");
+    let mut app = scene_app_at(Some(idx9));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    app.update();
+    let lit = |app: &mut App| {
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<&Visibility, With<ReverseLight>>();
+        let all: Vec<Visibility> = q.iter(w).copied().collect();
+        (
+            all.len(),
+            all.iter().filter(|v| **v != Visibility::Hidden).count(),
+        )
+    };
+    let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+    assert!(cars > 0);
+    assert_eq!(lit(&mut app), (cars, 0), "停著的車不亮倒車燈");
+    app.world_mut().resource_mut::<SimWorld>().0.vehicles[0].phase = Phase::Reversing { hold: 1.0 };
+    app.update();
+    assert_eq!(lit(&mut app), (cars, 1), "倒車中的那一台要亮");
 }
 
 /// 換關時舊關卡的實體要先移除：假裝場景建的是別關，再進第 1 關，數量不能變成兩份。
@@ -2540,6 +2697,31 @@ fn touch_buttons_walk_title_to_level_and_back() {
     clear_current(&mut app);
     tap(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
+}
+
+/// 觸控選關：每一關（含第 7–9 關）都有自己的數字按鈕，點第 n 關的按鈕開始第 n 關。
+#[test]
+fn touch_level_select_reaches_every_level() {
+    for i in 0..level_count() {
+        let n = number_of(i);
+        let key = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+        ][n as usize - 1];
+        let mut app = touch_app();
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(state(&app), AppState::LevelSelect);
+        tap(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "第 {n} 關");
+        assert_eq!(current_level(&app), i, "點 {n} 開的是第 {n} 關");
+    }
 }
 
 #[test]
