@@ -125,12 +125,12 @@
 
 - **共用網格只有四個**：方塊、圓柱、球（都是單位大小）與合併成一個網格的鐵窗，每個零件的大小靠 Transform 縮放；材質是 `props::Mat` 列的那一組（43 種），整個遊戲各建一次（`PropAssets`）。模型與裝飾先算成純資料（`Part` 清單），測試直接檢查外框。
 - **裝飾的版面也放在 `props.rs`**（`decor`），`scene.rs` 只負責產生實體並提供每格建築的屋頂高度（`building_roofs`；`BUILDINGS` 多一欄取自 .glb 的模型高度）。道具模型的零件與裝飾都是不分層的實體，帶 `Decor` 標記。
-- **電線桿只立在地圖外**（離地圖 1.5 公尺以上）的人行道上，有騎樓的人行道不立；電線在 7.9 公尺高跨過地圖上空。地圖內不多出任何沒有判定的擋路物：`decor_does_not_block` 檢查地圖內 0.05–2.6 公尺高的裝飾都在 `walk_blocked` 裡（實際上地圖內只有路面標線與 3.9 公尺以上的立面裝飾）。
+- **電線桿只立在走不到的地方**：路緣內側 0.45 公尺的人行道上、離地圖 1.5 公尺以上，不立在騎樓頂下；每 15 公尺一根，人行道往地圖外延伸的盡頭外再各立一根（第 3–5 關整條人行道都有騎樓頂，桿子就立在盡頭外）。同一條路緣線上相鄰的桿子之間拉兩條電線，高 7.9 公尺，每關都至少有一段跨過地圖上空（`decor_has_taiwan_elements` 逐關檢查）。地圖內不多出任何沒有判定的擋路物：`decor_does_not_block` 檢查地圖內 0.05–2.6 公尺高的裝飾都在 `walk_blocked` 裡（實際上地圖內只有路面標線與 3.9 公尺以上的立面裝飾、電線）。
 - **機車停車格只畫在離車流路線夠遠的地方**（車身半寬加 0.4 公尺），所以第 3–5 關沒有；路緣線每面輪流紅線、黃線，斑馬線與終點前後 0.3 公尺不畫。
 - **頂樓加蓋與水塔只放在地圖 15 公尺內的建築上**：整條延伸的建築都放時第 1 關有 833 個裝飾實體，超過 800 的上限；立面每 4 公尺一組（二樓鐵窗、半數三樓鐵窗、三分之一冷氣、四分之一直立招牌）。
 - **違停機車與紙箱堆最高 1.45 公尺**（低於眼睛 1.6 公尺，和 core 不擋視線一致）；攤販仍是 0–2.2 公尺整塊實心，上面加紅白條紋遮陽棚（2.2–2.32 公尺），都不超出關卡檔的範圍（`prop_models_fit_their_rects`）。
 - **眼神接觸圖示的高度**：機車 1.9→2.0 公尺、公車 3.4→3.6 公尺（新模型的安全帽與車頂冷氣比較高）。
-- **測試**：`scooter_model_fits_hitbox`、`bus_model_fits_hitbox`、`decor_does_not_block`、`decor_avoids_crosswalks_and_goal` 是 `props.rs` 的單元測試；`decor_entity_budget`、`models_share_handles` 在 `headless.rs`。多加 `prop_models_fit_their_rects`、`decor_has_taiwan_elements`。`bus_mesh_follows_obb` 原本檢查單一車身網格的縮放，改成檢查大客車有 10 個以上的零件（外框由 `bus_model_fits_hitbox` 檢查）。
+- **測試**：`scooter_model_fits_hitbox`、`bus_model_fits_hitbox`、`decor_does_not_block`、`decor_avoids_crosswalks_and_goal` 是 `props.rs` 的單元測試；`decor_entity_budget`、`models_share_handles` 在 `headless.rs`。多加 `prop_models_fit_their_rects`、`decor_has_taiwan_elements`。`bus_mesh_follows_obb` 原本檢查單一車身網格的縮放，改成檢查大客車的子實體數等於 `vehicle_parts(Bus, id)` 的零件數、而且有路線牌材質（外框由 `bus_model_fits_hitbox` 檢查）；另加 `scooter_model_matches_parts` 對機車做同樣的檢查（面罩材質）。`bus_model_fits_hitbox` 也斷言前軸在車頭後 2.5 公尺（core 的前懸＝半長 − 軸距 / 2）、後軸再往後一個軸距。
 - **引擎聲不受影響**：引擎音源是獨立的 `EngineSlot` 實體、跟著 core 車輛位置走，沒有掛在車輛模型上。
 - **截圖**：六關遊玩視角各一張、機車（違停）與公車近看、標題（有騎士的機車）各一張，都是原生版；網頁版只跑 `cargo check --target wasm32-unknown-unknown`，沒有另拍網頁版截圖。
 - **沒有新字串**：招牌與路線牌不寫字，`ui_strings()` 不變。
