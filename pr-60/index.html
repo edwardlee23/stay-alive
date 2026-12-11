@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stay Alive 台灣過馬路</title>
+  <!-- 沒有圖示：免得瀏覽器去要 favicon.ico 而在 console 留下 404。 -->
+  <link rel="icon" href="data:,">
+  <style>
+    /* body 固定填滿可視區、大小不受子元素影響：Bevy 的 fit_canvas_to_parent 讓 canvas 跟著 body 縮放。 */
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #111; color: #ddd; }
+    body { display: flex; align-items: center; justify-content: center; font-family: sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; outline: none; }
+  </style>
+  <!-- 一般 script 比模組 script 先執行：要在 wasm 的 JS 膠水程式載入前換掉 AudioContext。 -->
+  <script>
+    // 瀏覽器要等使用者互動後才允許出聲：記下 Bevy（cpal）建立的 AudioContext，
+    // 每次按鍵或點擊時把還沒開始的恢復播放。在那之前音效照常排隊，只是沒有聲音。
+    const audioContexts = [];
+    const NativeAudioContext = window.AudioContext;
+    if (NativeAudioContext) {
+      window.AudioContext = class extends NativeAudioContext {
+        constructor(...args) {
+          super(...args);
+          audioContexts.push(this);
+        }
+      };
+    }
+    const resumeAudio = () => {
+      for (const ctx of audioContexts) {
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      }
+    };
+    for (const type of ["pointerdown", "keydown", "touchstart"]) {
+      document.addEventListener(type, resumeAudio, { capture: true });
+    }
+  </script>
+</head>
+<body>
+  <p id="status">載入中，第一次約需數十秒……</p>
+  <script type="module">
+    import init from "./stay_alive.js";
+
+    const status = document.getElementById("status");
+    // Bevy 建好 canvas 後拿掉載入訊息，並讓 canvas 取得焦點，鍵盤才有作用。
+    new MutationObserver((_, observer) => {
+      const canvas = document.querySelector("canvas");
+      if (canvas) {
+        status.remove();
+        canvas.focus();
+        observer.disconnect();
+      }
+    }).observe(document.body, { childList: true });
+
+    try {
+      await init();
+    } catch (e) {
+      // winit 在網頁上用丟例外的方式交出主迴圈，這不是錯誤。
+      if (!String(e).includes("Using exceptions for control flow")) {
+        status.textContent = "載入失敗：" + e;
+        throw e;
+      }
+    }
+  </script>
+</body>
+</html>

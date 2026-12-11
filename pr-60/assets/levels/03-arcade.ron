@@ -1,0 +1,144 @@
+// 第 3 關：騎樓。座標為地面平面 (x, y)，y 朝北，單位公尺；地圖 (0,0)..(30,70)。
+// 南北向的街：西側建築 x 0–6、西側騎樓 x 6–9、車道 x 9–21（四線）、東側騎樓 x 21–24、東側建築 x 24–30。
+// 玩家從南走到北，沿東側騎樓走約 60 公尺；騎樓上的違停機車、攤販、雜物有三段完全堵死，只能走到車道邊繞過去。
+// 台灣靠右行駛：南下在西半（外側 x 10.1、內側 x 13.5），北上在東半（內側 x 16.5、外側 x 19.9）。
+// 北上外側車道汽機車同一條路線（機車跟在汽車後面，不會互相穿過）：汽車車身 x 19.0–20.8，
+// 貼著違停走的行人（中心 x 20.65，身體 x 20.35–20.95）仍會被汽車擦撞。
+// 騎樓柱子在路緣側（東 x 21.2–21.6、西 x 8.4–8.8），畫面把騎樓往地圖外延伸 30 公尺後
+// 從 y = -28 起每 4 公尺一根，也就是 y = 4k（±0.2）；柱子和畫面一樣擋路。靠路緣的道具都放在柱子之間，
+// 畫面上不重疊（scene.rs 的 props_do_not_overlap_arcade_pillars 檢查）；堵死的那三段離前一根柱子
+// 留 0.7 公尺，行人（寬 0.6 公尺）才擠得出騎樓繞過去。
+// 車輛路線的起訖點放在地圖外 35 公尺，車才不會在畫面路面中憑空出現或消失。
+// 沒有斑馬線，沒有人會停讓。
+(
+    id: "03-arcade",
+    title: "第 3 關：騎樓",
+    intro: "騎樓是人行道，理論上。",
+    size: (x: 30, y: 70),
+    start: (x: 22.5, y: 3),
+    // 開局朝北，看得到整條騎樓。
+    start_yaw: 1.5707964,
+    goal: (min: (x: 21, y: 64), max: (x: 24, y: 68)),
+    // 道路兩側的建築
+    blocked: [
+        (min: (x: 0, y: 0), max: (x: 6, y: 70)),
+        (min: (x: 24, y: 0), max: (x: 30, y: 70)),
+    ],
+    // 建築與車道之間的騎樓；畫面上整條都有騎樓頂與柱子。
+    sidewalks: [
+        (min: (x: 6, y: 0), max: (x: 9, y: 70)),
+        (min: (x: 21, y: 0), max: (x: 24, y: 70)),
+    ],
+    crosswalks: [],
+    occluders: [
+        (min: (x: 0, y: 0), max: (x: 6, y: 70)),
+        (min: (x: 24, y: 0), max: (x: 30, y: 70)),
+    ],
+    props: [
+        // 東側第一段堵死（y 12.9–15）：三台機車橫停整排，靠店面那側堆滿紙箱。
+        (kind: parked_scooter, rect: (min: (x: 21, y: 12.9), max: (x: 22.9, y: 13.6))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 13.6), max: (x: 22.9, y: 14.3))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 14.3), max: (x: 22.9, y: 15))),
+        (kind: clutter, rect: (min: (x: 22.9, y: 12.9), max: (x: 24, y: 15))),
+        // 店家的貨堆到騎樓中間，還過得去。
+        (kind: clutter, rect: (min: (x: 23, y: 22), max: (x: 24, y: 23.5))),
+        // 第二段堵死（y 28.9–31.1）：小吃攤把整個騎樓佔滿。
+        (kind: stall, rect: (min: (x: 21, y: 28.9), max: (x: 24, y: 31.1))),
+        // 靠店面的攤販，還過得去，但擋住視線。
+        (kind: stall, rect: (min: (x: 22.9, y: 37), max: (x: 24, y: 39))),
+        // 第三段堵死（y 44.9–47）：三台機車橫停，旁邊再擺一攤。
+        (kind: parked_scooter, rect: (min: (x: 21, y: 44.9), max: (x: 22.9, y: 45.6))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 45.6), max: (x: 22.9, y: 46.3))),
+        (kind: parked_scooter, rect: (min: (x: 21, y: 46.3), max: (x: 22.9, y: 47))),
+        (kind: stall, rect: (min: (x: 22.9, y: 44.9), max: (x: 24, y: 47))),
+        // 靠店面順向停的機車，還過得去。
+        (kind: parked_scooter, rect: (min: (x: 23.2, y: 55), max: (x: 23.9, y: 56.9))),
+        // 西側騎樓也一樣。
+        (kind: parked_scooter, rect: (min: (x: 7.1, y: 18.4), max: (x: 9, y: 19.1))),
+        (kind: parked_scooter, rect: (min: (x: 7.1, y: 19.1), max: (x: 9, y: 19.8))),
+        (kind: clutter, rect: (min: (x: 6, y: 26), max: (x: 7.2, y: 28))),
+        (kind: stall, rect: (min: (x: 6, y: 36.4), max: (x: 9, y: 38.9))),
+        (kind: parked_scooter, rect: (min: (x: 7.1, y: 52.4), max: (x: 9, y: 53.1))),
+    ],
+    // 沒有行人號誌；車流群組常綠。
+    signal: (
+        cycle: 60.0,
+        ped_green: (0.0, 0.0),
+        ped_flash_last: 0.0,
+        ped_signal: false,
+        car_groups: [
+            (green: (0.0, 60.0), yellow: 0.0),
+        ],
+    ),
+    spawners: [
+        // 北上外側汽車：貼著騎樓開。外側車道的車流間隔（汽車 7–18 秒、機車 10–22 秒）決定
+        // 不回頭看就繞出去的死亡率（#9 調整：原本 3–8、3–7 秒，200 局死 84.5%，現在約 54%）。
+        (
+            kind: car,
+            route: [(x: 19.9, y: -35), (x: 19.9, y: 105)],
+            speed: 9.0,
+            interval: (7.0, 18.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: arcade_blocked,
+        ),
+        // 北上外側機車：和汽車同一條路線。
+        (
+            kind: scooter,
+            route: [(x: 19.9, y: -35), (x: 19.9, y: 105)],
+            speed: 11.0,
+            interval: (10.0, 22.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: arcade_blocked,
+        ),
+        // 北上內側汽車
+        (
+            kind: car,
+            route: [(x: 16.5, y: -35), (x: 16.5, y: 105)],
+            speed: 12.0,
+            interval: (4.0, 10.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: arcade_blocked,
+        ),
+        // 南下內側汽車
+        (
+            kind: car,
+            route: [(x: 13.5, y: 105), (x: 13.5, y: -35)],
+            speed: 12.0,
+            interval: (4.0, 10.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: arcade_blocked,
+        ),
+        // 南下外側汽機車
+        (
+            kind: car,
+            route: [(x: 10.1, y: 105), (x: 10.1, y: -35)],
+            speed: 9.0,
+            interval: (4.0, 10.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: arcade_blocked,
+        ),
+        (
+            kind: scooter,
+            route: [(x: 10.1, y: 105), (x: 10.1, y: -35)],
+            speed: 11.0,
+            interval: (3.0, 8.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: arcade_blocked,
+        ),
+    ],
+    seed: 1,
+    // 開局前先空跑 30 秒：玩家一開局就看到已經建立的車流。
+    warm_up: 30.0,
+)
