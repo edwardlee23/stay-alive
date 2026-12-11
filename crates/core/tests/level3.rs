@@ -118,3 +118,62 @@ fn arcade_is_actually_blocked() {
         "騎樓不應該有一路只走人行道、不碰道具就到終點的路"
     );
 }
+
+/// 輪椅（#55）：東側騎樓與車道之間的高低差只在斜坡上下得去，斜坡一個一個分開。第一段堵死（y 12.9–15）
+/// 旁的斜坡（y 12.2–15.8）兩側都是高低差，整個被違停機車佔住，輪椅擠不過去；它前後的斜坡
+/// （y 8.2–11.8、16.2–19.8）上下得去。成年人哪裡都跨得過路緣。
+#[test]
+fn wheelchair_needs_ramps_and_one_is_blocked() {
+    let lv = level3();
+    let r = Profile::WHEELCHAIR.radius;
+    let hits = |blocked: &[Rect], c: V2, r: f32| {
+        blocked.iter().any(|b| {
+            let n = V2::new(c.x.clamp(b.min.x, b.max.x), c.y.clamp(b.min.y, b.max.y));
+            (c - n).len() < r
+        })
+    };
+    let curb_at = |y: f32| lv.curbs.iter().any(|c| c.contains(V2::new(21.05, y)));
+    let wheel = lv.walk_blocked_for(&Profile::WHEELCHAIR);
+    let adult = lv.walk_blocked_for(&Profile::ADULT);
+    // 站在路緣線（x 21.05）上：輪椅只有在斜坡上才不會撞到東西。
+    let at = |y: f32| V2::new(21.05, y);
+    for y in [10.0, 18.0, 26.0, 34.0, 42.0, 50.0] {
+        assert!(!hits(&wheel, at(y), r), "y {y} 應該是斜坡");
+    }
+    // 都離柱子（y = 4k）2 公尺，也沒有道具：擋住輪椅的只有高低差。
+    for y in [6.0, 22.0, 38.0, 54.0, 66.0] {
+        assert!(hits(&wheel, at(y), r), "y {y} 應該是高低差");
+        assert!(!hits(&adult, at(y), R), "成年人在 y {y} 跨得過路緣");
+    }
+    // 被佔住的斜坡是獨立的一個：兩側（y 11.8–12.2、15.8–16.2）是高低差。
+    for y in [12.0, 16.0] {
+        assert!(
+            curb_at(y),
+            "y {y} 應該是高低差，把被佔住的斜坡和旁邊的斜坡分開"
+        );
+    }
+    // 那個斜坡本身沒有高低差（真的是斜坡），但整段被機車佔住，輪椅過不去。
+    let mut y = 12.25;
+    while y <= 15.75 {
+        assert!(!curb_at(y), "y {y} 應該是斜坡");
+        assert!(
+            hits(&wheel, at(y), r),
+            "y {y}：被機車佔住的斜坡，輪椅不該過得去"
+        );
+        y += 0.05;
+    }
+}
+
+/// 東側路緣線（x 21.05）上每一點不是高低差就是斜坡（畫成警示帶），兩者不重疊。
+#[test]
+fn east_curb_line_is_curb_or_ramp() {
+    let lv = level3();
+    let mut y = 0.05;
+    while y < 70.0 {
+        let p = V2::new(21.05, y);
+        let curb = lv.curbs.iter().any(|c| c.contains(p));
+        let ramp = lv.ramps.iter().any(|c| c.contains(p));
+        assert!(curb || ramp, "y {y} 既不是高低差也不是斜坡");
+        y += 0.1;
+    }
+}

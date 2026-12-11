@@ -31,13 +31,14 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 - 介面文字、文件、註解、commit 一律繁體中文（台灣）；程式識別字用英文。commit 用 Conventional Commits，主旨可中文。
 - `stay-alive-core` 是純邏輯，不依賴 Bevy，全部單元測試；`stay-alive` 只負責輸入、3D 畫面與狀態切換。
-- 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺。
+- 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺（輪椅使用者坐姿 1.2 公尺，見 `Profile::eye_height`）。
 - 鏡頭水平 FOV 預設 85°（設定可調 70–100°）；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
 - 模擬固定步長 `DT = 1.0 / 60.0`。
 - 素材只能自製、CC0 或 OFL，每個都列在 `ASSETS.md`（檔名、作者、授權、來源 URL）。
 - 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。
 - 每筆數據都要有 https 來源 URL、資料期間與 `verified_on`（YYYY-MM-DD）。
 - 網頁版需要 Bevy 的 `webgl2` feature：多數瀏覽器還沒有 WebGPU。只加在 wasm32 target 的依賴上。
+- 觸控只在摸過螢幕（或網頁版主要指標是觸控）後才出現按鈕與改變輸入，之後改用真的滑鼠就關掉（網頁版主要指標是觸控時（手機、平板），滑鼠事件（觸控筆或外接滑鼠）不會關掉觸控，遊玩也不鎖游標）；有手指按著或剛觸控過時不採用滑鼠移動量（網頁版 winit 把觸控也送成滑鼠移動）；觸控按鈕送出各畫面已有的按鍵，不另寫畫面邏輯，只用鍵鼠時行為不變。新畫面或新按鍵要在 `touch.rs` 的 `buttons_for` 補上對應的按鈕。
 
 ## 合併、發佈與依賴更新
 
@@ -63,18 +64,18 @@ crates/core/src/lib.rs          模組宣告、re-export
 crates/core/src/geom.rs         V2、Rect、Obb、相交判定、角度差
 crates/core/src/rng.rs          可重現的 xorshift 亂數
 crates/core/src/signal.rs       號誌時相
-crates/core/src/death.rs        DeathKind
-crates/core/src/level.rs        LevelDef（RON）與驗證
-crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
+crates/core/src/death.rs        DeathKind（第 7–9 關加違停擋視線、無人行道、倒車）
+crates/core/src/level.rs        LevelDef（RON）與驗證、違停廂型車（擋視線也擋駕駛視線）、倒車路線、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）
+crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓；倒車出停車格（停著、倒車燈、倒車中 s 遞減、車尾死角）
 crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
-crates/core/src/pedestrian.rs   行人移動與轉頭
-crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）、每關最佳安全評分與無盡生存解鎖規則
+crates/core/src/pedestrian.rs   行人移動與轉頭、Profile（步速、轉頭、身寬、眼高、要不要斜坡）
+crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）、每關最佳安全評分與無盡生存解鎖規則（解鎖過就記住，新增關卡不重新上鎖）
 crates/core/src/settings.rs     Settings：視野角、走路晃動、音量、滑鼠靈敏度（RON；壞檔用預設、超出範圍夾回）
 crates/core/src/score.rs        Score：關卡模式的安全評分（等綠燈、不走進車道、不搶在車前；不計時）
 crates/core/src/sim.rs          World：一步模擬、結果判定、記錄安全評分
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/src/endless.rs      無盡生存：逐日難度（只調車流）、每天去程與回程挑關
-crates/core/src/story.rs        劇情模式：章節定義（RON）、角色（Role → Profile、手機）與驗證
+crates/core/src/story.rs        劇情模式：章節定義（RON）、角色（Role → Profile、手機；長輩、家長、學生、輪椅使用者）與驗證
 crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、各關全知機器人與 policy_for、run_robot、tally（各測試以 #[path] 引入）
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/core/tests/level2.rs     第 2 關（左轉車）整合測試
@@ -82,10 +83,13 @@ crates/core/tests/level3.rs     第 3 關（騎樓被佔）整合測試
 crates/core/tests/level4.rs     第 4 關（綠燈秒數過短）整合測試
 crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/level6.rs     第 6 關（大車轉彎：內輪差與死角）整合測試
+crates/core/tests/level7.rs     第 7 關（違停擋視線）整合測試
+crates/core/tests/level8.rs     第 8 關（路口無人行道）整合測試
+crates/core/tests/level9.rs     第 9 關（倒車出停車格）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
 crates/core/tests/score.rs      安全評分：每關全知機器人過關都拿滿分、不看號誌直走會扣分
 crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
-crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩與家長的粗心玩法比成年人容易死
+crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩、家長與輪椅使用者的粗心玩法比成年人容易死
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
@@ -95,16 +99,17 @@ crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死�
 crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段落推進、死亡重走、章末記錄、依角色建世界與 HUD 標題
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關；標題背景的車流、套用設定的視野角
-crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
-crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿；產生道具模型與街景裝飾
-crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記（汽車用 Kenney 模型，機車與公車用 props）
-crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線、機車格、電線桿）
+crates/game/src/input.rs        鍵盤與滑鼠（加上觸控搖桿與拖曳）→ PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock；觸控啟用時不鎖）
+crates/game/src/touch.rs        觸控（手機與平板）：各畫面的觸控按鈕送出同一個按鍵、遊玩中左半虛擬搖桿右半拖曳轉頭、按鈕與搖桿圖示
+crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）、斜坡警示帶；產生道具模型與街景裝飾
+crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記、倒車燈（汽車用 Kenney 模型，機車與公車用 props）
+crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆、違停廂型車，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線（違停廂型車靠著的路緣畫紅線）、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
 crates/game/src/screens.rs      標題、選關（含每關最佳評分）、選章、劇情開場、暫停、死亡、過關（含安全評分）與章末畫面
 crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面
 crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
 crates/game/src/audio.rs        音效：執行時合成（引擎、喇叭、號誌、撞擊、介面、環境音），音量依設定
-crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
+crates/game/src/camera.rs       第一人稱鏡頭（眼高依角色）、輪椅的手、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型覆蓋測試：遊戲會顯示的字都要在 Cubic 11 裡
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
@@ -115,12 +120,15 @@ assets/levels/03-arcade.ron
 assets/levels/04-short-green.ron
 assets/levels/05-no-signal.ron
 assets/levels/06-big-vehicle.ron
+assets/levels/07-parked-van.ron
+assets/levels/08-no-sidewalk.ron
+assets/levels/09-reversing.ron
 assets/data/facts.toml
-assets/story/chapters.ron       劇情模式三章的角色、段落、串場文字、章末與手機訊息
+assets/story/chapters.ron       劇情模式四章的角色、段落、串場文字、章末與手機訊息
 assets/fonts/Cubic_11.ttf
 assets/fonts/OFL.txt
 assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
-web/index.html                  wasm 載入頁
+web/index.html                  wasm 載入頁（viewport 禁止縮放、觸控不捲動）
 .github/workflows/ci.yml
 .github/workflows/pages.yml
 .github/workflows/release.yml   推 v* tag 時建 Windows、Linux 執行檔並發到 GitHub Releases
@@ -135,3 +143,4 @@ web/index.html                  wasm 載入頁
 - 第 3 階段完成：PR #36（存檔與解鎖）、#37（無盡生存 core）、#39（無盡生存遊玩）已合併。
 - 第 4 階段完成：PR #41（劇情模式 core）、#42（劇情模式遊玩：選章、開場、段落推進、手機畫面）已合併。
 - 第 5 階段完成：PR #44（設定選單與標題畫面）、#45（程式合成音效）、#46（自製機車、公車與台灣街景裝飾）已合併。
+- 關卡追加：第 7–9 關（違停擋視線、路口無人行道、倒車出停車格，#50）。夜間無照明另開 #51。

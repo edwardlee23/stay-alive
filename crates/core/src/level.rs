@@ -4,7 +4,7 @@ use crate::death::DeathKind;
 use crate::geom::{Rect, V2};
 use crate::pedestrian::Profile;
 use crate::signal::SignalPlan;
-use crate::vehicle::route_len;
+use crate::vehicle::{point_at, route_len};
 use serde::Deserialize;
 use std::fmt;
 
@@ -26,9 +26,19 @@ pub const LEVEL5_RON: &str = include_str!("../../../assets/levels/05-no-signal.r
 /// 第 6 關的 RON 原文。
 pub const LEVEL6_RON: &str = include_str!("../../../assets/levels/06-big-vehicle.ron");
 
+/// 第 7 關的 RON 原文。
+pub const LEVEL7_RON: &str = include_str!("../../../assets/levels/07-parked-van.ron");
+
+/// 第 8 關的 RON 原文。
+pub const LEVEL8_RON: &str = include_str!("../../../assets/levels/08-no-sidewalk.ron");
+
+/// 第 9 關的 RON 原文。
+pub const LEVEL9_RON: &str = include_str!("../../../assets/levels/09-reversing.ron");
+
 /// 依關卡順序排列的 RON 原文；`LEVELS[0]` 就是 `LEVEL1_RON`。
 pub const LEVELS: &[&str] = &[
-    LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON, LEVEL6_RON,
+    LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL4_RON, LEVEL5_RON, LEVEL6_RON, LEVEL7_RON, LEVEL8_RON,
+    LEVEL9_RON,
 ];
 
 /// 關卡總數。
@@ -107,18 +117,36 @@ pub struct Spawner {
     pub stop_line: f32,
     /// 撞到玩家時的死因。
     pub death: DeathKind,
+    /// 倒車出停車格：有的話，這個產生器開局時就放一台停在格子裡的車，
+    /// 停 interval 內的隨機秒數後倒車出來，接上路線再往前開；之後不再放車。
+    #[serde(default)]
+    pub reverse: Option<Reverse>,
 }
 
-/// 道具種類：路上的違停機車、攤販與雜物。
+/// 倒車出停車格的路線。
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Reverse {
+    /// 倒車時前保險桿走的折線，依車頭方向排列：第一點是倒完時前保險桿在路線上的位置（接點），
+    /// 最後一點是停在格子裡時前保險桿的位置。倒車時沿這條線往回走（s 遞減）。
+    pub path: Vec<V2>,
+    /// 接點沿路線的距離（公尺）：倒完後從這裡往前開。
+    pub join: f32,
+    /// 倒完、往前開之後撞到人的死因（倒車時撞到人用產生器的 death）。
+    pub drive_death: DeathKind,
+}
+
+/// 道具種類：路上的違停機車、攤販、雜物與違停廂型車。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PropKind {
     ParkedScooter,
     Stall,
     Clutter,
+    /// 違停的廂型車：比眼睛高，擋行人視線，也擋駕駛看行人。
+    ParkedVan,
 }
 
-/// 一個道具：行人走不過去；只有攤販擋視線（其他都矮於眼睛）。
+/// 一個道具：行人走不過去；攤販與違停廂型車擋視線（其他都矮於眼睛）。
 #[derive(Clone, Debug, Deserialize)]
 pub struct Prop {
     pub kind: PropKind,
@@ -154,6 +182,14 @@ pub struct LevelDef {
     /// 行人號誌桿的位置；空的話在每條斑馬線兩端各放一支。燈面朝向最近那條斑馬線的另一端。
     #[serde(default)]
     pub ped_signal_posts: Vec<V2>,
+    /// 高低差：人行道、騎樓與車道之間沒有斜坡的路緣。輪椅（`Profile::needs_ramp`）當牆，
+    /// 其他人跨得過去；沒畫到的路緣就是斜坡。
+    #[serde(default)]
+    pub curbs: Vec<Rect>,
+    /// 斜坡：只是畫面，在路緣上畫黃色警示帶標出哪裡上下得去（市區道路及附屬工程設計標準第 20 條：
+    /// 路面高低差變化位置應設置警示帶）。不擋任何人，不能和高低差重疊。
+    #[serde(default)]
+    pub ramps: Vec<Rect>,
 }
 
 /// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
@@ -393,7 +429,16 @@ impl LevelDef {
             .collect()
     }
 
-    /// 擋視線的範圍：occluders 加上攤販；機車與雜物矮於眼睛，不擋。
+    /// 這個身體走不過去的範圍：walk_blocked，要斜坡的（輪椅）再加上高低差。
+    pub fn walk_blocked_for(&self, profile: &Profile) -> Vec<Rect> {
+        let mut out = self.walk_blocked();
+        if profile.needs_ramp {
+            out.extend(self.curbs.iter().copied());
+        }
+        out
+    }
+
+    /// 擋視線的範圍：occluders 加上攤販與違停廂型車；機車與雜物矮於眼睛，不擋。
     pub fn sight_blocked(&self) -> Vec<Rect> {
         self.occluders
             .iter()
@@ -401,9 +446,18 @@ impl LevelDef {
             .chain(
                 self.props
                     .iter()
-                    .filter(|p| p.kind == PropKind::Stall)
+                    .filter(|p| matches!(p.kind, PropKind::Stall | PropKind::ParkedVan))
                     .map(|p| p.rect),
             )
+            .collect()
+    }
+
+    /// 擋住駕駛看行人的範圍：違停廂型車。建築與攤販不算（既有關卡的車流行為不變）。
+    pub fn driver_view_blocked(&self) -> Vec<Rect> {
+        self.props
+            .iter()
+            .filter(|p| p.kind == PropKind::ParkedVan)
+            .map(|p| p.rect)
             .collect()
     }
 }
@@ -476,6 +530,36 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         }
     }
 
+    for (i, r) in lv.curbs.iter().enumerate() {
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("高低差 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("高低差 {i} 不在地圖範圍內"));
+        }
+        if r.expand(Profile::WHEELCHAIR.radius).contains(lv.start) {
+            return invalid(format!("高低差 {i} 蓋住起點（含輪椅半徑）"));
+        }
+        if r.contains(goal_center) {
+            return invalid(format!("高低差 {i} 蓋住終點中心"));
+        }
+    }
+
+    for (i, r) in lv.ramps.iter().enumerate() {
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("斜坡 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("斜坡 {i} 不在地圖範圍內"));
+        }
+        let overlaps = |c: &Rect| {
+            r.min.x < c.max.x && c.min.x < r.max.x && r.min.y < c.max.y && c.min.y < r.max.y
+        };
+        if let Some(j) = lv.curbs.iter().position(overlaps) {
+            return invalid(format!("斜坡 {i} 和高低差 {j} 重疊"));
+        }
+    }
+
     if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
         return invalid("暖機秒數必須是 >= 0 的有限數".into());
     }
@@ -526,6 +610,49 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         if !(sp.interval.0 > 0.0 && sp.interval.0 <= sp.interval.1) {
             return invalid(format!("產生器 {i} 的間隔必須滿足 0 < 最短 <= 最長"));
         }
+        if let Some(rev) = &sp.reverse {
+            validate_reverse(i, sp, rev)?;
+        }
+    }
+    Ok(())
+}
+
+/// 倒車路線：至少兩點、接點在路線範圍內且和路線上那一點重合、倒完時車頭朝路線方向；
+/// 有軸距的車（大客車）不倒車。
+fn validate_reverse(i: usize, sp: &Spawner, rev: &Reverse) -> Result<(), LevelError> {
+    if sp.kind.wheelbase().is_some() {
+        return invalid(format!("產生器 {i}：有軸距的車不能倒車"));
+    }
+    if rev.path.len() < 2 || route_len(&rev.path) <= 0.0 {
+        return invalid(format!("產生器 {i} 的倒車路線至少要 2 個不同的點"));
+    }
+    if !(rev.join.is_finite() && (0.0..=route_len(&sp.route)).contains(&rev.join)) {
+        return invalid(format!("產生器 {i} 的倒車接點必須在路線範圍內"));
+    }
+    let (at, heading) = point_at(&sp.route, rev.join);
+    let (start, start_heading) = point_at(&rev.path, 0.0);
+    if (at - start).len() > 0.05 {
+        return invalid(format!(
+            "產生器 {i} 的倒車路線第一點 {start:?} 必須在路線的接點 {at:?} 上"
+        ));
+    }
+    // 弧線用折線近似，第一段和切線差半個折角；容許約 6 度。
+    if crate::geom::angle_diff(heading, start_heading).abs() > 0.1 {
+        return invalid(format!("產生器 {i} 的倒車路線在接點的方向必須和路線相同"));
+    }
+    // sim 只看接點前 REVERSE_AHEAD 內有沒有來車才倒車；倒車時車身（前保險桿走倒車路線，
+    // 加上半車寬）伸到接點前的部分不能超出這個範圍，不然會倒進沒看到的來車。
+    let dir = crate::geom::V2::from_angle(heading);
+    let ahead = rev
+        .path
+        .iter()
+        .map(|&p| (p - at).dot(dir))
+        .fold(0.0_f32, f32::max);
+    let reach = ahead + sp.kind.half_extents().y;
+    if reach > crate::vehicle::REVERSE_AHEAD {
+        return invalid(format!(
+            "產生器 {i} 的倒車路線伸到接點前 {reach:.1} 公尺（含半車寬），超過 REVERSE_AHEAD"
+        ));
     }
     Ok(())
 }
@@ -637,6 +764,79 @@ mod tests {
         );
     }
 
+    /// 高低差（curbs）沒寫時是空的；寫了只擋要斜坡的身體（輪椅），其他人照走。
+    #[test]
+    fn curbs_block_only_wheelchair() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).unwrap();
+        assert!(lv.curbs.is_empty(), "沒寫 curbs 時預設空");
+        let t = text(0.5, 0, ROUTE2).replace(
+            "seed: 1,",
+            "seed: 1,\n    curbs: [(min: (x: 20.0, y: 0.0), max: (x: 20.2, y: 40.0))],",
+        );
+        let lv = load_level(&t).expect("應該能載入");
+        assert_eq!(lv.curbs.len(), 1);
+        let n = lv.walk_blocked().len();
+        assert_eq!(lv.walk_blocked_for(&Profile::ADULT).len(), n);
+        assert_eq!(lv.walk_blocked_for(&Profile::PARENT).len(), n);
+        let w = lv.walk_blocked_for(&Profile::WHEELCHAIR);
+        assert_eq!(w.len(), n + 1);
+        assert!(w.contains(&lv.curbs[0]));
+    }
+
+    /// 斜坡（ramps）只是畫面上的警示帶，不擋任何人；不能和高低差重疊、要在地圖內。
+    #[test]
+    fn ramps_are_visual_only() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).unwrap();
+        assert!(lv.ramps.is_empty(), "沒寫 ramps 時預設空");
+        let with = |ramp: &str| {
+            text(0.5, 0, ROUTE2).replace(
+                "seed: 1,",
+                &format!(
+                    "seed: 1,\n    curbs: [(min: (x: 20.0, y: 0.0), max: (x: 20.2, y: 20.0))],\n    ramps: [{ramp}],"
+                ),
+            )
+        };
+        let lv = load_level(&with("(min: (x: 20.0, y: 20.0), max: (x: 20.3, y: 24.0))"))
+            .expect("貼著高低差的斜坡合法");
+        assert_eq!(lv.ramps.len(), 1);
+        assert_eq!(
+            lv.walk_blocked_for(&Profile::WHEELCHAIR).len(),
+            lv.walk_blocked().len() + lv.curbs.len(),
+            "斜坡不擋路"
+        );
+        for bad in [
+            "(min: (x: 20.0, y: 19.0), max: (x: 20.3, y: 24.0))",
+            "(min: (x: 20.3, y: 20.0), max: (x: 20.0, y: 24.0))",
+            "(min: (x: 20.0, y: 38.0), max: (x: 20.3, y: 41.0))",
+        ] {
+            assert!(
+                matches!(load_level(&with(bad)), Err(LevelError::Invalid(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn bad_curb_is_invalid() {
+        for curb in [
+            // min 不小於 max
+            "(min: (x: 20.2, y: 0.0), max: (x: 20.0, y: 40.0))",
+            // 超出地圖
+            "(min: (x: 20.0, y: -1.0), max: (x: 20.2, y: 40.0))",
+            // 蓋住起點（含輪椅半徑）
+            "(min: (x: 5.2, y: 0.0), max: (x: 5.4, y: 10.0))",
+            // 蓋住終點中心
+            "(min: (x: 32.0, y: 30.0), max: (x: 33.0, y: 35.0))",
+        ] {
+            let t = text(0.5, 0, ROUTE2)
+                .replace("seed: 1,", &format!("seed: 1,\n    curbs: [{curb}],"));
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "{curb}"
+            );
+        }
+    }
+
     #[test]
     fn id_number_reads_all_leading_digits() {
         assert_eq!(id_number("05-no-signal"), Some(5));
@@ -717,7 +917,10 @@ mod tests {
         let islands: Vec<&Rect> = lv.sidewalks.iter().filter(|s| lv.is_island(s)).collect();
         assert_eq!(islands.len(), 1);
         assert_eq!((islands[0].min.x, islands[0].max.x), (28.0, 30.0));
-        for text in [LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON, LEVEL6_RON] {
+        for text in [
+            LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON, LEVEL6_RON, LEVEL7_RON, LEVEL8_RON,
+            LEVEL9_RON,
+        ] {
             let lv = load_level(text).unwrap();
             assert!(!lv.sidewalks.iter().any(|s| lv.is_island(s)), "{}", lv.id);
         }
@@ -809,6 +1012,62 @@ mod tests {
             "ped_flash_last: 8.0,\n        ped_signal: false,",
         );
         assert!(load_level(&t).is_ok());
+    }
+
+    /// 違停廂型車擋行人視線也擋駕駛視線；違停機車都不擋。
+    #[test]
+    fn parked_van_blocks_sight_and_driver_view() {
+        let van = "props: [(kind: parked_van, rect: (min: (x: 20.0, y: 5.0), max: (x: 22.0, y: 11.0))), (kind: parked_scooter, rect: (min: (x: 25.0, y: 5.0), max: (x: 26.0, y: 7.0)))],\n    signal:";
+        let t = text(0.5, 0, ROUTE2).replace("signal:", van);
+        let lv = load_level(&t).expect("應該能載入");
+        let van_rect = lv.props[0].rect;
+        assert!(lv.sight_blocked().contains(&van_rect));
+        assert_eq!(lv.driver_view_blocked(), vec![van_rect]);
+        assert!(lv.walk_blocked().contains(&van_rect), "廂型車也擋路");
+        assert!(!lv.sight_blocked().contains(&lv.props[1].rect));
+    }
+
+    /// 倒車路線：第一點要在路線的接點上、方向相同；大客車不倒車。
+    #[test]
+    fn reverse_path_is_validated() {
+        let ok = "death: right_turn_no_yield,\n        reverse: Some((path: [(x: 4.0, y: 0.0), (x: 6.0, y: 0.0), (x: 6.0, y: 5.0)], join: 4.0, drive_death: no_sidewalk)),";
+        let t = text(0.5, 0, ROUTE2).replace("death: right_turn_no_yield,", ok);
+        let lv = load_level(&t).expect("應該能載入");
+        assert_eq!(lv.spawners[0].reverse.as_ref().unwrap().join, 4.0);
+        assert!(
+            load_level(&text(0.5, 0, ROUTE2)).unwrap().spawners[0]
+                .reverse
+                .is_none()
+        );
+        for bad in [
+            // 第一點不在接點上
+            "reverse: Some((path: [(x: 5.0, y: 0.0), (x: 6.0, y: 0.0)], join: 4.0, drive_death: no_sidewalk)),",
+            // 方向和路線相反
+            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 2.0, y: 0.0)], join: 4.0, drive_death: no_sidewalk)),",
+            // 接點超出路線
+            "reverse: Some((path: [(x: 40.0, y: 0.0), (x: 42.0, y: 0.0)], join: 40.0, drive_death: no_sidewalk)),",
+            // 只有一點
+            "reverse: Some((path: [(x: 4.0, y: 0.0)], join: 4.0, drive_death: no_sidewalk)),",
+            // 倒車路線超出接點太多（8 公尺加半車寬 0.9 > REVERSE_AHEAD）：
+            // sim 判斷能不能倒車只看接點前 REVERSE_AHEAD 內的來車，超出的部分會被沒看到的車撞上
+            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 12.0, y: 0.0), (x: 12.0, y: 5.0)], join: 4.0, drive_death: no_sidewalk)),",
+        ] {
+            let t = text(0.5, 0, ROUTE2).replace(
+                "death: right_turn_no_yield,",
+                &format!("death: right_turn_no_yield,\n        {bad}"),
+            );
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "{bad}"
+            );
+        }
+        let bus = text(0.5, 0, ROUTE2)
+            .replace("kind: car", "kind: bus")
+            .replace("death: right_turn_no_yield,", ok);
+        assert!(
+            matches!(load_level(&bus), Err(LevelError::Invalid(_))),
+            "大客車不倒車"
+        );
     }
 
     #[test]
