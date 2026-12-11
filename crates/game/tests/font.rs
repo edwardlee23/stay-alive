@@ -62,18 +62,31 @@ fn game_texts() -> Vec<String> {
     texts
 }
 
-/// Rust 原始碼裡字串與字元字面值中的非 ASCII 字元（跳過註解與 `#[cfg(test)]` 之後的測試碼）。
+/// Rust 原始碼裡字串與字元字面值中的非 ASCII 字元（`\u{…}` 跳脫會解碼）。跳過註解，
+/// 也跳過 `#[cfg(test)]` 標記的那一個項目（到它的 `;` 或配對的 `}` 為止），之後的程式碼照收。
 /// 程式裡直接組出的畫面文字（例如全形空白分隔的標題）不在 ui_strings，靠這裡收進字集。
 fn literal_chars(src: &str) -> BTreeSet<char> {
-    let src = src.split("#[cfg(test)]").next().unwrap_or("");
     let cs: Vec<char> = src.chars().collect();
+    let attr: Vec<char> = "#[cfg(test)]".chars().collect();
     let mut out = BTreeSet::new();
+    // 正在跳過 #[cfg(test)] 項目時為 true；depth 是該項目裡的大括號層數。
+    let mut skipping = false;
+    let mut depth = 0usize;
     let mut i = 0;
     let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let keep = |out: &mut BTreeSet<char>, skipping: bool, c: char| {
+        if !skipping && !c.is_ascii() {
+            out.insert(c);
+        }
+    };
     while i < cs.len() {
         let c = cs[i];
         let next = cs.get(i + 1).copied();
-        if c == '/' && next == Some('/') {
+        if cs[i..].starts_with(&attr) {
+            skipping = true;
+            depth = 0;
+            i += attr.len();
+        } else if c == '/' && next == Some('/') {
             while i < cs.len() && cs[i] != '\n' {
                 i += 1;
             }
@@ -85,7 +98,7 @@ fn literal_chars(src: &str) -> BTreeSet<char> {
             i += 2;
         } else if c == 'r' && (i == 0 || !ident(cs[i - 1])) && matches!(next, Some('"') | Some('#'))
         {
-            // 原始字串 r"…" 或 r#"…"#。
+            // 原始字串 r"…" 或 r#"…"#：沒有跳脫。
             let mut j = i + 1;
             let mut hashes = 0;
             while cs.get(j) == Some(&'#') {
@@ -102,9 +115,7 @@ fn literal_chars(src: &str) -> BTreeSet<char> {
                     j += hashes;
                     break;
                 }
-                if !cs[j].is_ascii() {
-                    out.insert(cs[j]);
-                }
+                keep(&mut out, skipping, cs[j]);
                 j += 1;
             }
             i = j + 1;
@@ -112,36 +123,62 @@ fn literal_chars(src: &str) -> BTreeSet<char> {
             i += 1;
             while i < cs.len() && cs[i] != '"' {
                 if cs[i] == '\\' {
+                    let (ch, after) = unescape(&cs, i);
+                    keep(&mut out, skipping, ch);
+                    i = after;
+                } else {
+                    keep(&mut out, skipping, cs[i]);
                     i += 1;
-                } else if !cs[i].is_ascii() {
-                    out.insert(cs[i]);
                 }
-                i += 1;
             }
             i += 1;
         } else if c == '\'' {
-            // 字元字面值 'X' 或 '\n'；其餘是生命週期標記。
+            // 字元字面值 'X' 或 '\n'、'\u{…}'；其餘是生命週期標記。
             match (next, cs.get(i + 2)) {
                 (Some('\\'), _) => {
-                    i += 2;
-                    while i < cs.len() && cs[i] != '\'' {
-                        i += 1;
-                    }
-                    i += 1;
+                    let (ch, after) = unescape(&cs, i + 1);
+                    keep(&mut out, skipping, ch);
+                    i = after + 1;
                 }
                 (Some(ch), Some('\'')) => {
-                    if !ch.is_ascii() {
-                        out.insert(ch);
-                    }
+                    keep(&mut out, skipping, ch);
                     i += 3;
                 }
                 _ => i += 1,
             }
         } else {
+            if skipping {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth = depth.saturating_sub(1);
+                        skipping = depth > 0;
+                    }
+                    ';' if depth == 0 => skipping = false,
+                    _ => {}
+                }
+            }
             i += 1;
         }
     }
     out
+}
+
+/// cs[i] 是反斜線：回傳跳脫代表的字元（`\u{…}` 解碼）與跳脫之後的位置。
+fn unescape(cs: &[char], i: usize) -> (char, usize) {
+    if cs.get(i + 1) == Some(&'u') && cs.get(i + 2) == Some(&'{') {
+        let close = (i + 3..cs.len())
+            .find(|&k| cs[k] == '}')
+            .expect("\\u{ 跳脫應該有右大括號");
+        let hex: String = cs[i + 3..close].iter().filter(|&&c| c != '_').collect();
+        let ch = u32::from_str_radix(&hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .expect("\\u{…} 應該是合法的字元");
+        (ch, close + 1)
+    } else {
+        (cs.get(i + 1).copied().unwrap_or('\\'), i + 2)
+    }
 }
 
 /// core 與 game 兩個 crate 的原始碼字面值。
@@ -149,12 +186,7 @@ fn source_literal_chars() -> BTreeSet<char> {
     let root = repo_root();
     let mut out = BTreeSet::new();
     for dir in ["crates/core/src", "crates/game/src"] {
-        let mut paths: Vec<_> = std::fs::read_dir(root.join(dir))
-            .expect("原始碼目錄應該能讀")
-            .map(|e| e.expect("目錄項目").path())
-            .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-            .collect();
-        paths.sort();
+        let paths = rust_files(&root.join(dir));
         assert!(!paths.is_empty(), "{dir} 沒有原始碼");
         for p in paths {
             let src = std::fs::read_to_string(&p).expect("原始碼應該能讀");
@@ -162,6 +194,21 @@ fn source_literal_chars() -> BTreeSet<char> {
         }
     }
     out
+}
+
+/// dir 底下（含子目錄）的 .rs 檔，依路徑排序。
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("原始碼目錄應該能讀") {
+        let path = entry.expect("目錄項目").path();
+        if path.is_dir() {
+            paths.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    paths
 }
 
 /// 子集字型要涵蓋的字：可列印 ASCII（數字、秒數、天數等動態字串）、資料檔與介面字串、原始碼字面值。
@@ -213,6 +260,40 @@ fn literal_chars_skips_comments_and_lifetimes() {
     assert_eq!(
         literal_chars(src),
         BTreeSet::from(['測', '試', '引', '號', '字', '原', '始'])
+    );
+}
+
+#[test]
+fn literal_chars_decodes_unicode_escapes() {
+    let src = r#"fn f() { let s = "\u{946B}字"; let c = '\u{9F98}'; let a = "\u{41}"; }"#;
+    assert_eq!(literal_chars(src), BTreeSet::from(['鑫', '字', '龘']));
+}
+
+#[test]
+fn literal_chars_skips_only_the_test_item() {
+    let src = r#"#[cfg(test)] use x::y; fn a() { "前" }
+#[cfg(test)]
+mod tests { fn t() { let s = "}"; let c = '{'; "略過" } }
+fn b() { "後" }"#;
+    assert_eq!(literal_chars(src), BTreeSet::from(['前', '後']));
+}
+
+#[test]
+fn rust_files_recurses_into_subdirectories() {
+    let dir = std::env::temp_dir().join(format!("stay-alive-font-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).expect("建暫存目錄");
+    for f in ["a.rs", "sub/b.rs", "c.txt"] {
+        std::fs::write(dir.join(f), "").expect("寫暫存檔");
+    }
+    let found: Vec<_> = rust_files(&dir)
+        .iter()
+        .map(|p| p.strip_prefix(&dir).expect("在暫存目錄裡").to_path_buf())
+        .collect();
+    std::fs::remove_dir_all(&dir).expect("刪暫存目錄");
+    assert_eq!(
+        found,
+        [PathBuf::from("a.rs"), Path::new("sub").join("b.rs")]
     );
 }
 

@@ -11,7 +11,9 @@
    assets/fonts/charset.txt。
 2. 用 fontTools 只留 charset.txt 裡的字，去掉 OpenType 排版表（像素字型用不到）。
 3. 改名：上游把「Cubic」與「俐方體」列為保留名稱，子集屬於 OFL 的修改版本，
-   字族名稱改成 Stay Alive Pixel；著作權與授權聲明（name ID 0、13、14）原樣保留。
+   字族名稱改成 Stay Alive Pixel；著作權（name ID 0）與設計者（name ID 9）原樣保留。
+
+字集裡有 Cubic 11 本身沒有的字時，列出那些字並以非零狀態結束，不產生字型。
 
 產物照樣以 SIL OFL 1.1 發布，見 ASSETS.md。
 """
@@ -82,9 +84,18 @@ def rename(font: TTFont) -> None:
                     sys.exit(f"name ID {n.nameID} 仍含保留名稱 {word!r}：{text}")
 
 
+def missing_from(font: TTFont, text: str) -> list[str]:
+    """text 裡 font 沒有字形的字（依碼位排序、不重複）。"""
+    cmap = font.getBestCmap()
+    return sorted({c for c in text if ord(c) not in cmap})
+
+
 def main() -> None:
     write_charset()
     text = "".join(c for c in CHARSET.read_text(encoding="utf-8") if c not in "\r\n")
+    missing = missing_from(TTFont(SOURCE), text)
+    if missing:
+        sys.exit(f"Cubic 11 沒有這些字，請改用別的字：{''.join(missing)}")
     options = subset.Options()
     options.layout_features = []
     options.drop_tables += ["GSUB", "GPOS", "GDEF", "DSIG", "FFTM"]

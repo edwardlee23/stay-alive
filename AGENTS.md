@@ -11,7 +11,7 @@ cargo test --workspace
 cargo check -p stay-alive --target wasm32-unknown-unknown
 ```
 
-**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑這四個；PR 改到依賴或授權設定時另加授權清單檢查（見下方「合併、發佈與依賴更新」）。
+**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑這四個；PR 改到依賴或授權設定時另加授權清單檢查（見下方「合併、發佈與依賴更新」），改到依賴、Rust 版本或網頁建置腳本時另加網頁版大小預算檢查（見下方「網頁版大小與效能預算」）。
 
 Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；升級 Rust 用獨立的 PR。
 
@@ -21,9 +21,9 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 ### 網頁版大小與效能預算
 
-- **大小預算**：`bash scripts/check-web-size.sh` 量 `dist/stay_alive_bg.wasm` 的原始大小與 `gzip -9` 後大小，超過就失敗。預算：原始 26,000,000 bytes、gzip 後 8,250,000 bytes（量測值往上約 5%）。`pages.yml` 的 build job 在 `build-web.sh` 之後跑這一步，所以同 repo 的 PR 與 main 都會檢查；不在 `check` job 另建 wasm，免得每個 PR 多花二十分鐘以上的 LTO 編譯。fork 與 Dependabot 的 PR 不跑 Pages，也就不檢查大小。要確認超過時會失敗：`WASM_BUDGET_BYTES=1 bash scripts/check-web-size.sh`。預算要調高時改腳本裡的預設值與這裡，並在 PR 寫原因與前後數字。
+- **大小預算**：`bash scripts/check-web-size.sh` 量 `dist/stay_alive_bg.wasm` 的原始大小與 `gzip -9` 後大小，超過就失敗。預算：原始 26,000,000 bytes、gzip 後 8,250,000 bytes（量測值往上約 5%）。CI 的必要檢查 `check` job 在 PR 改到 `Cargo.lock`、`Cargo.toml`、`crates/*/Cargo.toml`、`rust-toolchain.toml`、`scripts/build-web.sh` 或 `scripts/check-web-size.sh` 時（判斷方式與授權清單檢查相同），建一次網頁版並跑這支腳本，超標就不能合併；Dependabot 的依賴升級也在這裡擋下，不會等到 main 部署才失敗。沒改到就跳過，免得每個 PR 多花十幾分鐘的 wasm-release LTO 建置；所以只改遊戲程式或素材的 PR 不在 `check` 檢查大小，由 `pages.yml` 的 build job（同 repo 的 PR 與 main，在 `build-web.sh` 之後）檢查，超標時部署失敗。要確認超過時會失敗：`WASM_BUDGET_BYTES=1 bash scripts/check-web-size.sh`。預算要調高時改腳本裡的預設值與這裡，並在 PR 寫原因與前後數字。
 - **量測值**（2026-12-11，issue #54 的字型子集化）：子集化前 27,516,911 bytes（gzip 8,475,767）；子集化後 24,903,331 bytes（gzip 7,866,423）。
-- **字型子集**：遊戲內嵌的 `assets/fonts/stay-alive-pixel.ttf` 是 Cubic 11 只含遊戲用字的子集（約 720 字、160 KB；完整字型 2.6 MB）。字集是可列印 ASCII、facts.toml、關卡標題與簡介、介面字串、chapters.ron，加上 core 與 game 原始碼（`#[cfg(test)]` 之前）字串與字元字面值裡的非 ASCII 字，寫在 `assets/fonts/charset.txt`。畫面文字有增減時 `crates/game/tests/font.rs` 會失敗，執行 `uv run scripts/subset-font.py`（uv 依腳本開頭釘的 fonttools 版本安裝）重產字集與子集，兩個都 commit。
+- **字型子集**：遊戲內嵌的 `assets/fonts/stay-alive-pixel.ttf` 是 Cubic 11 只含遊戲用字的子集（約 720 字、160 KB；完整字型 2.6 MB）。字集是可列印 ASCII、facts.toml、關卡標題與簡介、介面字串、chapters.ron，加上 core 與 game 原始碼（含子目錄，跳過註解與 `#[cfg(test)]` 標記的項目）字串與字元字面值裡的非 ASCII 字（`\u{…}` 跳脫會解碼），寫在 `assets/fonts/charset.txt`。畫面文字有增減時 `crates/game/tests/font.rs` 會失敗，執行 `uv run scripts/subset-font.py`（uv 依腳本開頭釘的 fonttools 版本安裝）重產字集與子集，兩個都 commit。字集裡有 Cubic 11 本身沒有的字時腳本列出那些字並失敗，要改用別的字。
 - **畫面效能**：`scripts/measure-fps.js` 是 Playwright 的 page 函式。先 `bash scripts/build-web.sh`，再 `python -m http.server 8765 --bind 127.0.0.1 --directory dist`，用 Playwright 執行它（例如 Playwright MCP 的 `browser_run_code_unsafe` 指定 `filename`）。它在 1280×720 的視窗分別量標題畫面（背景車流）、第 3 關（裝飾最多）、第 4 關（車流最多）各 10 秒，以 requestAnimationFrame 間隔算平均 FPS 與 1% low（最慢 1% 幀的平均）。自動化瀏覽器的數字不等於玩家的筆電，只當前後比較的相對基準；改到畫面、模型或裝飾數量的 PR 可以量一次寫進 PR。
 - **FPS 基準**（2026-12-11，Windows 11、NVIDIA 獨顯、Playwright MCP 開的 Chrome 158 有畫面模式，跑一次）：標題畫面平均 190.0／1% low 91.9；第 3 關 163.4／34.0；第 4 關 179.2／19.5。平均受螢幕更新率限制；1% low 偏低多半是進關後載入模型的頓點，之後要處理熱點時再細分。
 
