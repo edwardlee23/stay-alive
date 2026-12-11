@@ -49,6 +49,9 @@ jobs:
       - name: 安裝 wasm-opt（binaryen）
         run: npm install -g binaryen@132.0.0
       - run: bash scripts/build-web.sh
+      # wasm 大小預算（原始與 gzip 後），超過就讓這個 job 失敗、不部署。預算見 AGENTS.md。
+      - name: 檢查網頁版大小預算
+        run: bash scripts/check-web-size.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

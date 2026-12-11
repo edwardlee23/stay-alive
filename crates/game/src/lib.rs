@@ -321,8 +321,9 @@ impl Plugin for GamePlugin {
 }
 
 /// 字型編進執行檔：原生與 wasm 走同一條路，不依賴執行時的 assets 目錄位置。
+/// 用 Cubic 11 只含遊戲用字的子集（`scripts/subset-font.py` 產生），wasm 因此少約 2.5 MB。
 /// 公開給測試用遊戲實際內嵌的字型估算字寬。
-pub const FONT: &[u8] = include_bytes!("../../../assets/fonts/Cubic_11.ttf");
+pub const FONT: &[u8] = include_bytes!("../../../assets/fonts/stay-alive-pixel.ttf");
 
 #[cfg(test)]
 mod tests {

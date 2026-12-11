@@ -19,8 +19,9 @@ jobs:
   check:                 # = main 的必要檢查
     name: check
     runs-on: ubuntu-latest
-    # 卡住的 job 否則會跑到 GitHub 預設的 360 分鐘。沒有快取時 Bevy 編譯約 27 分鐘，留足空間。
-    timeout-minutes: 60
+    # 卡住的 job 否則會跑到 GitHub 預設的 360 分鐘。沒有快取時 Bevy 編譯約 27 分鐘，
+    # PR 改到依賴時另建一次 wasm-release（LTO）做大小預算檢查，留足空間。
+    timeout-minutes: 90
     env:
       # CI 不需要除錯資訊；關掉可縮短 Bevy 的編譯與連結時間。
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -65,3 +66,32 @@ jobs:
             cargo about generate -m crates/game/Cargo.toml --locked --fail --target "$target" -o /dev/null about.hbs
             echo "::endgroup::"
           done
+      # 網頁版大小預算：PR 改到依賴、Rust 版本或網頁建置與預算腳本時，建一次網頁版並檢查 wasm
+      # 大小（與 pages.yml 同一支 scripts/check-web-size.sh）。check 是 main 的必要檢查，所以超標的
+      # PR 不能合併，Dependabot 的依賴升級讓 wasm 變大也擋得下來。沒改到就跳過：wasm-release 的
+      # LTO 建置要十幾分鐘，不拉長一般 CI。
+      - name: 判斷 PR 是否改到依賴或網頁建置
+        id: web-size-diff
+        if: github.event_name == 'pull_request'
+        run: |
+          # 比不出來（exit 128）也當成有改，寧可多跑一次。
+          if git diff --quiet HEAD^1 HEAD -- Cargo.lock Cargo.toml 'crates/*/Cargo.toml' rust-toolchain.toml scripts/build-web.sh scripts/check-web-size.sh; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 安裝與 Cargo.lock 同版本的 wasm-bindgen-cli
+        if: steps.web-size-diff.outputs.changed == 'true'
+        run: |
+          version=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]; then
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
+      - name: 安裝 wasm-opt（binaryen）
+        if: steps.web-size-diff.outputs.changed == 'true'
+        run: npm install -g binaryen@132.0.0
+      - name: 建置網頁版並檢查大小預算
+        if: steps.web-size-diff.outputs.changed == 'true'
+        run: |
+          bash scripts/build-web.sh
+          bash scripts/check-web-size.sh dist

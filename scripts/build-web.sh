@@ -28,3 +28,5 @@ mv dist/stay_alive_bg.opt.wasm dist/stay_alive_bg.wasm
 cp web/index.html dist/
 cp -R assets dist/
 du -sh dist
+# 大小預算另外檢查：bash scripts/check-web-size.sh（pages.yml 建置後與 ci.yml 的 check job
+# 在 PR 改到依賴、Rust 版本或網頁建置腳本時執行）。
