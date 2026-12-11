@@ -417,18 +417,18 @@ mod tests {
         }
     }
 
-    /// 手與手輪圈都收在輪椅的身體半徑內：每一點離鏡頭的地面距離 √(x²+z²) 加上粗細都小於 0.45 公尺，
-    /// 頂到機車或牆時不會穿進去。
+    /// 手與手輪圈都收在輪椅的身體半徑內：每一點離鏡頭的 3D 距離加上粗細都小於 0.45 公尺。
+    /// 手是鏡頭的子實體，會跟著俯仰轉；不論俯仰多少，離鏡頭的地面距離都不超過 3D 距離，
+    /// 所以頂到機車或牆時不會穿進去。
     #[test]
     fn wheelchair_hands_inside_body() {
         let reach = stay_alive_core::pedestrian::Profile::WHEELCHAIR.radius;
-        let ground = |p: Vec3| Vec2::new(p.x, p.z).length();
         for p in rim_points() {
-            let d = ground(p) + RIM_TUBE;
+            let d = p.length() + RIM_TUBE;
             assert!(d < reach, "手輪圈 {p} 離鏡頭 {d} 公尺");
         }
         for c in hand_centers() {
-            let d = ground(c) + HAND_RADIUS;
+            let d = c.length() + HAND_RADIUS;
             assert!(d < reach, "手 {c} 離鏡頭 {d} 公尺");
         }
     }
