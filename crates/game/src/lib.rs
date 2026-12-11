@@ -127,7 +127,10 @@ pub(crate) mod text {
     pub const TOUCH_PREV_PAGE: &str = "上一頁";
     pub const TOUCH_NEXT_PAGE: &str = "下一頁";
     pub const TOUCH_PHONE: &str = "收起手機";
-    pub const TOUCH_ARROWS: &str = "↑↓←→";
+    pub const TOUCH_UP: &str = "↑";
+    pub const TOUCH_DOWN: &str = "↓";
+    pub const TOUCH_LEFT: &str = "←";
+    pub const TOUCH_RIGHT: &str = "→";
 
     /// 依序把 template 裡的每個 {} 換成 args。
     pub fn fill(template: &str, args: &[&str]) -> String {
@@ -231,7 +234,10 @@ pub fn ui_strings() -> &'static [&'static str] {
         TOUCH_PREV_PAGE,
         TOUCH_NEXT_PAGE,
         TOUCH_PHONE,
-        TOUCH_ARROWS,
+        TOUCH_UP,
+        TOUCH_DOWN,
+        TOUCH_LEFT,
+        TOUCH_RIGHT,
     ]
 }
 

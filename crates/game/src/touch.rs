@@ -379,10 +379,10 @@ pub(crate) fn buttons_for(c: &ButtonCtx) -> Vec<TouchButton> {
             back,
         ]),
         AppState::Settings => column(&[
-            ("↑", ArrowUp),
-            ("↓", ArrowDown),
-            ("←", ArrowLeft),
-            ("→", ArrowRight),
+            (text::TOUCH_UP, ArrowUp),
+            (text::TOUCH_DOWN, ArrowDown),
+            (text::TOUCH_LEFT, ArrowLeft),
+            (text::TOUCH_RIGHT, ArrowRight),
             back,
         ]),
         AppState::Playing => {
@@ -549,6 +549,23 @@ mod tests {
         AppState::Dead,
         AppState::Cleared,
     ];
+
+    /// 每顆按鈕的文字都是介面文字表裡的一整條（字型覆蓋測試逐字檢查那張表）；數字鈕在 DIGITS 裡。
+    #[test]
+    fn button_labels_are_ui_strings() {
+        let strings = crate::ui_strings();
+        let mut c = ctx(AppState::Title);
+        c.endless_unlocked = true;
+        c.phone_up = true;
+        for state in ALL {
+            c.state = state;
+            for b in buttons_for(&c) {
+                let ok = strings.contains(&b.label)
+                    || (b.label.len() == 1 && text::DIGITS.contains(b.label));
+                assert!(ok, "{state:?} 的按鈕文字 {:?} 不在 ui_strings", b.label);
+            }
+        }
+    }
 
     #[test]
     fn stick_is_clamped_to_unit_length() {

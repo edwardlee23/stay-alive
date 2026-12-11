@@ -2754,3 +2754,27 @@ fn first_touch_with_two_fingers_only_enables_buttons() {
     assert_eq!(state(&app), AppState::Title);
     assert!(app.world().resource::<TouchState>().active);
 }
+
+/// 觸控啟用時進遊玩不鎖游標；改用真的滑鼠關掉觸控後，再進遊玩照常鎖定。
+#[test]
+fn cursor_lock_follows_touch_state() {
+    use bevy::window::{CursorGrabMode, CursorOptions};
+    let mut app = touch_app();
+    let cursor = app.world_mut().spawn(CursorOptions::default()).id();
+    let grab = |app: &App| app.world().get::<CursorOptions>(cursor).unwrap().grab_mode;
+    enter_playing(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(!app.world().resource::<TouchState>().active);
+    enter_playing(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::Locked);
+}
