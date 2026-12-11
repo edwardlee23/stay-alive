@@ -1,0 +1,143 @@
+// 錄 README 的遊玩 GIF（docs/media/gameplay.gif）：用 Playwright 開網頁版（main），
+// 標題 → 選關 → 第 7 關「違停擋視線」→ 轉頭看違停的廂型車 → 直接走出去被撞 → 死亡畫面，
+// 再用 ffmpeg 剪成約 14 秒、寬 720 px、12 fps 的 GIF（palettegen／paletteuse 兩段式）。
+//
+// 需要 Node.js、ffmpeg，以及在某個暫存資料夾裝好的 Playwright：
+//   cd <暫存資料夾> && npm install playwright && npx playwright install chromium
+//   node <repo>/scripts/record-gif.mjs <repo>/docs/media/gameplay.gif
+// Playwright 從目前資料夾的 node_modules 載入，所以要在那個暫存資料夾執行。
+// 車流與禮讓有隨機性，模擬步數又跟影格時間有關，偶爾會走到對面沒被撞：腳本會重錄，最多 RETRIES 次。
+// 網頁版要用 GPU 跑 WebGL2；Windows 上用 ANGLE 的 D3D11。
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const require = createRequire(join(process.cwd(), '/'));
+const { chromium } = require('playwright');
+
+const URL = process.env.STAY_ALIVE_URL ?? 'https://edwardlee23.github.io/stay-alive/';
+const OUT = resolve(process.argv[2] ?? 'gameplay.gif');
+const WIDTH = 720;
+const FPS = 12;
+const RETRIES = 4;
+// 開局後等多久才起步（毫秒）。等太久或太短都可能剛好沒有車。
+const WALK_DELAY = 6000;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 死亡畫面是黑底：左下角一塊幾乎全黑時算死亡。截圖在頁面裡畫到 2D canvas 上量亮度。 */
+async function isDeathScreen(page) {
+  const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 620, width: 120, height: 100 } });
+  const max = await page.evaluate(async (src) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let m = 0;
+    for (let i = 0; i < d.length; i += 4) m = Math.max(m, d[i], d[i + 1], d[i + 2]);
+    return m;
+  }, `data:image/png;base64,${png.toString('base64')}`);
+  return max < 24;
+}
+
+async function record(dir) {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
+  });
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    recordVideo: { dir, size: { width: 1280, height: 720 } },
+  });
+  const page = await ctx.newPage();
+  const t0 = Date.now();
+  const marks = {};
+  const mark = (name) => (marks[name] = (Date.now() - t0) / 1000);
+
+  await page.goto(URL);
+  await page.waitForFunction(() => document.querySelector('canvas'), null, { timeout: 60000 });
+  // 等 wasm 與模型載完、標題畫面的車流跑起來。
+  await sleep(9000);
+  await page.mouse.move(640, 360);
+  await page.mouse.click(640, 360);
+  mark('title');
+  await sleep(2500);
+  await page.keyboard.press('Enter');
+  mark('select');
+  await sleep(1800);
+  await page.keyboard.press('Digit7');
+  mark('level');
+  await sleep(300);
+  // 遊玩中點畫面取得 pointer lock。
+  await page.mouse.click(640, 360);
+  await sleep(1200);
+  // 往左轉頭看違停的廂型車，再轉回來。
+  await page.keyboard.down('KeyQ');
+  await sleep(100);
+  await page.keyboard.up('KeyQ');
+  mark('lookVan');
+  await sleep(1800);
+  await page.keyboard.down('KeyE');
+  await sleep(100);
+  await page.keyboard.up('KeyE');
+  mark('lookBack');
+  await sleep(WALK_DELAY - 3200);
+  mark('walk');
+  await page.keyboard.down('KeyW');
+  let died = false;
+  for (let i = 0; i < 60 && !died; i++) {
+    await sleep(250);
+    died = await isDeathScreen(page);
+  }
+  if (died) mark('death');
+  await page.keyboard.up('KeyW');
+  await sleep(5000);
+  const video = page.video();
+  await ctx.close();
+  await browser.close();
+  return { died, marks, videoPath: await video.path() };
+}
+
+function toGif(videoPath, m, out) {
+  // 片段：標題、選關、看廂型車、走出去到被撞、死亡畫面。
+  const segs = [
+    [m.title + 0.1, m.title + 1.5],
+    [m.select + 0.1, m.select + 1.5],
+    [m.lookVan - 0.3, m.lookBack + 0.1],
+    [m.death - 4.8, m.death - 0.2],
+    [m.death - 0.2, m.death + 4.3],
+  ].map(([a, b]) => [a.toFixed(2), b.toFixed(2)]);
+  const trims = segs.map(([a, b], i) => `[0:v]trim=${a}:${b},setpts=PTS-STARTPTS[s${i}]`).join(';');
+  const inputs = segs.map((_, i) => `[s${i}]`).join('');
+  const filter =
+    `${trims};${inputs}concat=n=${segs.length}:v=1:a=0[c];` +
+    `[c]fps=${FPS},scale=${WIDTH}:-1:flags=lanczos,hqdn3d=3:3:6:6,split[x][y];` +
+    `[x]palettegen=max_colors=128:stats_mode=diff[p];` +
+    `[y][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`;
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-i', videoPath, '-filter_complex', filter, out], {
+    stdio: 'inherit',
+  });
+}
+
+for (let attempt = 1; attempt <= RETRIES; attempt++) {
+  const dir = mkdtempSync(join(tmpdir(), 'stay-alive-rec-'));
+  const { died, marks, videoPath } = await record(dir);
+  console.log(`第 ${attempt} 次：${died ? '被撞' : '沒被撞'}`, JSON.stringify(marks));
+  if (died) {
+    toGif(videoPath, marks, OUT);
+    console.log(`${OUT}：${(statSync(OUT).size / 1024 / 1024).toFixed(2)} MB`);
+    rmSync(dir, { recursive: true, force: true });
+    process.exit(0);
+  }
+  rmSync(dir, { recursive: true, force: true });
+}
+console.error(`錄了 ${RETRIES} 次都沒被撞，GIF 沒更新`);
+process.exit(1);
