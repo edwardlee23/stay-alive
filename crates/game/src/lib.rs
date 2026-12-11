@@ -15,6 +15,7 @@ mod settings_menu;
 pub mod sim_plugin;
 pub mod state;
 mod story;
+mod touch;
 mod vehicles;
 
 use bevy::prelude::*;
@@ -24,19 +25,26 @@ pub use audio::{
     DriverShout, ENGINE_VOICES, EngineSlot, Sfx, SoundKind, UiSound, plugin as audio_plugin,
 };
 pub use camera::{
-    TITLE_ORBIT_CENTER, ground_to_world, plugin as camera_plugin, vertical_fov, yaw_to_rotation,
+    TITLE_ORBIT_CENTER, WheelchairHands, ground_to_world, plugin as camera_plugin, vertical_fov,
+    yaw_to_rotation,
 };
 pub use endless::GameMode;
 pub use input::plugin as input_plugin;
 pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use props::{Decor, Mat, Prim, PropAssets, vehicle_parts};
 pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
-pub use scene::PedSignalPost;
-pub use screens::plugin as screens_plugin;
+pub use scene::{CurbStone, PedSignalPost, RampBand, StreetLamp, StreetLampLight};
+pub use screens::{LevelSelectRoot, design_height, plugin as screens_plugin, select_layout};
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
-pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
+pub use touch::{
+    TOUCH_FALLBACK_VIEWPORT, TouchButton, TouchButtonUi, TouchButtons, TouchState,
+    ui_plugin as touch_ui_plugin,
+};
+pub use vehicles::{
+    Headlight, MAX_HEADLIGHTS, ReverseLight, VehicleTag, plugin as vehicles_plugin,
+};
 
 /// 介面上寫死的文字。
 pub(crate) mod text {
@@ -60,7 +68,7 @@ pub(crate) mod text {
     pub const ENDLESS_RETURN: &str = "回程";
     pub const STORY_HINT: &str = "T 劇情模式";
     pub const STORY_SELECT_TITLE: &str = "劇情模式";
-    pub const STORY_SELECT_KEYS: &str = "1–3 選章　　Esc 回標題";
+    pub const STORY_SELECT_KEYS: &str = "1–4 選章　　Esc 回標題";
     /// 選章畫面的一列：數字鍵、章名、角色名。
     pub const STORY_ROW: &str = "{}　{}（{}）";
     pub const STORY_DONE: &str = "已完成";
@@ -82,7 +90,8 @@ pub(crate) mod text {
     pub const ABOUT_NOTE: &str = "遊戲裡的每個數字都來自下列公開資料。";
     pub const ABOUT_PAGE: &str = "第 {} / {} 頁　　← → 翻頁　　Esc 回標題";
     pub const LEVEL_SELECT: &str = "選擇關卡";
-    pub const LEVEL_SELECT_KEYS: &str = "上下鍵或 W S 選擇　Enter 開始　數字鍵直接玩　Esc 回標題";
+    pub const LEVEL_SELECT_KEYS: &str =
+        "上下鍵或 W S 選擇　Enter 開始　數字鍵直接玩（0：第 10 關）　Esc 回標題";
     pub const PAUSED: &str = "暫停";
     pub const RESUME: &str = "點一下滑鼠或按 Enter 繼續";
     pub const DRIVER_QUOTE: &str = "「{}」";
@@ -97,12 +106,46 @@ pub(crate) mod text {
     pub const CLEARED_KEYS: &str = "Enter 再玩一次　　Esc 回標題";
     pub const CLEARED_KEYS_NEXT: &str = "Enter 下一關　　R 再玩一次　　Esc 回標題";
     pub const ALL_CLEARED: &str = "最後一關也活下來了。明天還要出門。";
+    /// 過關畫面的安全評分：得分、滿分。只評安全行為，不計時。
+    pub const SCORE: &str = "安全評分 {}／{}";
+    /// 過關畫面與選關畫面的這一關最佳安全評分。
+    pub const SCORE_BEST: &str = "最佳安全評分 {}／{}";
+    /// 評分項目做到了：項目名稱。
+    pub const SCORE_OK: &str = "○　{}";
+    /// 評分項目沒做到：項目名稱、違規次數。
+    pub const SCORE_MISS: &str = "×　{}（{} 次）";
+    pub const SCORE_RED_LIGHT: &str = "等綠燈才踏上斑馬線";
+    pub const SCORE_ROAD: &str = "不走進車道";
+    pub const SCORE_CLOSE_CALL: &str = "不搶在行駛中的車前面";
     pub const PED_GREEN: &str = "行人綠燈";
     pub const PED_FLASHING: &str = "綠燈閃爍";
     pub const PED_RED: &str = "行人紅燈";
     pub const PED_NONE: &str = "沒有行人號誌";
     pub const SECONDS: &str = "{} 秒";
     pub const DIGITS: &str = "0123456789.";
+    /// 觸控按鈕（網頁版的手機與平板）。
+    pub const TOUCH_START: &str = "開始";
+    pub const TOUCH_STORY: &str = "劇情模式";
+    pub const TOUCH_ENDLESS: &str = "無盡生存";
+    pub const TOUCH_ABOUT: &str = "關於數據";
+    pub const TOUCH_SETTINGS: &str = "設定";
+    pub const TOUCH_BACK: &str = "返回";
+    pub const TOUCH_TITLE: &str = "回標題";
+    pub const TOUCH_PAUSE: &str = "暫停";
+    pub const TOUCH_RESUME: &str = "繼續";
+    pub const TOUCH_RETRY: &str = "再試一次";
+    pub const TOUCH_RESTART: &str = "從頭再來";
+    pub const TOUCH_NEXT_LEVEL: &str = "下一關";
+    pub const TOUCH_REPLAY: &str = "再玩一次";
+    pub const TOUCH_CONTINUE: &str = "繼續走";
+    pub const TOUCH_STORY_MENU: &str = "劇情選單";
+    pub const TOUCH_PREV_PAGE: &str = "上一頁";
+    pub const TOUCH_NEXT_PAGE: &str = "下一頁";
+    pub const TOUCH_PHONE: &str = "收起手機";
+    pub const TOUCH_UP: &str = "↑";
+    pub const TOUCH_DOWN: &str = "↓";
+    pub const TOUCH_LEFT: &str = "←";
+    pub const TOUCH_RIGHT: &str = "→";
 
     /// 依序把 template 裡的每個 {} 換成 args。
     pub fn fill(template: &str, args: &[&str]) -> String {
@@ -182,12 +225,41 @@ pub fn ui_strings() -> &'static [&'static str] {
         CLEARED_KEYS,
         CLEARED_KEYS_NEXT,
         ALL_CLEARED,
+        SCORE,
+        SCORE_BEST,
+        SCORE_OK,
+        SCORE_MISS,
+        SCORE_RED_LIGHT,
+        SCORE_ROAD,
+        SCORE_CLOSE_CALL,
         PED_GREEN,
         PED_FLASHING,
         PED_RED,
         PED_NONE,
         SECONDS,
         DIGITS,
+        TOUCH_START,
+        TOUCH_STORY,
+        TOUCH_ENDLESS,
+        TOUCH_ABOUT,
+        TOUCH_SETTINGS,
+        TOUCH_BACK,
+        TOUCH_TITLE,
+        TOUCH_PAUSE,
+        TOUCH_RESUME,
+        TOUCH_RETRY,
+        TOUCH_RESTART,
+        TOUCH_NEXT_LEVEL,
+        TOUCH_REPLAY,
+        TOUCH_CONTINUE,
+        TOUCH_STORY_MENU,
+        TOUCH_PREV_PAGE,
+        TOUCH_NEXT_PAGE,
+        TOUCH_PHONE,
+        TOUCH_UP,
+        TOUCH_DOWN,
+        TOUCH_LEFT,
+        TOUCH_RIGHT,
     ]
 }
 
@@ -243,13 +315,15 @@ impl Plugin for GamePlugin {
             screens::plugin,
             about::ui_plugin,
             audio::plugin,
+            touch::ui_plugin,
         ));
     }
 }
 
 /// 字型編進執行檔：原生與 wasm 走同一條路，不依賴執行時的 assets 目錄位置。
 /// 用 Cubic 11 只含遊戲用字的子集（`scripts/subset-font.py` 產生），wasm 因此少約 2.5 MB。
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/stay-alive-pixel.ttf");
+/// 公開給測試用遊戲實際內嵌的字型估算字寬。
+pub const FONT: &[u8] = include_bytes!("../../../assets/fonts/stay-alive-pixel.ttf");
 
 #[cfg(test)]
 mod tests {

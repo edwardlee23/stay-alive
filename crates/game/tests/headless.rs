@@ -1,14 +1,18 @@
 //! 無頭整合測試：不開視窗、不渲染，只跑狀態切換與模擬。
 
+use bevy::input::mouse::MouseMotion;
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::WindowFocused;
 use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
-    AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
-    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
-    SimWorld, VehicleTag, about_pages, camera_plugin, input_plugin, screens_plugin,
+    AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, Headlight,
+    LevelScenePlugin, LevelScoped, LoadedLevel, MAX_HEADLIGHTS, PedInputRes, PedSignalPost,
+    ProgressRes, RampBand, ReverseLight, Round, SaveStore, SimPlugin, SimWorld, StreetLamp,
+    StreetLampLight, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons, TouchState, VehicleTag,
+    WheelchairHands, about_pages, camera_plugin, input_plugin, screens_plugin, touch_ui_plugin,
     vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
@@ -16,9 +20,11 @@ use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, level_number_at, load_level_at};
 use stay_alive_core::pedestrian::Profile;
 use stay_alive_core::progress::Progress;
+use stay_alive_core::score::Score;
 use stay_alive_core::settings::Settings;
 use stay_alive_core::sim::{DT, Outcome};
 use stay_alive_core::story::load_story;
+use stay_alive_core::vehicle::Phase;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -393,6 +399,42 @@ fn scene_app_with(level: Option<usize>, store: SaveStore) -> App {
     app
 }
 
+/// 同 story_app，另有第一人稱鏡頭（鏡頭外掛要在第一次 update 前加，開機時才會產生鏡頭）。
+fn story_camera_app() -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Font>()
+        .init_asset::<WorldAsset>()
+        .add_plugins((SimPlugin, LevelScenePlugin, camera_plugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )));
+    app.update();
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    app
+}
+
+/// 輪椅的手（鏡頭底下的子實體）現在的可見性與零件數。
+fn hands(app: &mut App) -> (Visibility, usize) {
+    let w = app.world_mut();
+    let (v, children) = w
+        .query_filtered::<(&Visibility, Option<&Children>), With<WheelchairHands>>()
+        .single(w)
+        .expect("鏡頭底下要有一組輪椅的手");
+    (*v, children.map_or(0, |c| c.len()))
+}
+
 fn scoped_count(app: &mut App) -> usize {
     app.world_mut()
         .query_filtered::<Entity, With<LevelScoped>>()
@@ -454,21 +496,297 @@ fn switching_level_rebuilds_scene() {
     assert_eq!(hud_titles(&mut app), vec![title5]);
 }
 
-/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal，沒有的編號（9）沒反應。
+/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal、按 9 開 09-reversing、按 0 開第 10 關。
 #[test]
 fn digit_matches_level_number() {
-    let mut app = app();
-    press(&mut app, KeyCode::Enter);
+    for (key, want) in [
+        (KeyCode::Digit5, "05-no-signal"),
+        (KeyCode::Digit7, "07-parked-van"),
+        (KeyCode::Digit8, "08-no-sidewalk"),
+        (KeyCode::Digit9, "09-reversing"),
+        (KeyCode::Digit0, "10-night"),
+    ] {
+        let mut app = app();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "{want}");
+        let id = app.world().resource::<SimWorld>().0.level().id.clone();
+        assert_eq!(id, want);
+    }
+}
+
+/// 第 7–9 關加入前已經解鎖無盡生存的舊存檔：讀進來後標題畫面仍顯示無盡生存可玩。
+#[test]
+fn old_unlocked_save_keeps_endless() {
+    const HINT: &str = "E 無盡生存";
+    let old = r#"(version: 1, cleared: ["01-right-turn", "02-left-turn", "03-arcade", "04-short-green", "05-no-signal", "06-big-vehicle"], best_days: 3)"#;
+    let store = SaveStore::Memory(Arc::new(Mutex::new(Some(old.to_string()))));
+    let mut app = scene_app_with(None, store);
     assert!(
-        (0..level_count()).all(|i| number_of(i) != 9),
-        "這個測試假設第 9 關不存在"
+        app.world().resource::<ProgressRes>().0.endless_unlocked(),
+        "舊存檔已解鎖，加了新關卡也不該重新上鎖"
     );
-    press(&mut app, KeyCode::Digit9);
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == HINT), "{texts:?}");
+}
+
+/// 選關畫面放得進設計解析度的 720 像素高：在支援的最窄視窗比例下，依內嵌字型的實際字寬
+/// 估算每關標題與簡介折成幾行（中文逐字可斷、英數字連在一起不斷），目前全部關卡，
+/// 以及每關再多一行字（例如最佳分數）時都要放得下。Bevy 無頭測試不排版，這是依版面數字的估算。
+#[test]
+fn level_select_fits_screen() {
+    use stay_alive::select_layout as sl;
+    assert!(level_count() >= 9);
+    // 用遊戲實際內嵌的字型（之後換成子集也跟著換）。
+    let face = ttf_parser::Face::parse(stay_alive::FONT, 0).expect("字型應該能解析");
+    let em = face.units_per_em() as f32;
+    let advance = |c: char, size: f32| {
+        face.glyph_index(c)
+            .and_then(|g| face.glyph_hor_advance(g))
+            .unwrap_or_else(|| panic!("遊戲字型沒有 {c:?} 的字形，無法估算字寬")) as f32
+            * size
+            / em
+    };
+    // 貪婪折行：英數字連成一塊不斷，其他字元各自一塊。
+    let lines = |s: &str, size: f32, width: f32| -> usize {
+        let mut chunks: Vec<f32> = Vec::new();
+        let mut word = false;
+        for c in s.chars() {
+            let w = advance(c, size);
+            if c.is_ascii_alphanumeric() && word {
+                *chunks.last_mut().unwrap() += w;
+            } else {
+                chunks.push(w);
+            }
+            word = c.is_ascii_alphanumeric();
+        }
+        let (mut n, mut x) = (1, 0.0);
+        for w in chunks {
+            if x > 0.0 && x + w > width {
+                n += 1;
+                x = 0.0;
+            }
+            x += w;
+        }
+        n
+    };
+    // 觸控啟用時右側是觸控按鈕直排，格子區只用左邊；兩種情況都要放得下。
+    for touch in [false, true] {
+        let screen = stay_alive::design_height() * sl::NARROWEST_ASPECT;
+        let cell = sl::cell_text_width(screen, touch);
+        let full = sl::full_text_width(screen, touch);
+        let keys = lines(sl::KEYS_TEXT, sl::KEYS_SIZE, full);
+        assert_eq!(lines(sl::TITLE_TEXT, sl::TITLE_SIZE, full), 1);
+        for extra in [0, 1] {
+            let cells: Vec<(usize, usize)> = (0..level_count())
+                .map(|i| {
+                    let lv = load_level_at(i).unwrap();
+                    (
+                        lines(&lv.title, sl::ROW_TITLE, cell),
+                        lines(&lv.intro, sl::ROW_LINE, cell) + extra,
+                    )
+                })
+                .collect();
+            let h = sl::height(&cells, keys);
+            assert!(
+                h <= stay_alive::design_height(),
+                "觸控 {touch}、{} 關、每關多 {extra} 行：選關畫面高 {h}（每關行數 {cells:?}、按鍵說明 {keys} 行），超過 {}",
+                level_count(),
+                stay_alive::design_height()
+            );
+        }
+    }
+}
+
+/// 觸控啟用時，選關畫面右側讓出觸控按鈕直排的寬度：外框右邊 padding 是畫面寬的 TOUCH_RESERVED，
+/// 每顆觸控按鈕都在那一段裡，不蓋到第 6–9 關的文字；觸控關掉時恢復一般 padding。
+#[test]
+fn level_select_leaves_room_for_touch_buttons() {
+    use stay_alive::select_layout as sl;
+    let mut app = scene_app();
+    app.init_resource::<UiScale>()
+        .add_plugins((screens_plugin, touch_ui_plugin));
+    app.world_mut().resource_mut::<TouchState>().active = true;
+    press(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::LevelSelect);
-    press(&mut app, KeyCode::Digit5);
+    app.update();
+    let right = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<&Node, With<stay_alive::LevelSelectRoot>>()
+            .single(app.world())
+            .expect("選關畫面的外框")
+            .padding
+            .right
+    };
+    assert_eq!(right(&mut app), Val::Percent(sl::TOUCH_RESERVED * 100.0));
+    let buttons = &app.world().resource::<TouchButtons>().0;
+    assert!(!buttons.is_empty());
+    for b in buttons {
+        assert!(
+            b.rect.min.x >= 1.0 - sl::TOUCH_RESERVED,
+            "觸控按鈕 {} 在 x {} 起，伸進選關格子區",
+            b.label,
+            b.rect.min.x
+        );
+    }
+    app.world_mut().resource_mut::<TouchState>().active = false;
+    app.update();
+    assert_eq!(right(&mut app), Val::Px(sl::OVERLAY_PAD));
+}
+
+/// 第 9 關：倒車中的車亮倒車燈，停在格子裡的車不亮。
+#[test]
+fn reversing_car_shows_reverse_lights() {
+    let idx9 = (0..level_count())
+        .find(|&i| number_of(i) == 9)
+        .expect("要有第 9 關");
+    let mut app = scene_app_at(Some(idx9));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    app.update();
+    let lit = |app: &mut App| {
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<&Visibility, With<ReverseLight>>();
+        let all: Vec<Visibility> = q.iter(w).copied().collect();
+        (
+            all.len(),
+            all.iter().filter(|v| **v != Visibility::Hidden).count(),
+        )
+    };
+    let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+    assert!(cars > 0);
+    assert_eq!(lit(&mut app), (cars, 0), "停著的車不亮倒車燈");
+    app.world_mut().resource_mut::<SimWorld>().0.vehicles[0].phase = Phase::Reversing { hold: 1.0 };
+    app.update();
+    assert_eq!(lit(&mut app), (cars, 1), "倒車中的那一台要亮");
+}
+
+fn level_index(number: u32) -> usize {
+    (0..level_count())
+        .find(|&i| number_of(i) == number)
+        .unwrap_or_else(|| panic!("要有第 {number} 關"))
+}
+
+fn count_with<T: Component>(app: &mut App) -> usize {
+    let w = app.world_mut();
+    w.query_filtered::<Entity, With<T>>().iter(w).count()
+}
+
+/// 天空夠不夠暗：sRGB 三個分量加起來。
+fn sky_brightness(app: &App) -> f32 {
+    let c = app.world().resource::<ClearColor>().0.to_srgba();
+    c.red + c.green + c.blue
+}
+
+/// 第 10 關是夜間：每盞路燈都有燈桿，只有沒壞的有光源；天空是夜色。換回白天的關卡，天空與路燈都換回來。
+#[test]
+fn night_level_has_street_lamps_and_dark_sky() {
+    let idx = level_index(10);
+    let mut app = scene_app_at(Some(idx));
+    let lights = load_level_at(idx).unwrap().night.unwrap().lights;
+    let working = lights.iter().filter(|l| !l.broken).count();
+    assert!(working < lights.len(), "要有壞掉的路燈");
+    assert_eq!(count_with::<StreetLamp>(&mut app), lights.len());
+    assert_eq!(count_with::<StreetLampLight>(&mut app), working);
+    assert!(sky_brightness(&app) < 0.5, "夜間天空要暗");
+    // 從選關畫面換到白天的第 1 關：重建場景。
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
     assert_eq!(state(&app), AppState::Playing);
-    let id = app.world().resource::<SimWorld>().0.level().id.clone();
-    assert_eq!(id, "05-no-signal");
+    assert_eq!(app.world().resource::<LoadedLevel>().0, 0);
+    assert_eq!(count_with::<StreetLamp>(&mut app), 0);
+    assert_eq!(count_with::<StreetLampLight>(&mut app), 0);
+    assert!(sky_brightness(&app) > 1.5, "白天天空要亮");
+}
+
+/// 路燈光源照到地面的範圍和 core 的照亮半徑一致（差不到半公尺）：畫面亮的地方就是駕駛看得到人的地方。
+#[test]
+fn street_lamp_light_matches_core_radius() {
+    let idx = level_index(10);
+    let mut app = scene_app_at(Some(idx));
+    let radius = load_level_at(idx)
+        .unwrap()
+        .night
+        .unwrap()
+        .lights
+        .iter()
+        .map(|l| l.radius)
+        .fold(0.0_f32, f32::max);
+    let w = app.world_mut();
+    let mut q = w.query_filtered::<(&PointLight, &Transform), With<StreetLampLight>>();
+    let lights: Vec<(PointLight, Transform)> = q.iter(w).map(|(l, t)| (*l, *t)).collect();
+    assert!(!lights.is_empty());
+    for (l, t) in lights {
+        let h = t.translation.y;
+        let reach = (l.range * l.range - h * h).max(0.0).sqrt();
+        assert!(
+            (reach - radius).abs() <= 0.5,
+            "路燈照到地面 {reach} 公尺，core 的照亮半徑 {radius} 公尺"
+        );
+    }
+}
+
+/// 選關的按鍵說明告訴玩家數字鍵 0 是第 10 關。
+#[test]
+fn level_select_keys_explain_zero() {
+    assert!(level_count() >= 10);
+    assert!(
+        stay_alive::select_layout::KEYS_TEXT.contains("0：第 10 關"),
+        "{}",
+        stay_alive::select_layout::KEYS_TEXT
+    );
+}
+
+/// 夜間每台車都有車燈，但真的照亮路面的聚光燈最多只開 MAX_HEADLIGHTS 個（網頁版 WebGL2 的燈數預算）；
+/// 白天的車沒有車燈。
+#[test]
+fn night_headlights_are_capped() {
+    let lit = |app: &mut App| {
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<&Visibility, With<Headlight>>();
+        let all: Vec<Visibility> = q.iter(w).copied().collect();
+        (
+            all.len(),
+            all.iter().filter(|v| **v != Visibility::Hidden).count(),
+        )
+    };
+    let mut app = scene_app_at(Some(level_index(10)));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    app.update();
+    // 讓車流跑到場上的車比上限多。
+    for _ in 0..3600 {
+        if app.world().resource::<SimWorld>().0.vehicles.len() > MAX_HEADLIGHTS {
+            break;
+        }
+        app.world_mut()
+            .resource_mut::<SimWorld>()
+            .0
+            .step(&Default::default());
+    }
+    app.update();
+    let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+    assert!(
+        cars > MAX_HEADLIGHTS,
+        "要有比上限多的車才測得出上限（{cars} 台）"
+    );
+    assert_eq!(lit(&mut app), (cars, MAX_HEADLIGHTS));
+
+    let mut day = scene_app_at(Some(0));
+    day.add_plugins(vehicles_plugin);
+    day.world_mut().run_schedule(Startup);
+    day.update();
+    assert!(!day.world().resource::<SimWorld>().0.vehicles.is_empty());
+    assert_eq!(lit(&mut day), (0, 0), "白天不開車燈");
 }
 
 /// 換關時舊關卡的實體要先移除：假裝場景建的是別關，再進第 1 關，數量不能變成兩份。
@@ -938,7 +1256,12 @@ fn story_app() -> App {
     app
 }
 
-const CHAPTER_KEYS: [KeyCode; 3] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
+const CHAPTER_KEYS: [KeyCode; 4] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+];
 
 /// 標題按 T 進選章、按數字鍵選第 n 章（0 起算）看開場、Enter 開始走第 1 段。
 fn start_chapter(app: &mut App, n: usize) {
@@ -977,7 +1300,7 @@ fn title_t_opens_story_select() {
     assert_eq!(state(&app), AppState::StorySelect);
     let story = load_story().unwrap();
     assert!(has_text(&mut app, "劇情模式"));
-    assert!(has_text(&mut app, "1–3 選章　　Esc 回標題"));
+    assert!(has_text(&mut app, "1–4 選章　　Esc 回標題"));
     for c in &story.chapters {
         assert!(has_text(&mut app, &c.title), "{:?}", all_texts(&mut app));
         assert!(has_text(&mut app, c.role.name()));
@@ -1021,7 +1344,7 @@ fn story_chapter_uses_role_profile() {
 
 #[test]
 fn story_phone_only_for_student() {
-    for n in 0..3 {
+    for n in 0..4 {
         let mut app = story_app();
         start_chapter(&mut app, n);
         let rang = phone_rings_within(&app, 13.0);
@@ -2311,4 +2634,780 @@ fn scooter_model_matches_parts() {
         }
     }
     assert!(checked > 10, "只檢查到 {checked} 次機車");
+}
+
+// ---- 安全評分 ----
+
+/// 有場景、畫面文字與記憶體存檔的無頭 App，停在選關畫面。
+fn score_app() -> App {
+    let mut app = story_app();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    app
+}
+
+#[test]
+fn clearing_shows_and_records_perfect_score() {
+    let mut app = score_app();
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 3／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "○　等綠燈才踏上斑馬線"));
+    assert!(has_text(&mut app, "○　不走進車道"));
+    assert!(has_text(&mut app, "○　不搶在行駛中的車前面"));
+    let best = app.world().resource::<ProgressRes>().0.best_scores["01-right-turn"];
+    assert!(best.is_perfect(), "{best:?}");
+    let saved = load(app.world().resource::<SaveStore>());
+    assert_eq!(saved.best_scores.get("01-right-turn"), Some(&best));
+}
+
+#[test]
+fn cleared_screen_lists_violations() {
+    let mut app = score_app();
+    press(&mut app, KeyCode::Digit1);
+    // 第 1 關開局是行人紅燈：直接站上斑馬線，再放進終點。
+    step_on_crosswalk(&mut app);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 2／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "×　等綠燈才踏上斑馬線（1 次）"));
+    assert!(has_text(&mut app, "○　不走進車道"));
+    assert_eq!(
+        app.world().resource::<ProgressRes>().0.best_scores["01-right-turn"].red_light,
+        1
+    );
+}
+
+/// 已經過過的關，分數比之前好才寫檔；一樣好或比較差都不寫，最佳紀錄不變。
+#[test]
+fn better_score_is_saved_worse_is_not() {
+    let mut app = score_app();
+    let id = load_level_at(0).unwrap().id;
+    let old = Score {
+        road: 2,
+        ..Score::default()
+    };
+    {
+        let mut progress = app.world_mut().resource_mut::<ProgressRes>();
+        progress.0.mark_cleared(&id);
+        progress.0.record_score(&id, old);
+    }
+    let SaveStore::Memory(slot) = app.world().resource::<SaveStore>().clone() else {
+        panic!("測試應該用記憶體存檔");
+    };
+    *slot.lock().unwrap() = None;
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    assert!(slot.lock().unwrap().is_some(), "破紀錄要寫入");
+    assert!(app.world().resource::<ProgressRes>().0.best_scores[&id].is_perfect());
+    assert!(has_text(&mut app, "最佳安全評分 3／3"));
+
+    // 再過一次，一樣滿分：不再寫入。
+    *slot.lock().unwrap() = None;
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(state(&app), AppState::Playing);
+    clear_current(&mut app);
+    assert!(slot.lock().unwrap().is_none(), "沒破紀錄不該寫入");
+
+    // 再過一次，紅燈站上斑馬線（比較差）：不寫入，最佳紀錄仍是滿分。
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(state(&app), AppState::Playing);
+    step_on_crosswalk(&mut app);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 2／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(slot.lock().unwrap().is_none(), "比較差的分數不該寫入");
+    assert!(app.world().resource::<ProgressRes>().0.best_scores[&id].is_perfect());
+    assert!(has_text(&mut app, "最佳安全評分 3／3"));
+}
+
+/// 第 1 關開局是行人紅燈：直接站上斑馬線，跑兩步讓評分記下。
+fn step_on_crosswalk(app: &mut App) {
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        assert_eq!(
+            world.0.ped_light(),
+            stay_alive_core::signal::PedLight::Red,
+            "第 1 關開局應該是行人紅燈"
+        );
+        let cw = world.0.level().crosswalks[0];
+        // 站到斑馬線中間：離起點路緣超過 1 公尺，紅燈時才算踏上斑馬線。
+        world.0.ped.pos = cw.center();
+    }
+    app.update();
+    app.update();
+}
+
+#[test]
+fn level_select_shows_best_scores() {
+    let mut app = score_app();
+    assert!(!has_text(&mut app, "最佳安全評分"), "還沒有分數就不顯示");
+    let id = load_level_at(0).unwrap().id;
+    app.world_mut()
+        .resource_mut::<ProgressRes>()
+        .0
+        .record_score(
+            &id,
+            Score {
+                close_calls: 1,
+                ..Score::default()
+            },
+        );
+    press(&mut app, KeyCode::Escape);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    let texts = all_texts(&mut app);
+    let shown: Vec<_> = texts
+        .iter()
+        .filter(|t| t.contains("最佳安全評分"))
+        .collect();
+    assert_eq!(shown, vec!["最佳安全評分 2／3"], "{texts:?}");
+}
+
+// ---- 輪椅使用者（#55） ----
+
+/// 輪椅章節：用輪椅的身體走 03-arcade，鏡頭降到坐姿眼高，畫面下緣有輪椅的手；
+/// 其他章節照常站著，看不到手。
+#[test]
+fn wheelchair_chapter_sits_lower_and_shows_hands() {
+    let story = load_story().unwrap();
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    let mut app = story_camera_app();
+    start_chapter(&mut app, n);
+    assert_eq!(level_id(&app), "03-arcade");
+    assert_eq!(profile_of(&app), tuple(Profile::WHEELCHAIR));
+    app.update();
+    let y = camera_transform(&mut app).translation.y;
+    assert!(
+        (y - Profile::WHEELCHAIR.eye_height).abs() < 1e-4,
+        "坐姿眼高：{y}"
+    );
+    let (v, parts) = hands(&mut app);
+    assert_ne!(v, Visibility::Hidden, "輪椅章節要看得到手");
+    assert!(parts >= 4, "兩段手輪圈加兩隻手，只有 {parts} 個零件");
+    let titles = hud_titles(&mut app).join("\n");
+    assert!(titles.contains("輪椅使用者"), "{titles}");
+
+    let mut app = story_camera_app();
+    start_chapter(&mut app, 0);
+    app.update();
+    let y = camera_transform(&mut app).translation.y;
+    assert!((y - 1.6).abs() < 1e-4, "長輩站著：{y}");
+    assert_eq!(
+        hands(&mut app).0,
+        Visibility::Hidden,
+        "站著的角色看不到輪椅的手"
+    );
+}
+
+/// 輪椅的手只在遊玩（含暫停）時看得到：被撞進死亡畫面就收起來，回標題也看不到。
+#[test]
+fn wheelchair_hands_hidden_when_dead_and_on_title() {
+    let mut app = story_camera_app();
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "開機的標題畫面");
+    let story = load_story().unwrap();
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    start_chapter(&mut app, n);
+    app.update();
+    assert_ne!(hands(&mut app).0, Visibility::Hidden, "遊玩中");
+    // 站到北上內側車道（x 16.5）中央等車撞。
+    for _ in 0..(120.0 / DT) as usize {
+        if state(&app) != AppState::Playing {
+            break;
+        }
+        app.world_mut().resource_mut::<SimWorld>().0.ped.pos = V2::new(16.5, 20.0);
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Dead);
+    app.update();
+    assert!(
+        app.world().resource::<SimWorld>().0.ped.profile.needs_ramp,
+        "死亡畫面仍是輪椅的世界"
+    );
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "死亡畫面");
+    press(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "回到標題");
+}
+
+/// 斜坡畫成黃色警示帶：每個斜坡一個 RampBand。
+#[test]
+fn ramps_are_drawn() {
+    for i in [2, 5] {
+        let lv = load_level_at(i).unwrap();
+        assert!(!lv.ramps.is_empty(), "{} 有斜坡", lv.id);
+        let mut app = scene_app_at(Some(i));
+        let n = app
+            .world_mut()
+            .query_filtered::<Entity, With<RampBand>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(n, lv.ramps.len(), "{}", lv.id);
+    }
+}
+
+/// 關卡的高低差（路緣石）畫在場景裡：每一段一個 CurbStone。
+#[test]
+fn curbs_are_drawn() {
+    let lv = load_level_at(2).unwrap();
+    assert!(!lv.curbs.is_empty(), "第 3 關有高低差");
+    let mut app = scene_app_at(Some(2));
+    let n = app
+        .world_mut()
+        .query_filtered::<Entity, With<CurbStone>>()
+        .iter(app.world())
+        .count();
+    assert_eq!(n, lv.curbs.len());
+}
+
+// ── 觸控（網頁版的手機與平板）──────────────────────────────
+
+/// 有 Bevy InputPlugin 的無頭 App：鍵盤狀態每幀由 InputPlugin 清掉，觸控按鈕送出的按鍵跟真的視窗一樣。
+/// 觸控一開始就啟用（像網頁版在手機上偵測到觸控為主），第一下點擊就有作用。
+fn touch_app() -> App {
+    let mut app = touch_app_inactive();
+    app.world_mut().resource_mut::<TouchState>().active = true;
+    app
+}
+
+/// 觸控還沒啟用的無頭 App（桌機，或還沒摸過螢幕）。
+fn touch_app_inactive() -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((
+        MinimalPlugins,
+        StatesPlugin,
+        bevy::input::InputPlugin,
+        SimPlugin,
+        input_plugin,
+    ))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        DT,
+    )));
+    app.update();
+    app
+}
+
+fn finger(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+    app.world_mut().write_message(TouchInput {
+        phase,
+        position,
+        window: Entity::PLACEHOLDER,
+        force: None,
+        id,
+    });
+}
+
+/// 目前畫面上送出 key 的觸控按鈕中心（無頭沒有視窗，用預設的視窗大小換成像素）。
+fn button_center(app: &App, key: KeyCode) -> Vec2 {
+    let buttons = &app.world().resource::<TouchButtons>().0;
+    let b = buttons
+        .iter()
+        .find(|b| b.key == key)
+        .unwrap_or_else(|| panic!("{:?} 畫面沒有 {key:?} 的觸控按鈕：{buttons:?}", state(app)));
+    b.rect.center() * TOUCH_FALLBACK_VIEWPORT
+}
+
+/// 手指點一下 (x, y) 再放開，之後多跑兩幀讓狀態轉換生效。
+fn tap_at(app: &mut App, p: Vec2) {
+    finger(app, 9, TouchPhase::Started, p);
+    app.update();
+    finger(app, 9, TouchPhase::Ended, p);
+    app.update();
+    app.update();
+    app.update();
+}
+
+fn tap(app: &mut App, key: KeyCode) {
+    let p = button_center(app, key);
+    tap_at(app, p);
+}
+
+#[test]
+fn touch_buttons_walk_title_to_level_and_back() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    // 選關畫面每關一顆按鈕，直接點第 1 關就開始。
+    tap(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(current_level(&app), 0);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Paused);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    clear_current(&mut app);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+}
+
+/// 觸控選關：每一關（含第 7–10 關）都有自己的數字按鈕，點第 n 關的按鈕開始第 n 關（第 10 關是數字鍵 0）。
+#[test]
+fn touch_level_select_reaches_every_level() {
+    for i in 0..level_count() {
+        let n = number_of(i);
+        let key = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+            KeyCode::Digit0,
+        ][n as usize - 1];
+        let mut app = touch_app();
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(state(&app), AppState::LevelSelect);
+        tap(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "第 {n} 關");
+        assert_eq!(current_level(&app), i, "點 {n} 開的是第 {n} 關");
+    }
+}
+
+#[test]
+fn touch_tap_does_not_leak_to_next_screen() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    for _ in 0..10 {
+        app.update();
+    }
+    // 標題的「開始」不會在選關畫面再按一次 Enter 開始第 1 關。
+    assert_eq!(state(&app), AppState::LevelSelect);
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::Enter)
+    );
+}
+
+#[test]
+fn touch_release_outside_button_cancels() {
+    let mut app = touch_app();
+    let p = button_center(&app, KeyCode::Enter);
+    finger(&mut app, 9, TouchPhase::Started, p);
+    app.update();
+    finger(&mut app, 9, TouchPhase::Moved, Vec2::new(10.0, 10.0));
+    app.update();
+    finger(&mut app, 9, TouchPhase::Ended, Vec2::new(10.0, 10.0));
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Title);
+    // 點在按鈕外也沒反應。
+    tap_at(&mut app, Vec2::new(10.0, 10.0));
+    assert_eq!(state(&app), AppState::Title);
+}
+
+#[test]
+fn touch_stick_on_left_half_walks() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    let (start, yaw) = {
+        let w = &app.world().resource::<SimWorld>().0;
+        (w.ped.pos, w.ped.yaw)
+    };
+    // 左半邊按下往上推：往前走。
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    finger(
+        &mut app,
+        1,
+        TouchPhase::Moved,
+        origin - Vec2::new(0.0, 200.0),
+    );
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!((app.world().resource::<PedInputRes>().0.forward - 1.0).abs() < 1e-6);
+    let pos = app.world().resource::<SimWorld>().0.ped.pos;
+    let moved = (pos.x - start.x) * yaw.cos() + (pos.y - start.y) * yaw.sin();
+    assert!(moved > 0.3, "往前走了 {moved} 公尺");
+    // 放開就停。
+    finger(
+        &mut app,
+        1,
+        TouchPhase::Ended,
+        origin - Vec2::new(0.0, 200.0),
+    );
+    app.update();
+    app.update();
+    let input = &app.world().resource::<PedInputRes>().0;
+    assert_eq!((input.forward, input.strafe), (0.0, 0.0));
+}
+
+#[test]
+fn touch_drag_on_right_half_turns() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    // 右半邊往右拖 100 像素：往右轉（yaw 變小），和滑鼠往右移 100 像素一樣多。
+    let p = Vec2::new(1000.0, 300.0);
+    finger(&mut app, 2, TouchPhase::Started, p);
+    app.update();
+    // 每幀拖 20 像素（0.06 弧度），不超過成年人一步的轉頭上限，總共和滑鼠移 100 像素一樣轉 0.3 弧度。
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            2,
+            TouchPhase::Moved,
+            p + Vec2::new(20.0 * i as f32, 0.0),
+        );
+        app.update();
+    }
+    finger(&mut app, 2, TouchPhase::Ended, p + Vec2::new(100.0, 0.0));
+    app.update();
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!((turned + 0.3).abs() < 0.02, "轉了 {turned} 弧度");
+    // 轉頭不會走動。
+    assert_eq!(app.world().resource::<PedInputRes>().0.forward, 0.0);
+}
+
+#[test]
+fn touch_stick_ignored_outside_playing() {
+    let mut app = touch_app();
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    finger(
+        &mut app,
+        1,
+        TouchPhase::Moved,
+        origin - Vec2::new(0.0, 200.0),
+    );
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Title);
+    assert_eq!(app.world().resource::<PedInputRes>().0.forward, 0.0);
+}
+
+/// 把行人放到第一台車上，幾步內被撞（遊玩中的輸入系統每幀改寫 PedInputRes，不能用 die 的走法）。
+fn die_by_car(app: &mut App) {
+    for _ in 0..600 {
+        if !app.world().resource::<SimWorld>().0.vehicles.is_empty() {
+            break;
+        }
+        app.update();
+    }
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let center = world.0.vehicles[0].obb().center;
+        world.0.ped.pos = center;
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(app), AppState::Dead);
+}
+
+#[test]
+fn touch_menu_buttons_cover_every_screen() {
+    let mut app = touch_app();
+    // 設定：↑↓ 選、←→ 調、返回。
+    tap(&mut app, KeyCode::KeyO);
+    assert_eq!(state(&app), AppState::Settings);
+    let fov = app.world().resource::<SettingsRes>().0.fov_deg;
+    tap(&mut app, KeyCode::ArrowRight);
+    assert_eq!(app.world().resource::<SettingsRes>().0.fov_deg, fov + 5);
+    tap(&mut app, KeyCode::ArrowDown);
+    assert_eq!(app.world().resource::<stay_alive::SettingsCursor>().0, 1);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 關於數據：翻頁與返回。
+    tap(&mut app, KeyCode::KeyI);
+    assert_eq!(state(&app), AppState::About);
+    tap(&mut app, KeyCode::ArrowRight);
+    assert_eq!(app.world().resource::<AboutPage>().0, 1);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 死亡畫面：再試一次與回標題。
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    die_by_car(&mut app);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    die_by_car(&mut app);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Title);
+    // 劇情：選章、開場、開始。
+    tap(&mut app, KeyCode::KeyT);
+    assert_eq!(state(&app), AppState::StorySelect);
+    tap(&mut app, KeyCode::Digit1);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+}
+
+#[test]
+fn touch_phone_button_only_when_phone_up() {
+    let mut app = touch_app();
+    enter_playing(&mut app);
+    app.update();
+    let has_f = |app: &App| {
+        app.world()
+            .resource::<TouchButtons>()
+            .0
+            .iter()
+            .any(|b| b.key == KeyCode::KeyF)
+    };
+    assert!(!has_f(&app));
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        let w = std::mem::replace(&mut world.0, stay_alive::sim_plugin::new_world(0, 0));
+        world.0 = w.with_phone();
+    }
+    for _ in 0..1200 {
+        if app.world().resource::<SimWorld>().0.phone_up() {
+            break;
+        }
+        app.update();
+    }
+    assert!(app.world().resource::<SimWorld>().0.phone_up());
+    app.update();
+    assert!(has_f(&app));
+    tap(&mut app, KeyCode::KeyF);
+    assert!(!app.world().resource::<SimWorld>().0.phone_up());
+}
+
+/// 只用鍵盤時不會出現觸控按鈕；第一次觸控後才出現。
+#[test]
+fn touch_buttons_appear_only_after_touch() {
+    let mut app = scene_app();
+    app.add_plugins(touch_ui_plugin);
+    app.update();
+    let count = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<Entity, With<TouchButtonUi>>()
+            .iter(app.world())
+            .count()
+    };
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    assert_eq!(count(&mut app), 0);
+    finger(&mut app, 3, TouchPhase::Started, Vec2::new(10.0, 10.0));
+    app.update();
+    finger(&mut app, 3, TouchPhase::Ended, Vec2::new(10.0, 10.0));
+    app.update();
+    let n = app.world().resource::<TouchButtons>().0.len();
+    assert!(n > 0);
+    assert_eq!(count(&mut app), n);
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == "返回"), "{texts:?}");
+}
+
+/// 只用鍵盤：觸控沒啟用、不出按鈕狀態以外的任何改變，W 照樣往前走。
+#[test]
+fn keyboard_only_leaves_touch_inactive() {
+    let mut app = touch_app_inactive();
+    enter_playing(&mut app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyW);
+    app.update();
+    assert_eq!(app.world().resource::<PedInputRes>().0.forward, 1.0);
+    assert!(!app.world().resource::<TouchState>().active);
+}
+
+fn mouse_motion(app: &mut App, delta: Vec2) {
+    app.world_mut().write_message(MouseMotion { delta });
+}
+
+fn start_level_one_by_touch(app: &mut App) {
+    tap(app, KeyCode::Enter);
+    tap(app, KeyCode::Digit1);
+    assert_eq!(state(app), AppState::Playing);
+}
+
+/// 網頁版的觸控拖曳同時會送滑鼠移動：轉頭只算一次。
+#[test]
+fn touch_drag_with_mouse_motion_turns_once() {
+    let mut app = touch_app();
+    start_level_one_by_touch(&mut app);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    let p = Vec2::new(1000.0, 300.0);
+    finger(&mut app, 2, TouchPhase::Started, p);
+    app.update();
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            2,
+            TouchPhase::Moved,
+            p + Vec2::new(20.0 * i as f32, 0.0),
+        );
+        mouse_motion(&mut app, Vec2::new(20.0, 0.0));
+        app.update();
+    }
+    finger(&mut app, 2, TouchPhase::Ended, p + Vec2::new(100.0, 0.0));
+    mouse_motion(&mut app, Vec2::new(0.0, 0.0));
+    app.update();
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!((turned + 0.3).abs() < 0.02, "轉了 {turned} 弧度");
+}
+
+/// 推搖桿時瀏覽器送的滑鼠移動不會轉頭。
+#[test]
+fn touch_stick_with_mouse_motion_does_not_turn() {
+    let mut app = touch_app();
+    start_level_one_by_touch(&mut app);
+    let yaw = app.world().resource::<SimWorld>().0.ped.yaw;
+    let origin = Vec2::new(200.0, 500.0);
+    finger(&mut app, 1, TouchPhase::Started, origin);
+    app.update();
+    for i in 1..=5 {
+        finger(
+            &mut app,
+            1,
+            TouchPhase::Moved,
+            origin + Vec2::new(10.0 * i as f32, -30.0 * i as f32),
+        );
+        mouse_motion(&mut app, Vec2::new(10.0, -30.0));
+        app.update();
+    }
+    let turned = angle_diff(app.world().resource::<SimWorld>().0.ped.yaw, yaw);
+    assert!(turned.abs() < 1e-6, "轉了 {turned} 弧度");
+}
+
+/// 觸控還沒啟用時，第一下只把按鈕叫出來，不會按到看不見的按鈕。
+#[test]
+fn first_touch_only_enables_buttons() {
+    let mut app = touch_app_inactive();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Title);
+    assert!(app.world().resource::<TouchState>().active);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+}
+
+/// 混用裝置：摸過螢幕之後改用真的滑鼠，觸控就關掉（按鈕收起、遊玩時鎖游標）；
+/// 手指按著或剛放開時瀏覽器跟著送的滑鼠事件不算。
+#[test]
+fn real_mouse_after_touch_disables_touch() {
+    let mut app = touch_app();
+    let p = Vec2::new(10.0, 10.0);
+    finger(&mut app, 4, TouchPhase::Started, p);
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    finger(&mut app, 4, TouchPhase::Ended, p);
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    mouse_motion(&mut app, Vec2::new(1.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<TouchState>().active);
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(!app.world().resource::<TouchState>().active);
+}
+
+/// 觸控還沒啟用時，同一幀兩根手指一起摸下去也只是啟用，第二根不會按到看不見的按鈕。
+#[test]
+fn first_touch_with_two_fingers_only_enables_buttons() {
+    let mut app = touch_app_inactive();
+    let enter = button_center(&app, KeyCode::Enter);
+    let blank = Vec2::new(10.0, 10.0);
+    finger(&mut app, 1, TouchPhase::Started, blank);
+    finger(&mut app, 2, TouchPhase::Started, enter);
+    app.update();
+    finger(&mut app, 1, TouchPhase::Ended, blank);
+    finger(&mut app, 2, TouchPhase::Ended, enter);
+    app.update();
+    app.update();
+    app.update();
+    assert_eq!(state(&app), AppState::Title);
+    assert!(app.world().resource::<TouchState>().active);
+}
+
+/// 觸控啟用時進遊玩不鎖游標；改用真的滑鼠關掉觸控後，再進遊玩照常鎖定。
+#[test]
+fn cursor_lock_follows_touch_state() {
+    use bevy::window::{CursorGrabMode, CursorOptions};
+    let mut app = touch_app();
+    let cursor = app.world_mut().spawn(CursorOptions::default()).id();
+    let grab = |app: &App| app.world().get::<CursorOptions>(cursor).unwrap().grab_mode;
+    enter_playing(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Paused);
+    app.update();
+    assert_eq!(state(&app), AppState::Paused);
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(!app.world().resource::<TouchState>().active);
+    enter_playing(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::Locked);
+}
+
+/// 網頁版主要指標是觸控（手機、平板）時，觸控筆等走滑鼠路徑的事件不會把觸控關掉。
+#[test]
+fn coarse_pointer_keeps_touch_on_mouse_events() {
+    let mut app = touch_app();
+    app.world_mut().resource_mut::<TouchState>().coarse_pointer = true;
+    for _ in 0..60 {
+        app.update();
+    }
+    mouse_motion(&mut app, Vec2::new(5.0, 0.0));
+    app.update();
+    assert!(app.world().resource::<TouchState>().active);
+}
+
+/// 選章畫面的觸控按鈕依章數產生：每章一顆數字鍵，點第 4 顆開輪椅使用者那一章。
+#[test]
+fn touch_story_select_has_button_per_chapter() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::KeyT);
+    assert_eq!(state(&app), AppState::StorySelect);
+    let story = load_story().unwrap();
+    let keys = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+    ];
+    let buttons = app.world().resource::<TouchButtons>().0.clone();
+    for (i, k) in keys.iter().enumerate() {
+        let has = buttons.iter().any(|b| b.key == *k);
+        assert_eq!(has, i < story.chapters.len(), "{k:?}：{buttons:?}");
+    }
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    tap(&mut app, keys[n]);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+    assert_eq!(mode(&app), GameMode::Story { chapter: n, leg: 0 });
+    assert!(app.world().resource::<SimWorld>().0.ped.profile.needs_ramp);
 }

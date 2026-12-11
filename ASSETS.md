@@ -19,7 +19,7 @@
 
 音效全部由程式在執行時合成（`crates/game/src/audio.rs`，自製），不放任何音檔，也不用第三方錄音或取樣。
 
-機車（含騎士）、公車、攤販、紙箱堆與台灣街景裝飾（鐵窗、冷氣室外機、直立招牌、頂樓加蓋、路緣標線、電線桿）都由程式用 Bevy 的基本形狀組成（`crates/game/src/props.rs`，自製），不放模型檔。
+機車（含騎士）、公車、攤販、紙箱堆、違停廂型車與台灣街景裝飾（鐵窗、冷氣室外機、直立招牌、頂樓加蓋、路緣標線、電線桿）都由程式用 Bevy 的基本形狀組成（`crates/game/src/props.rs`，自製），不放模型檔。輪椅章節畫面下半部的手與手握著的一小段手輪圈（`crates/game/src/camera.rs`）、關卡的路緣石與斜坡的黃色警示帶（`crates/game/src/scene.rs`）也一樣是程式組成的基本形狀（自製）。
 
 上游 README 的「授權」一節宣告「Cubic」與「俐方體」是保留名稱（OFL.txt 本身沒有寫）。遊戲內嵌的 `stay-alive-pixel.ttf` 是 Cubic 11 的子集，屬於 OFL 的修改版本，所以改用其他名稱並同樣以 OFL 1.1 發布：`scripts/subset-font.py` 用 fontTools（版本釘在腳本開頭）從 `Cubic_11.ttf` 只留 `assets/fonts/charset.txt` 裡的字（遊戲會顯示的字與可列印 ASCII）、拿掉像素字型用不到的 OpenType 排版表，把字族、全名、PostScript 名與唯一識別改成 Stay Alive Pixel，原本的著作權聲明（name ID 0）與設計者（name ID 9）保留，說明（name ID 10）註明是 Cubic 11 的子集。`crates/game/tests/font.rs` 檢查這些名稱沒有用到保留名稱。完整的 `Cubic_11.ttf` 只當子集化的來源，不編進執行檔。
 

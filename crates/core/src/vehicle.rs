@@ -1,9 +1,10 @@
 //! 車輛：沿路線行駛，依號誌、行人與前車停等。
 
 use crate::death::DeathKind;
-use crate::geom::{Obb, Rect, V2, circle_hits_obb};
+use crate::geom::{Obb, Rect, V2, circle_hits_obb, segment_hits_rect};
 use crate::level::{Spawner, VehicleKind};
 use crate::signal::CarLight;
+use crate::vision::{StreetLight, lit_for_driver};
 
 const ACCEL: f32 = 3.0;
 /// 最大減速度（公尺/秒²）。
@@ -29,6 +30,21 @@ const RIGHT_BLIND: f32 = 2.5;
 const FRONT_BLIND: f32 = 2.0;
 /// 跟車：停在前車車尾後多遠（公尺）。
 pub const FOLLOW_GAP: f32 = 2.0;
+/// 倒車速度（公尺/秒），約時速 5 公里。
+pub const REVERSE_SPEED: f32 = 1.5;
+/// 倒車燈亮起後，停多久才開始往後倒（秒）。
+pub const REVERSE_HOLD: f32 = 1.0;
+/// 倒車時車尾正後方的死角：從後保險桿往後多遠（公尺），寬度同車寬。車身擋住，駕駛看不到。
+pub const REAR_BLIND: f32 = 2.0;
+/// 預測往前開的車身時，後軸每次追前軸最多走多遠（公尺），約和一步模擬的行駛量同級。
+const PREDICT_STEP: f32 = 0.1;
+/// 倒車：往後看多遠的路徑上有沒有行人（公尺）。
+const REVERSE_LOOK: f32 = 4.0;
+/// 倒車：行人離倒車路徑多近就算擋路（公尺，含行人半徑）。
+const REVERSE_PED_NEAR: f32 = 0.8;
+/// 倒車：倒出來時車身在接點前方（往路線前進方向）最多佔到多遠（公尺）。
+/// 倒車路線的轉彎半徑加半個車寬要在這之內，判斷路線上有沒有車擋住倒車時用。
+pub const REVERSE_AHEAD: f32 = 7.0;
 
 /// 路線總長。
 pub fn route_len(route: &[V2]) -> f32 {
@@ -69,6 +85,23 @@ pub struct VehicleCtx<'a> {
     pub crosswalks: &'a [Rect],
     /// 前車車尾沿同一路線的距離。
     pub leader_back: Option<f32>,
+    /// 擋住駕駛看行人的範圍（違停廂型車）：駕駛和行人之間被擋住，就看不到、不會禮讓。
+    pub view_blocked: &'a [Rect],
+    /// 停在格子裡的車可以開始倒車：路線上接點附近沒有車、也沒有車開過來。
+    pub reverse_clear: bool,
+    /// 夜間關卡的路燈；None 是白天。夜間駕駛只看得到被照亮的行人（見 `Vehicle::driver_sees_lit`）。
+    pub night: Option<&'a [StreetLight]>,
+}
+
+/// 車輛目前的階段。一般的車一直是 Driving；倒車出停車格的車依序經過 Parked、Reversing、Driving。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Phase {
+    /// 沿路線往前開。
+    Driving,
+    /// 停在停車格裡，再過 wait 秒才要倒車。
+    Parked { wait: f32 },
+    /// 倒車燈亮著：先停 hold 秒，再沿倒車路線往後倒（s 遞減），倒到接點就轉成往前開。
+    Reversing { hold: f32 },
 }
 
 /// 一台行駛中的車。
@@ -87,9 +120,20 @@ pub struct Vehicle {
     pub stop_line: f32,
     pub death: DeathKind,
     pub braking: bool,
+    /// 目前的階段。
+    pub phase: Phase,
+    /// 倒車路線（依車頭方向排列，見 `level::Reverse`）；Parked 與 Reversing 時 s 是沿這條線的距離。
+    reverse_path: Vec<V2>,
+    /// 倒完後接上路線的位置（沿路線的距離）。
+    join: f32,
+    /// 倒完、接上路線往前開之後撞到人的死因（倒車時用 death）。
+    drive_death: DeathKind,
     /// 後軸點（地面座標）。只有有軸距的車（Some）會維護：每步朝前軸點拉近、保持軸距（追跡曲線），
     /// 轉彎時因此切到彎道內側。沒有軸距的車是 None。用 `rear()` 讀、`set_s()` 改位置。
     rear: Option<V2>,
+    /// 夜間：駕駛已經看過這個行人（被照亮時看到），行人還在斑馬線附近就一直記得，走出車燈也照樣讓。
+    /// 行人離開斑馬線附近或沒有路權時忘記；白天不用。
+    noticed: bool,
 }
 
 impl Vehicle {
@@ -106,10 +150,126 @@ impl Vehicle {
             stop_line: sp.stop_line,
             death: sp.death,
             braking: false,
+            phase: Phase::Driving,
+            reverse_path: Vec::new(),
+            join: 0.0,
+            drive_death: sp.death,
             rear: None,
+            noticed: false,
         };
         v.reset_rear();
         v
+    }
+
+    /// 倒車出停車格的車：停在格子裡（前保險桿在倒車路線終點），wait 秒後倒車。
+    /// 產生器沒有倒車路線時，和 `from_spawner` 相同。
+    pub fn parked(sp: &Spawner, yields: bool, wait: f32) -> Vehicle {
+        let mut v = Vehicle::from_spawner(sp, yields);
+        if let Some(rev) = &sp.reverse {
+            v.reverse_path = rev.path.clone();
+            v.join = rev.join;
+            v.drive_death = rev.drive_death;
+            v.s = route_len(&rev.path);
+            v.speed = 0.0;
+            v.phase = Phase::Parked { wait };
+        }
+        v
+    }
+
+    /// 照目前的行進方向再走 d 公尺後的車身：往前開沿路線往前（s + d），倒車沿倒車路線往回（s - d，
+    /// 最多倒到接點）。停在格子裡、還沒開始倒的車不會動，回 None。d = 0 是現在的車身。
+    /// 有軸距的車用和 `step` 同一套軸距模型（後軸追著前軸走），轉彎時車尾一樣切進彎道內側。
+    pub fn predicted_obb(&self, d: f32) -> Option<Obb> {
+        self.predicted_obbs(d, d.max(PREDICT_STEP))
+            .and_then(|bodies| bodies.last().copied())
+    }
+
+    /// 照目前的行進方向往前預測的一串車身：走 0、step、2·step……公尺，最後一個是剛好 ahead 公尺
+    /// （ahead ≤ 0 時只有現在的車身）。規則同 `predicted_obb`；一次算完一串，後軸只追一遍。
+    pub fn predicted_obbs(&self, ahead: f32, step: f32) -> Option<Vec<Obb>> {
+        if self.standing() {
+            return None;
+        }
+        let ahead = ahead.max(0.0);
+        let step = step.max(PREDICT_STEP);
+        let half = self.kind.half_extents();
+        let mut out = vec![self.obb()];
+        let mut rear = self.rear;
+        let mut done = 0.0;
+        while done < ahead {
+            let mark = (done + step).min(ahead);
+            let (center, angle) = match (self.phase, self.kind.wheelbase()) {
+                (Phase::Driving, Some(wb)) => {
+                    // 和 step 一樣：前軸沿路線前進，後軸朝新的前軸點拉近、保持軸距；每次最多走 PREDICT_STEP。
+                    let mut moved = done;
+                    while moved < mark {
+                        moved = (moved + PREDICT_STEP).min(mark);
+                        if let (Some(front), Some(r)) = (self.front_axle_at(self.s + moved), rear) {
+                            let d = front - r;
+                            if d.len() > 0.0 {
+                                rear = Some(front - d.norm() * wb);
+                            }
+                        }
+                    }
+                    self.pose_at(self.s + mark, rear)
+                }
+                (Phase::Driving, None) => point_at(&self.route, self.s + mark - half.x),
+                _ => point_at(&self.reverse_path, (self.s - mark).max(0.0) - half.x),
+            };
+            out.push(Obb {
+                center,
+                half,
+                angle,
+            });
+            done = mark;
+        }
+        Some(out)
+    }
+
+    /// 倒車燈亮著（正在倒車，或倒車前先停的那一下）。
+    pub fn reversing(&self) -> bool {
+        matches!(self.phase, Phase::Reversing { .. })
+    }
+
+    /// 停在格子裡、還沒開始動的車（停著，或倒車燈剛亮、還在停 hold 秒）。
+    /// 這種車只是行人走不過去的障礙，碰到不算被撞；開始倒車才會撞人。
+    pub fn standing(&self) -> bool {
+        match self.phase {
+            Phase::Parked { .. } => true,
+            Phase::Reversing { hold } => hold > 0.0,
+            Phase::Driving => false,
+        }
+    }
+
+    /// 車身在地面上的外接矩形（軸對齊），給行人走路擋路用。
+    pub fn bounds(&self) -> Rect {
+        let c = self.obb().corners();
+        let (mut min, mut max) = (c[0], c[0]);
+        for p in &c[1..] {
+            min = V2::new(min.x.min(p.x), min.y.min(p.y));
+            max = V2::new(max.x.max(p.x), max.y.max(p.y));
+        }
+        Rect { min, max }
+    }
+
+    /// 這台車在路線上佔的範圍 (車頭, 車尾)，給同路線的車跟車、判斷能不能生車與倒車用：
+    /// 往前開時是車身；倒車時是倒完會佔的那一段（後面的車先停下來等）；停在格子裡不佔路線。
+    pub fn route_span(&self) -> Option<(f32, f32)> {
+        match self.phase {
+            Phase::Driving => Some((self.s, self.back_s())),
+            Phase::Parked { .. } => None,
+            Phase::Reversing { .. } => Some((self.join, self.join - self.length())),
+        }
+    }
+
+    /// 倒車出停車格的車倒完會接上路線的位置；一般的車回 None。
+    pub fn join(&self) -> Option<f32> {
+        (!self.reverse_path.is_empty()).then_some(self.join)
+    }
+
+    /// 車身長度。
+    fn length(&self) -> f32 {
+        2.0 * self.kind.half_extents().x
     }
 
     /// 後軸點（地面座標）；沒有軸距的車回 None。
@@ -139,8 +299,13 @@ impl Vehicle {
 
     /// 前軸點（地面座標），沿路線走；沒有軸距的車回 None。
     pub fn front_axle(&self) -> Option<V2> {
+        self.front_axle_at(self.s)
+    }
+
+    /// 前保險桿在路線 s 處時的前軸點；沒有軸距的車回 None。
+    fn front_axle_at(&self, s: f32) -> Option<V2> {
         let wb = self.kind.wheelbase()?;
-        Some(point_at(&self.route, self.s - self.front_overhang(wb)).0)
+        Some(point_at(&self.route, s - self.front_overhang(wb)).0)
     }
 
     /// 車身中心與車頭方向。
@@ -148,10 +313,20 @@ impl Vehicle {
     /// 其他車：中心沿路線、方向取路線切線。
     pub fn pose(&self) -> (V2, f32) {
         let half = self.kind.half_extents();
+        if self.phase != Phase::Driving {
+            // 倒車的車沒有軸距（關卡驗證保證），車身沿倒車路線、車頭朝路線方向。
+            return point_at(&self.reverse_path, self.s - half.x);
+        }
+        self.pose_at(self.s, self.rear)
+    }
+
+    /// 往前開的車在前保險桿位於路線 s、後軸在 rear 時的車身中心與車頭方向（`pose` 的規則）。
+    fn pose_at(&self, s: f32, rear: Option<V2>) -> (V2, f32) {
+        let half = self.kind.half_extents();
         let (Some(wb), Some(front), Some(rear)) =
-            (self.kind.wheelbase(), self.front_axle(), self.rear)
+            (self.kind.wheelbase(), self.front_axle_at(s), rear)
         else {
-            return point_at(&self.route, self.s - half.x);
+            return point_at(&self.route, s - half.x);
         };
         let dir = (front - rear).norm();
         let front_oh = self.front_overhang(wb);
@@ -198,10 +373,38 @@ impl Vehicle {
     }
 
     /// 駕駛看不看得到地面上的點 p：不在任何死角內就看得到。
+    /// 停在格子裡的車還沒在看路，一律看不到；倒車時看不到車尾正後方 REAR_BLIND 公尺內。
     pub fn driver_sees(&self, p: V2) -> bool {
-        !self
-            .blind_spots()
-            .is_some_and(|spots| spots.iter().any(|o| circle_hits_obb(p, 0.0, o)))
+        match self.phase {
+            Phase::Parked { .. } => false,
+            Phase::Reversing { .. } => !circle_hits_obb(p, 0.0, &self.rear_blind()),
+            Phase::Driving => !self
+                .blind_spots()
+                .is_some_and(|spots| spots.iter().any(|o| circle_hits_obb(p, 0.0, o))),
+        }
+    }
+
+    /// 駕駛看不看得到地面上的點 p，連光線一起算：白天（night 為 None）同 `driver_sees`；
+    /// 夜間另外要 p 被照亮：在亮著的路燈下，或在這台車自己的車燈範圍內（`vision::lit_for_driver`）。
+    pub fn driver_sees_lit(&self, p: V2, night: Option<&[StreetLight]>) -> bool {
+        self.driver_sees(p) && night.is_none_or(|lights| lit_for_driver(&self.obb(), p, lights))
+    }
+
+    /// 駕駛現在知不知道行人在 p：夜間除了 `driver_sees_lit`，看過、還記得的行人（不在死角裡）也算。
+    /// 白天同 `driver_sees`。禮讓與眼神接觸都用它。
+    pub fn sees_ped(&self, p: V2, night: Option<&[StreetLight]>) -> bool {
+        self.driver_sees_lit(p, night) || (night.is_some() && self.noticed && self.driver_sees(p))
+    }
+
+    /// 車尾正後方的死角（倒車時用）：後保險桿往後 REAR_BLIND 公尺、寬度同車寬。
+    pub fn rear_blind(&self) -> Obb {
+        let body = self.obb();
+        let fwd = V2::from_angle(body.angle);
+        Obb {
+            center: body.center - fwd * (body.half.x + REAR_BLIND / 2.0),
+            half: V2::new(REAR_BLIND / 2.0, body.half.y),
+            angle: body.angle,
+        }
     }
 
     /// 車尾沿路線的距離。
@@ -209,9 +412,9 @@ impl Vehicle {
         self.s - 2.0 * self.kind.half_extents().x
     }
 
-    /// 車尾已過路線終點。
+    /// 車尾已過路線終點（倒車出來的車要先倒完）。
     pub fn finished(&self) -> bool {
-        self.back_s() > route_len(&self.route)
+        self.phase == Phase::Driving && self.back_s() > route_len(&self.route)
     }
 
     fn signal_stop(&self, light: CarLight) -> Option<f32> {
@@ -234,8 +437,12 @@ impl Vehicle {
 
     fn yield_stop(&self, ctx: &VehicleCtx) -> Option<f32> {
         // 行人紅燈時沒有路權，會禮讓的駕駛也不會為闖紅燈的人停；
-        // 行人站在死角裡，駕駛看不到，也不會停。
-        if !self.yields || !ctx.ped_has_right_of_way || !self.driver_sees(ctx.ped_pos) {
+        // 行人站在死角裡、被違停車擋住，或夜間站在暗處，駕駛看不到，也不會停。
+        if !self.yields
+            || !ctx.ped_has_right_of_way
+            || !self.sees_ped(ctx.ped_pos, ctx.night)
+            || self.view_blocked(ctx)
+        {
             return None;
         }
         let stopping = self.speed * self.speed / (2.0 * MAX_DECEL);
@@ -273,7 +480,91 @@ impl Vehicle {
         best
     }
 
+    /// 駕駛（車頭）和行人之間被違停車擋住。
+    fn view_blocked(&self, ctx: &VehicleCtx) -> bool {
+        let driver = point_at(&self.route, self.s).0;
+        ctx.view_blocked
+            .iter()
+            .any(|r| segment_hits_rect(driver, ctx.ped_pos, r))
+    }
+
+    /// 倒車時要不要為行人停：會禮讓、看得到行人，而且行人在往後 REVERSE_LOOK 公尺的倒車路徑上。
+    fn reverse_yield(&self, ctx: &VehicleCtx) -> bool {
+        if !self.yields
+            || !ctx.ped_has_right_of_way
+            || !self.driver_sees_lit(ctx.ped_pos, ctx.night)
+        {
+            return false;
+        }
+        let half = self.kind.half_extents();
+        let mut d = 0.0;
+        while d <= REVERSE_LOOK {
+            let (center, angle) = point_at(&self.reverse_path, self.s - d - half.x);
+            let body = Obb {
+                center,
+                half,
+                angle,
+            };
+            if circle_hits_obb(ctx.ped_pos, REVERSE_PED_NEAR, &body) {
+                return true;
+            }
+            d += 0.25;
+        }
+        false
+    }
+
+    /// 停在格子裡與倒車中的一步。
+    fn step_reverse(&mut self, dt: f32, ctx: &VehicleCtx) {
+        match self.phase {
+            Phase::Parked { wait } => {
+                let wait = wait - dt;
+                self.phase = if wait <= 0.0 && ctx.reverse_clear {
+                    Phase::Reversing { hold: REVERSE_HOLD }
+                } else {
+                    Phase::Parked { wait }
+                };
+            }
+            Phase::Reversing { hold } if hold > 0.0 => {
+                self.phase = Phase::Reversing { hold: hold - dt };
+            }
+            Phase::Reversing { .. } => {
+                let stop = self.reverse_yield(ctx);
+                if stop {
+                    self.speed = (self.speed - MAX_DECEL * dt).max(0.0);
+                    self.braking = true;
+                } else {
+                    self.speed = (self.speed + ACCEL * dt).min(REVERSE_SPEED);
+                    self.braking = false;
+                }
+                self.s -= self.speed * dt;
+                if self.s <= 0.0 {
+                    // 倒完：接上路線，停著再往前開；之後撞到人不是倒車，死因換成 drive_death。
+                    self.phase = Phase::Driving;
+                    self.death = self.drive_death;
+                    self.s = self.join;
+                    self.speed = 0.0;
+                    self.braking = false;
+                    self.reset_rear();
+                }
+            }
+            Phase::Driving => {}
+        }
+    }
+
     pub fn step(&mut self, dt: f32, ctx: &VehicleCtx) {
+        if self.phase != Phase::Driving {
+            self.step_reverse(dt, ctx);
+            return;
+        }
+        if ctx.night.is_some() {
+            let near = ctx
+                .crosswalks
+                .iter()
+                .any(|cw| cw.expand(PED_NEAR).contains(ctx.ped_pos));
+            self.noticed = near
+                && ctx.ped_has_right_of_way
+                && (self.noticed || self.driver_sees_lit(ctx.ped_pos, ctx.night));
+        }
         let stop = [
             self.signal_stop(ctx.light),
             self.yield_stop(ctx),
@@ -326,6 +617,7 @@ impl Vehicle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::angle_diff;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -350,6 +642,7 @@ mod tests {
             signal_group: 0,
             stop_line,
             death: DeathKind::RightTurnNoYield,
+            reverse: None,
         };
         Vehicle::from_spawner(&sp, yields)
     }
@@ -370,6 +663,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         let r = v.route.clone();
@@ -390,6 +686,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         for speed in [15.0, 15.0 * 1.15] {
             let mut v = car(true, 100.0);
@@ -416,6 +715,9 @@ mod tests {
             ped_has_right_of_way: false,
             crosswalks: &cws,
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         let cruise = v.cruise;
@@ -434,6 +736,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(false, 100.0);
         let cruise = v.cruise;
@@ -451,6 +756,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 25.0);
         run(&mut v, 10.0, &ctx, |_| {});
@@ -467,6 +775,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 50.0);
         v.cruise = 18.0;
@@ -485,6 +796,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: Some(20.0),
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         run(&mut v, 10.0, &ctx, |_| {});
@@ -499,6 +813,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         run(&mut v, 20.0, &ctx, |_| {});
@@ -513,6 +830,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 26.0);
         v.s = 25.0;
@@ -533,6 +853,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &cws,
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut v = car(true, 100.0);
         v.s = 28.0;
@@ -552,6 +875,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         };
         let mut far = car(true, 25.0);
         far.s = 10.0;
@@ -593,6 +919,7 @@ mod tests {
             signal_group: 0,
             stop_line: 1000.0,
             death: DeathKind::RightTurnNoYield,
+            reverse: None,
         };
         Vehicle::from_spawner(&sp, false)
     }
@@ -604,6 +931,9 @@ mod tests {
             ped_has_right_of_way: true,
             crosswalks: &[],
             leader_back: None,
+            view_blocked: &[],
+            reverse_clear: true,
+            night: None,
         }
     }
 
@@ -636,6 +966,53 @@ mod tests {
             (offtrack - expected).abs() < 0.8,
             "內輪差 {offtrack}，幾何值 {expected}（front_min = {front_min}, rear_min = {rear_min}）"
         );
+    }
+
+    /// 開到轉彎中段（前軸轉過約 45 度）的大客車，速度已到巡航。
+    fn bus_mid_turn() -> Vehicle {
+        let (r, center) = right_turn_route();
+        let mut v = vehicle_on(VehicleKind::Bus, r);
+        let ctx = green_ctx();
+        loop {
+            v.step(DT, &ctx);
+            let f = v.front_axle().expect("Bus 有軸距") - center;
+            if f.x > 0.0 && f.x >= f.y {
+                break v;
+            }
+        }
+    }
+
+    #[test]
+    fn bus_predicted_obb_starts_at_current_body() {
+        // 轉彎中往前預測一點點，車身要和現在的車身（軸距模型）幾乎一樣，不能跳回路線中線。
+        let v = bus_mid_turn();
+        let now = v.obb();
+        let next = v.predicted_obb(0.01).expect("行駛中");
+        assert!(
+            (next.center - now.center).len() < 0.05,
+            "中心差 {}",
+            (next.center - now.center).len()
+        );
+        assert!(angle_diff(next.angle, now.angle).abs() < 0.01);
+    }
+
+    #[test]
+    fn bus_predicted_obb_matches_driving_ahead() {
+        // 等速開 1 秒（5 公尺）後的車身要和預測的車身接近（後軸照同一套規則追前軸）。
+        let mut v = bus_mid_turn();
+        let d = v.speed * 1.0;
+        let predicted = v.predicted_obb(d).expect("行駛中");
+        let ctx = green_ctx();
+        for _ in 0..60 {
+            v.step(DT, &ctx);
+        }
+        let actual = v.obb();
+        assert!(
+            (predicted.center - actual.center).len() < 0.1,
+            "中心差 {}",
+            (predicted.center - actual.center).len()
+        );
+        assert!(angle_diff(predicted.angle, actual.angle).abs() < 0.02);
     }
 
     #[test]
@@ -743,5 +1120,198 @@ mod tests {
         let (p, a) = point_at(&r, -5.0);
         assert_eq!((p, a), (V2::new(-5.0, 0.0), 0.0));
         assert_eq!(point_at(&r, 65.0).0, V2::new(65.0, 0.0));
+    }
+
+    // ---- 倒車出停車格 ----
+
+    /// 停車格在往東開的車道（y = 0）北側：倒完時前保險桿在路線 s = 20 處（接點），
+    /// 倒車路線從接點往東、左轉半徑 5 進格子，再往北 4.5 公尺，車頭朝北停著。
+    fn reverse_spawner() -> Spawner {
+        let join = 20.0;
+        let c = V2::new(join, 5.0);
+        let mut path = vec![V2::new(join, 0.0)];
+        for i in 1..=18 {
+            let t = (i as f32 * 5.0).to_radians();
+            path.push(c + V2::new(t.sin(), -t.cos()) * 5.0);
+        }
+        path.push(V2::new(join + 5.0, 9.5));
+        Spawner {
+            kind: VehicleKind::Car,
+            route: route(),
+            speed: 9.0,
+            interval: (1.0, 1.0),
+            yield_chance: 0.0,
+            signal_group: 0,
+            stop_line: 1000.0,
+            death: DeathKind::Reversing,
+            reverse: Some(crate::level::Reverse {
+                path,
+                join,
+                drive_death: DeathKind::NoSidewalk,
+            }),
+        }
+    }
+
+    fn far_ped_ctx(reverse_clear: bool) -> VehicleCtx<'static> {
+        VehicleCtx {
+            reverse_clear,
+            night: None,
+            ..green_ctx()
+        }
+    }
+
+    #[test]
+    fn parked_car_waits_reverses_then_drives() {
+        let sp = reverse_spawner();
+        let len = route_len(&sp.reverse.as_ref().unwrap().path);
+        let mut v = Vehicle::parked(&sp, false, 2.0);
+        assert_eq!(v.s, len);
+        assert_eq!(v.phase, Phase::Parked { wait: 2.0 });
+        assert_eq!(v.route_span(), None, "停在格子裡不佔路線");
+        // 停在格子裡車頭朝北。
+        assert!((v.obb().angle - std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+        let ctx = far_ped_ctx(true);
+        // 前 2 秒停著不動。
+        for _ in 0..119 {
+            v.step(DT, &ctx);
+            assert_eq!(v.s, len);
+            assert!(!v.reversing());
+        }
+        let mut prev = v.s;
+        let mut saw_reversing = false;
+        let mut steps = 0;
+        while v.phase != Phase::Driving {
+            v.step(DT, &ctx);
+            if v.phase != Phase::Driving {
+                assert!(v.s <= prev, "倒車時 s 要遞減：{prev} -> {}", v.s);
+                assert!(v.speed <= REVERSE_SPEED + 1e-4);
+                prev = v.s;
+            }
+            saw_reversing |= v.reversing();
+            if v.reversing() {
+                assert_eq!(v.route_span(), Some((20.0, 20.0 - 4.5)));
+            }
+            steps += 1;
+            assert!(steps < 60 * 60, "倒不完");
+        }
+        assert!(saw_reversing);
+        // 倒完：接上路線往東開，從停住開始。
+        assert_eq!(v.s, 20.0);
+        assert_eq!(v.speed, 0.0);
+        assert!(v.obb().angle.abs() < 1e-3, "倒完車頭朝東");
+        let s0 = v.s;
+        run(&mut v, 2.0, &ctx, |_| {});
+        assert!(v.s > s0 + 1.0, "倒完要往前開：s = {}", v.s);
+        run(&mut v, 30.0, &ctx, |_| {});
+        assert!(v.finished());
+    }
+
+    #[test]
+    fn parked_car_waits_for_clear_route() {
+        let sp = reverse_spawner();
+        let mut v = Vehicle::parked(&sp, false, 0.5);
+        run(&mut v, 5.0, &far_ped_ctx(false), |v| {
+            assert!(matches!(v.phase, Phase::Parked { .. }), "路線上有車就不倒");
+        });
+        v.step(DT, &far_ped_ctx(true));
+        assert!(v.reversing());
+    }
+
+    #[test]
+    fn reversing_driver_cannot_see_right_behind() {
+        let sp = reverse_spawner();
+        let mut v = Vehicle::parked(&sp, true, 0.0);
+        // 停在格子裡：車身 x 24.1–25.9、y 5–9.5，車尾朝南。
+        assert!(!v.driver_sees(V2::new(25.0, 3.0)), "停著的車沒在看");
+        v.step(DT, &far_ped_ctx(true));
+        assert!(v.reversing());
+        assert!(
+            !v.driver_sees(V2::new(25.0, 4.0)),
+            "車尾正後方 1 公尺看不到"
+        );
+        assert!(!v.driver_sees(V2::new(25.6, 3.2)));
+        assert!(v.driver_sees(V2::new(25.0, 2.0)), "車尾後方 3 公尺看得到");
+        assert!(v.driver_sees(V2::new(27.5, 4.0)), "斜後方看得到");
+    }
+
+    /// 會禮讓的駕駛看得到倒車路徑上的行人就停；行人在死角裡就照倒。
+    #[test]
+    fn reversing_yields_only_to_visible_pedestrian() {
+        let sp = reverse_spawner();
+        let ped = V2::new(25.0, 2.3);
+        let ctx = VehicleCtx {
+            ped_pos: ped,
+            reverse_clear: true,
+            night: None,
+            ..green_ctx()
+        };
+        let r = 0.3;
+        // 看得到（車尾後 2.7 公尺）：停下，車身沒碰到行人。
+        let mut v = Vehicle::parked(&sp, true, 0.0);
+        run(&mut v, 10.0, &ctx, |v| {
+            assert!(
+                !circle_hits_obb(ped, r, &v.obb()),
+                "s = {}：撞到看得到的行人",
+                v.s
+            );
+        });
+        assert!(v.reversing() && v.speed < 0.05, "應該停著等");
+        // 不禮讓的照倒，撞上去。
+        let mut v = Vehicle::parked(&sp, false, 0.0);
+        let mut hit = false;
+        run(&mut v, 10.0, &ctx, |v| {
+            hit |= circle_hits_obb(ped, r, &v.obb())
+        });
+        assert!(hit, "不禮讓的倒車車應該撞到行人");
+        // 會禮讓、但行人在死角（車尾後 1 公尺）：看不到，照倒。
+        let ped = V2::new(25.0, 4.0);
+        let ctx = VehicleCtx {
+            ped_pos: ped,
+            reverse_clear: true,
+            night: None,
+            ..green_ctx()
+        };
+        let mut v = Vehicle::parked(&sp, true, 0.0);
+        let mut hit = false;
+        run(&mut v, 10.0, &ctx, |v| {
+            hit |= circle_hits_obb(ped, r, &v.obb())
+        });
+        assert!(hit, "死角裡的行人駕駛看不到");
+    }
+
+    /// 違停廂型車擋在駕駛和行人之間：會禮讓的駕駛也看不到行人，不停。
+    #[test]
+    fn view_blocker_hides_pedestrian_from_driver() {
+        let cws = [crosswalk()];
+        let van = [Rect {
+            min: V2::new(22.0, -5.0),
+            max: V2::new(28.0, -2.0),
+        }];
+        // 行人站在斑馬線南端外（y -5.5），車從西邊開來，中間隔著廂型車。
+        let ped = V2::new(31.0, -5.5);
+        let mut ctx = VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: ped,
+            ped_has_right_of_way: true,
+            crosswalks: &cws,
+            leader_back: None,
+            view_blocked: &van,
+            reverse_clear: true,
+            night: None,
+        };
+        let mut v = car(true, 100.0);
+        v.s = 14.0;
+        let cruise = v.cruise;
+        run(&mut v, 1.0, &ctx, |v| {
+            assert!(v.speed >= cruise - 0.01, "看不到行人卻減速");
+        });
+        // 拿掉廂型車就看得到、會停。
+        ctx.view_blocked = &[];
+        let mut v = car(true, 100.0);
+        v.s = 10.0;
+        let r = v.route.clone();
+        run(&mut v, 10.0, &ctx, |v| {
+            assert!(point_at(&r, v.s).0.x <= 30.0, "s = {}", v.s);
+        });
     }
 }

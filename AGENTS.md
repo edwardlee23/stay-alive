@@ -22,8 +22,8 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 ### 網頁版大小與效能預算
 
 - **大小預算**：`bash scripts/check-web-size.sh` 量 `dist/stay_alive_bg.wasm` 的原始大小與 `gzip -9` 後大小，超過就失敗。預算：原始 26,000,000 bytes、gzip 後 8,250,000 bytes（量測值往上約 5%）。CI 的必要檢查 `check` job 在 PR 改到 `Cargo.lock`、`Cargo.toml`、`crates/*/Cargo.toml`、`rust-toolchain.toml`、`scripts/build-web.sh` 或 `scripts/check-web-size.sh` 時（判斷方式與授權清單檢查相同），建一次網頁版並跑這支腳本，超標就不能合併；Dependabot 的依賴升級也在這裡擋下，不會等到 main 部署才失敗。沒改到就跳過，免得每個 PR 多花十幾分鐘的 wasm-release LTO 建置；所以只改遊戲程式或素材的 PR 不在 `check` 檢查大小，由 `pages.yml` 的 build job（同 repo 的 PR 與 main，在 `build-web.sh` 之後）檢查，超標時部署失敗。要確認超過時會失敗：`WASM_BUDGET_BYTES=1 bash scripts/check-web-size.sh`。預算要調高時改腳本裡的預設值與這裡，並在 PR 寫原因與前後數字。
-- **量測值**（2026-12-11，issue #54 的字型子集化）：子集化前 27,516,911 bytes（gzip 8,475,767）；子集化後 24,903,331 bytes（gzip 7,866,423）。
-- **字型子集**：遊戲內嵌的 `assets/fonts/stay-alive-pixel.ttf` 是 Cubic 11 只含遊戲用字的子集（約 720 字、160 KB；完整字型 2.6 MB）。字集是可列印 ASCII、facts.toml、關卡標題與簡介、介面字串、chapters.ron，加上 core 與 game 原始碼（含子目錄，跳過註解與 `#[cfg(test)]` 標記的項目）字串與字元字面值裡的非 ASCII 字（`\u{…}` 跳脫會解碼），寫在 `assets/fonts/charset.txt`。畫面文字有增減時 `crates/game/tests/font.rs` 會失敗，執行 `uv run scripts/subset-font.py`（uv 依腳本開頭釘的 fonttools 版本安裝）重產字集與子集，兩個都 commit。字集裡有 Cubic 11 本身沒有的字時腳本列出那些字並失敗，要改用別的字。
+- **量測值**（2026-12-11，issue #54 的字型子集化）：子集化前 27,516,911 bytes（gzip 8,475,767）；子集化後 24,903,331 bytes（gzip 7,866,423）；合併第 7–10 關、觸控、輪椅章節、安全評分與夜間關卡後 25,081,417 bytes（gzip 7,920,466），預算仍留約 3.7%／4.2%。
+- **字型子集**：遊戲內嵌的 `assets/fonts/stay-alive-pixel.ttf` 是 Cubic 11 只含遊戲用字的子集（約 800 字、180 KB；完整字型 2.6 MB）。字集是可列印 ASCII、facts.toml、關卡標題與簡介、介面字串、chapters.ron，加上 core 與 game 原始碼（含子目錄，跳過註解與 `#[cfg(test)]` 標記的項目）字串與字元字面值裡的非 ASCII 字（`\u{…}` 跳脫會解碼），寫在 `assets/fonts/charset.txt`。畫面文字有增減時 `crates/game/tests/font.rs` 會失敗，執行 `uv run scripts/subset-font.py`（uv 依腳本開頭釘的 fonttools 版本安裝）重產字集與子集，兩個都 commit。字集裡有 Cubic 11 本身沒有的字時腳本列出那些字並失敗，要改用別的字。
 - **畫面效能**：`scripts/measure-fps.js` 是 Playwright 的 page 函式。先 `bash scripts/build-web.sh`，再 `python -m http.server 8765 --bind 127.0.0.1 --directory dist`，用 Playwright 執行它（例如 Playwright MCP 的 `browser_run_code_unsafe` 指定 `filename`）。它在 1280×720 的視窗分別量標題畫面（背景車流）、第 3 關（裝飾最多）、第 4 關（車流最多）各 10 秒，以 requestAnimationFrame 間隔算平均 FPS 與 1% low（最慢 1% 幀的平均）。自動化瀏覽器的數字不等於玩家的筆電，只當前後比較的相對基準；改到畫面、模型或裝飾數量的 PR 可以量一次寫進 PR。
 - **FPS 基準**（2026-12-11，Windows 11、NVIDIA 獨顯、Playwright MCP 開的 Chrome 158 有畫面模式，跑一次）：標題畫面平均 190.0／1% low 91.9；第 3 關 163.4／34.0；第 4 關 179.2／19.5。平均受螢幕更新率限制；1% low 偏低多半是進關後載入模型的頓點，之後要處理熱點時再細分。
 
@@ -39,7 +39,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 
 - 介面文字、文件、註解、commit 一律繁體中文（台灣）；程式識別字用英文。commit 用 Conventional Commits，主旨可中文。
 - `stay-alive-core` 是純邏輯，不依賴 Bevy，全部單元測試；`stay-alive` 只負責輸入、3D 畫面與狀態切換。
-- 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺。
+- 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺（輪椅使用者坐姿 1.2 公尺，見 `Profile::eye_height`）。
 - 鏡頭水平 FOV 預設 85°（設定可調 70–100°）；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
 - 模擬固定步長 `DT = 1.0 / 60.0`。
 - 素材只能自製、CC0 或 OFL，每個都列在 `ASSETS.md`（檔名、作者、授權、來源 URL）。
@@ -47,6 +47,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 內嵌的是子集字型 `assets/fonts/stay-alive-pixel.ttf`，不是完整的 `Cubic_11.ttf`；新增畫面文字後執行 `uv run scripts/subset-font.py`（見上方「網頁版大小與效能預算」）。
 - 每筆數據都要有 https 來源 URL、資料期間與 `verified_on`（YYYY-MM-DD）。
 - 網頁版需要 Bevy 的 `webgl2` feature：多數瀏覽器還沒有 WebGPU。只加在 wasm32 target 的依賴上。
+- 觸控只在摸過螢幕（或網頁版主要指標是觸控）後才出現按鈕與改變輸入，之後改用真的滑鼠就關掉（網頁版主要指標是觸控時（手機、平板），滑鼠事件（觸控筆或外接滑鼠）不會關掉觸控，遊玩也不鎖游標）；有手指按著或剛觸控過時不採用滑鼠移動量（網頁版 winit 把觸控也送成滑鼠移動）；觸控按鈕送出各畫面已有的按鍵，不另寫畫面邏輯，只用鍵鼠時行為不變。新畫面或新按鍵要在 `touch.rs` 的 `buttons_for` 補上對應的按鈕。
 
 ## 合併、發佈與依賴更新
 
@@ -72,17 +73,18 @@ crates/core/src/lib.rs          模組宣告、re-export
 crates/core/src/geom.rs         V2、Rect、Obb、相交判定、角度差
 crates/core/src/rng.rs          可重現的 xorshift 亂數
 crates/core/src/signal.rs       號誌時相
-crates/core/src/death.rs        DeathKind
-crates/core/src/level.rs        LevelDef（RON）與驗證
-crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
-crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
-crates/core/src/pedestrian.rs   行人移動與轉頭
-crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無盡生存解鎖規則
+crates/core/src/death.rs        DeathKind（第 7–9 關加違停擋視線、無人行道、倒車；第 10 關加夜間無照明）
+crates/core/src/level.rs        LevelDef（RON）與驗證、違停廂型車（擋視線也擋駕駛視線）、倒車路線、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）、路邊（shoulders：沒有人行道時照設計只能走的地方，安全評分不算走進車道）、夜間（night：路燈清單）
+crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓；倒車出停車格（停著、倒車燈、倒車中 s 遞減、車尾死角）、依階段預測車身（predicted_obb）；夜間駕駛只看得到被照亮的行人，看過的會記得
+crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽；夜間的路燈、車燈照明判定與看車燈的距離
+crates/core/src/pedestrian.rs   行人移動與轉頭、Profile（步速、轉頭、身寬、眼高、要不要斜坡）
+crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）、每關最佳安全評分與無盡生存解鎖規則（解鎖過就記住，新增關卡不重新上鎖）
 crates/core/src/settings.rs     Settings：視野角、走路晃動、音量、滑鼠靈敏度（RON；壞檔用預設、超出範圍夾回）
-crates/core/src/sim.rs          World：一步模擬、結果判定
+crates/core/src/score.rs        Score：關卡模式的安全評分（等綠燈、不走進車道、不搶在車前；不計時）
+crates/core/src/sim.rs          World：一步模擬、結果判定、記錄安全評分
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/src/endless.rs      無盡生存：逐日難度（只調車流）、每天去程與回程挑關
-crates/core/src/story.rs        劇情模式：章節定義（RON）、角色（Role → Profile、手機）與驗證
+crates/core/src/story.rs        劇情模式：章節定義（RON）、角色（Role → Profile、手機；長輩、家長、學生、輪椅使用者）與驗證
 crates/core/tests/support/robots.rs  關卡測試共用的機器人策略、各關全知機器人與 policy_for、run_robot、tally（各測試以 #[path] 引入）
 crates/core/tests/level1.rs     真實關卡檔整合測試
 crates/core/tests/level2.rs     第 2 關（左轉車）整合測試
@@ -90,28 +92,34 @@ crates/core/tests/level3.rs     第 3 關（騎樓被佔）整合測試
 crates/core/tests/level4.rs     第 4 關（綠燈秒數過短）整合測試
 crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/level6.rs     第 6 關（大車轉彎：內輪差與死角）整合測試
+crates/core/tests/level7.rs     第 7 關（違停擋視線）整合測試
+crates/core/tests/level8.rs     第 8 關（路口無人行道）整合測試
+crates/core/tests/level9.rs     第 9 關（倒車出停車格）整合測試
+crates/core/tests/level10.rs    第 10 關（夜間無照明）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
+crates/core/tests/score.rs      安全評分：每關全知機器人過關都拿滿分、不看號誌直走會扣分
 crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
-crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩與家長的粗心玩法比成年人容易死
+crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩、家長與輪椅使用者的粗心玩法比成年人容易死
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
-crates/game/src/save.rs         SaveStore、ProgressRes、SettingsRes：進度與設定分開讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
+crates/game/src/save.rs         SaveStore、ProgressRes、SettingsRes：進度與設定分開讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關與最佳安全評分
 crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死亡按鍵、最佳紀錄、HUD 與畫面文字
 crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段落推進、死亡重走、章末記錄、依角色建世界與 HUD 標題
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關；標題背景的車流、套用設定的視野角
-crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
-crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿；產生道具模型與街景裝飾
-crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記（汽車用 Kenney 模型，機車與公車用 props）
-crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線、機車格、電線桿）
+crates/game/src/input.rs        鍵盤與滑鼠（加上觸控搖桿與拖曳）→ PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock；觸控啟用時不鎖）
+crates/game/src/touch.rs        觸控（手機與平板）：各畫面的觸控按鈕送出同一個按鍵、遊玩中左半虛擬搖桿右半拖曳轉頭、按鈕與搖桿圖示
+crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）、斜坡警示帶；產生道具模型與街景裝飾、夜間的天空與路燈
+crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記、倒車燈、夜間車燈（照亮路面的聚光燈最多 4 個）（汽車用 Kenney 模型，機車與公車用 props）
+crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆、違停廂型車，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線（違停廂型車靠著的路緣畫紅線）、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
-crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
+crates/game/src/screens.rs      標題、選關（含每關最佳評分）、選章、劇情開場、暫停、死亡、過關（含安全評分）與章末畫面
 crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面
 crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
 crates/game/src/audio.rs        音效：執行時合成（引擎、喇叭、號誌、撞擊、介面、環境音），音量依設定
-crates/game/src/camera.rs       第一人稱鏡頭、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
+crates/game/src/camera.rs       第一人稱鏡頭（眼高依角色）、輪椅的手、FOV 換算（依設定）、走路晃動、標題畫面繞圈鏡頭、地面與 3D 座標換算
 crates/game/tests/headless.rs   無頭整合測試
 crates/game/tests/font.rs       字型測試：遊戲會顯示的字都要在子集字型裡、子集只含 charset.txt、不用保留名稱
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
@@ -125,14 +133,18 @@ assets/levels/03-arcade.ron
 assets/levels/04-short-green.ron
 assets/levels/05-no-signal.ron
 assets/levels/06-big-vehicle.ron
+assets/levels/07-parked-van.ron
+assets/levels/08-no-sidewalk.ron
+assets/levels/09-reversing.ron
+assets/levels/10-night.ron
 assets/data/facts.toml
-assets/story/chapters.ron       劇情模式三章的角色、段落、串場文字、章末與手機訊息
+assets/story/chapters.ron       劇情模式四章的角色、段落、串場文字、章末與手機訊息
 assets/fonts/Cubic_11.ttf       完整字型，只當子集化的來源，不編進執行檔
 assets/fonts/stay-alive-pixel.ttf  Cubic 11 的子集（改名 Stay Alive Pixel），遊戲內嵌的字型
 assets/fonts/charset.txt        子集字型的字集，由 crates/game/tests/font.rs 的 write_charset 產生
 assets/fonts/OFL.txt
 assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
-web/index.html                  wasm 載入頁
+web/index.html                  wasm 載入頁（viewport 禁止縮放、觸控不捲動）
 .github/workflows/ci.yml
 .github/workflows/pages.yml
 .github/workflows/release.yml   推 v* tag 時建 Windows、Linux 執行檔並發到 GitHub Releases
@@ -147,3 +159,4 @@ web/index.html                  wasm 載入頁
 - 第 3 階段完成：PR #36（存檔與解鎖）、#37（無盡生存 core）、#39（無盡生存遊玩）已合併。
 - 第 4 階段完成：PR #41（劇情模式 core）、#42（劇情模式遊玩：選章、開場、段落推進、手機畫面）已合併。
 - 第 5 階段完成：PR #44（設定選單與標題畫面）、#45（程式合成音效）、#46（自製機車、公車與台灣街景裝飾）已合併。
+- 關卡追加：第 7–9 關（違停擋視線、路口無人行道、倒車出停車格，#50）；第 10 關夜間無照明（#51，設計見 `docs/superpowers/specs/2026-12-11-night-level-design.md`）。

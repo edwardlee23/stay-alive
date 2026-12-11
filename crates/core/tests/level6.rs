@@ -135,6 +135,9 @@ fn bus_swept_area_reaches_sidewalk() {
         ped_has_right_of_way: true,
         crosswalks: &[],
         leader_back: None,
+        view_blocked: &[],
+        reverse_clear: true,
+        night: None,
     };
     let mut swept = false;
     let mut n = 0;

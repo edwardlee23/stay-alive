@@ -30,13 +30,38 @@ fn level_ids_unique_and_ordered() {
 }
 
 #[test]
+fn every_signal_group_is_used() {
+    for i in 0..level_count() {
+        let lv = load_level_at(i).unwrap();
+        for g in 0..lv.signal.car_groups.len() {
+            assert!(
+                lv.spawners.iter().any(|sp| sp.signal_group == g),
+                "{}：車流群組 {g} 沒有產生器用到",
+                lv.id
+            );
+        }
+    }
+}
+
+#[test]
 fn every_death_kind_has_copy() {
     let book = load_factbook(FACTS_TOML).expect("facts.toml 應該能載入");
     for i in 0..level_count() {
         let lv = load_level_at(i).unwrap();
         // 有行人號誌的關卡：綠燈踏上斑馬線、紅燈時被撞，死因是 ShortGreen，不看產生器。
         let short_green = lv.signal.ped_signal.then_some(DeathKind::ShortGreen);
-        for kind in lv.spawners.iter().map(|sp| sp.death).chain(short_green) {
+        // 倒完往前開的車撞到人用倒車路線的 drive_death。
+        let drive = lv
+            .spawners
+            .iter()
+            .filter_map(|sp| sp.reverse.as_ref().map(|r| r.drive_death));
+        for kind in lv
+            .spawners
+            .iter()
+            .map(|sp| sp.death)
+            .chain(drive)
+            .chain(short_green)
+        {
             let copy = book
                 .death(kind)
                 .unwrap_or_else(|| panic!("{}：{kind:?} 沒有死亡文案", lv.id));
