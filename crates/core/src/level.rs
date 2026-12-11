@@ -212,6 +212,11 @@ pub struct LevelDef {
     /// 夜間關卡的照明；沒寫（None）是白天，視線與禮讓走原本的規則。
     #[serde(default)]
     pub night: Option<Night>,
+
+    /// 路邊：沒有人行道、照關卡設計只能走這裡的地方（人行道中斷時貼牆的車道邊緣、停車場停好的車後面的走道）。
+    /// 不擋任何人；安全評分把它和人行道、斑馬線一樣當可以走的範圍，走在這裡不算走進車道。
+    #[serde(default)]
+    pub shoulders: Vec<Rect>,
 }
 
 /// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
@@ -567,6 +572,15 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         }
     }
 
+    for (i, r) in lv.shoulders.iter().enumerate() {
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("路邊 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("路邊 {i} 不在地圖範圍內"));
+        }
+    }
+
     for (i, r) in lv.ramps.iter().enumerate() {
         if !(r.min.x < r.max.x && r.min.y < r.max.y) {
             return invalid(format!("斜坡 {i} 的範圍必須滿足 min < max"));
@@ -829,6 +843,28 @@ mod tests {
                 "路燈 {bad}"
             );
         }
+    }
+
+    /// 路邊（shoulders）沒寫時是空的；寫了要在地圖內、min < max，不擋任何人。
+    #[test]
+    fn shoulders_default_empty_and_validated() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).unwrap();
+        assert!(lv.shoulders.is_empty(), "沒寫 shoulders 時預設空");
+        let with = |r: &str| {
+            text(0.5, 0, ROUTE2).replace("seed: 1,", &format!("seed: 1,\n    shoulders: [{r}],"))
+        };
+        let lv = load_level(&with("(min: (x: 20.0, y: 0.0), max: (x: 21.0, y: 40.0))"))
+            .expect("應該能載入");
+        assert_eq!(lv.shoulders.len(), 1);
+        assert_eq!(
+            lv.walk_blocked().len(),
+            load_level(&text(0.5, 0, ROUTE2))
+                .unwrap()
+                .walk_blocked()
+                .len()
+        );
+        assert!(load_level(&with("(min: (x: 21.0, y: 0.0), max: (x: 20.0, y: 40.0))")).is_err());
+        assert!(load_level(&with("(min: (x: 20.0, y: 0.0), max: (x: 21.0, y: 99.0))")).is_err());
     }
 
     /// 高低差（curbs）沒寫時是空的；寫了只擋要斜坡的身體（輪椅），其他人照走。

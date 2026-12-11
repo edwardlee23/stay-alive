@@ -2,13 +2,15 @@
 //!
 //! 存檔是 RON：`(version: 1, cleared: ["01-right-turn", ...], best_days: 3, story_done: ["elder-market"])`。
 //! `story_done` 是第 4 階段加的，舊存檔沒有這個欄位時當作空的，版本號維持 1。
+//! `best_scores`（每關最佳安全評分）是之後加的，舊存檔沒有時當作空的。
 //! `endless_unlocked` 是第 7–9 關加進來時加的：解鎖過無盡生存就記下來，之後新增關卡也不會重新上鎖。
 //! 舊存檔沒有這個欄位時，當時的 6 關（`LEGACY_LEVEL_IDS`）都過過就算已解鎖，版本號維持 1。
 //! 讀到空的、壞的或版本不認得的存檔一律當作沒有存檔，不 panic。
 
 use crate::level::{level_count, load_level_at};
+use crate::score::Score;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 目前的存檔格式版本。
 pub const PROGRESS_VERSION: u32 = 1;
@@ -33,6 +35,9 @@ pub struct Progress {
     /// 玩完的劇情章節 id；劇情模式的過關不算進 cleared。
     #[serde(default)]
     pub story_done: BTreeSet<String>,
+    /// 關卡模式每關的最佳安全評分（關卡 id → 評分）；可能含現在已經沒有的關卡。
+    #[serde(default)]
+    pub best_scores: BTreeMap<String, Score>,
     /// 曾經解鎖過無盡生存：之後新增的關卡沒過也不會重新上鎖。
     #[serde(default)]
     pub endless_kept: bool,
@@ -46,6 +51,8 @@ struct SaveFile {
     best_days: u32,
     #[serde(default)]
     story_done: BTreeSet<String>,
+    #[serde(default)]
+    best_scores: BTreeMap<String, Score>,
     /// 解鎖過無盡生存；舊存檔沒有這個欄位（None）。
     #[serde(default)]
     endless_unlocked: Option<bool>,
@@ -64,6 +71,7 @@ impl Progress {
                     cleared: f.cleared,
                     best_days: f.best_days,
                     story_done: f.story_done,
+                    best_scores: f.best_scores,
                     endless_kept,
                 }
             }
@@ -78,6 +86,7 @@ impl Progress {
             cleared: self.cleared.clone(),
             best_days: self.best_days,
             story_done: self.story_done.clone(),
+            best_scores: self.best_scores.clone(),
             endless_unlocked: Some(self.endless_unlocked()),
         };
         ron::to_string(&f).expect("進度應該能序列化成 RON")
@@ -88,6 +97,17 @@ impl Progress {
         let new = self.cleared.insert(level_id.to_string());
         self.endless_kept = self.endless_unlocked();
         new
+    }
+
+    /// 記下這一關這次的安全評分；比之前最佳的好（或第一次有分數）才記下並回 true。
+    pub fn record_score(&mut self, level_id: &str, score: Score) -> bool {
+        match self.best_scores.get(level_id) {
+            Some(best) if !score.better_than(best) => false,
+            _ => {
+                self.best_scores.insert(level_id.to_string(), score);
+                true
+            }
+        }
     }
 
     /// 記下玩完這一章；第一次玩完才回 true。
@@ -120,6 +140,7 @@ impl Progress {
 mod tests {
     use super::*;
     use crate::level::{level_count, load_level_at};
+    use crate::score::Score;
 
     fn all_ids() -> Vec<String> {
         (0..level_count())
@@ -263,6 +284,63 @@ mod tests {
             !back.cleared.contains("elder-market"),
             "劇情進度不算關卡過關"
         );
+    }
+
+    #[test]
+    fn old_save_without_scores_loads() {
+        // 第 5 階段的存檔：有 story_done、沒有 best_scores。
+        let p = Progress::from_ron(
+            r#"(version: 1, cleared: ["01-right-turn", "02-left-turn"], best_days: 4, story_done: ["elder-market"])"#,
+        );
+        assert_eq!(p.cleared.len(), 2);
+        assert_eq!(p.best_days, 4);
+        assert!(p.story_done.contains("elder-market"));
+        assert!(p.best_scores.is_empty());
+        // 更舊的存檔（沒有 story_done）也一樣。
+        let p = Progress::from_ron(r#"(version: 1, cleared: [], best_days: 0)"#);
+        assert!(p.best_scores.is_empty());
+    }
+
+    #[test]
+    fn record_score_keeps_best() {
+        let mut p = Progress::default();
+        let bad = Score {
+            red_light: 1,
+            road: 2,
+            close_calls: 0,
+        };
+        let ok = Score {
+            road: 1,
+            ..Score::default()
+        };
+        assert!(p.record_score("01-right-turn", bad), "第一次有分數就是最佳");
+        assert!(!p.record_score("01-right-turn", bad), "一樣的不算破紀錄");
+        assert!(p.record_score("01-right-turn", ok));
+        assert!(!p.record_score("01-right-turn", bad), "比較差的不蓋掉最佳");
+        assert_eq!(p.best_scores["01-right-turn"], ok);
+        assert!(p.record_score("01-right-turn", Score::default()));
+        assert!(p.best_scores["01-right-turn"].is_perfect());
+        // 任意關卡 id 都能記，不限目前有的關卡。
+        assert!(p.record_score("42-future", ok));
+        assert_eq!(p.best_scores.len(), 2);
+    }
+
+    #[test]
+    fn scores_roundtrip() {
+        let mut p = Progress::default();
+        p.mark_cleared("01-right-turn");
+        p.record_score("01-right-turn", Score::default());
+        p.record_score(
+            "03-arcade",
+            Score {
+                red_light: 0,
+                road: 1,
+                close_calls: 2,
+            },
+        );
+        let s = p.to_ron();
+        assert!(s.contains("best_scores"), "{s}");
+        assert_eq!(Progress::from_ron(&s), p);
     }
 
     #[test]

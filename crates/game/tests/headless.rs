@@ -20,6 +20,7 @@ use stay_alive_core::geom::{V2, angle_diff};
 use stay_alive_core::level::{level_count, level_number_at, load_level_at};
 use stay_alive_core::pedestrian::Profile;
 use stay_alive_core::progress::Progress;
+use stay_alive_core::score::Score;
 use stay_alive_core::settings::Settings;
 use stay_alive_core::sim::{DT, Outcome};
 use stay_alive_core::story::load_story;
@@ -2633,6 +2634,144 @@ fn scooter_model_matches_parts() {
         }
     }
     assert!(checked > 10, "只檢查到 {checked} 次機車");
+}
+
+// ---- 安全評分 ----
+
+/// 有場景、畫面文字與記憶體存檔的無頭 App，停在選關畫面。
+fn score_app() -> App {
+    let mut app = story_app();
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    app
+}
+
+#[test]
+fn clearing_shows_and_records_perfect_score() {
+    let mut app = score_app();
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 3／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "○　等綠燈才踏上斑馬線"));
+    assert!(has_text(&mut app, "○　不走進車道"));
+    assert!(has_text(&mut app, "○　不搶在行駛中的車前面"));
+    let best = app.world().resource::<ProgressRes>().0.best_scores["01-right-turn"];
+    assert!(best.is_perfect(), "{best:?}");
+    let saved = load(app.world().resource::<SaveStore>());
+    assert_eq!(saved.best_scores.get("01-right-turn"), Some(&best));
+}
+
+#[test]
+fn cleared_screen_lists_violations() {
+    let mut app = score_app();
+    press(&mut app, KeyCode::Digit1);
+    // 第 1 關開局是行人紅燈：直接站上斑馬線，再放進終點。
+    step_on_crosswalk(&mut app);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 2／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(has_text(&mut app, "×　等綠燈才踏上斑馬線（1 次）"));
+    assert!(has_text(&mut app, "○　不走進車道"));
+    assert_eq!(
+        app.world().resource::<ProgressRes>().0.best_scores["01-right-turn"].red_light,
+        1
+    );
+}
+
+/// 已經過過的關，分數比之前好才寫檔；一樣好或比較差都不寫，最佳紀錄不變。
+#[test]
+fn better_score_is_saved_worse_is_not() {
+    let mut app = score_app();
+    let id = load_level_at(0).unwrap().id;
+    let old = Score {
+        road: 2,
+        ..Score::default()
+    };
+    {
+        let mut progress = app.world_mut().resource_mut::<ProgressRes>();
+        progress.0.mark_cleared(&id);
+        progress.0.record_score(&id, old);
+    }
+    let SaveStore::Memory(slot) = app.world().resource::<SaveStore>().clone() else {
+        panic!("測試應該用記憶體存檔");
+    };
+    *slot.lock().unwrap() = None;
+    press(&mut app, KeyCode::Digit1);
+    clear_current(&mut app);
+    assert!(slot.lock().unwrap().is_some(), "破紀錄要寫入");
+    assert!(app.world().resource::<ProgressRes>().0.best_scores[&id].is_perfect());
+    assert!(has_text(&mut app, "最佳安全評分 3／3"));
+
+    // 再過一次，一樣滿分：不再寫入。
+    *slot.lock().unwrap() = None;
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(state(&app), AppState::Playing);
+    clear_current(&mut app);
+    assert!(slot.lock().unwrap().is_none(), "沒破紀錄不該寫入");
+
+    // 再過一次，紅燈站上斑馬線（比較差）：不寫入，最佳紀錄仍是滿分。
+    press(&mut app, KeyCode::KeyR);
+    assert_eq!(state(&app), AppState::Playing);
+    step_on_crosswalk(&mut app);
+    clear_current(&mut app);
+    assert!(
+        has_text(&mut app, "安全評分 2／3"),
+        "{:?}",
+        all_texts(&mut app)
+    );
+    assert!(slot.lock().unwrap().is_none(), "比較差的分數不該寫入");
+    assert!(app.world().resource::<ProgressRes>().0.best_scores[&id].is_perfect());
+    assert!(has_text(&mut app, "最佳安全評分 3／3"));
+}
+
+/// 第 1 關開局是行人紅燈：直接站上斑馬線，跑兩步讓評分記下。
+fn step_on_crosswalk(app: &mut App) {
+    {
+        let mut world = app.world_mut().resource_mut::<SimWorld>();
+        assert_eq!(
+            world.0.ped_light(),
+            stay_alive_core::signal::PedLight::Red,
+            "第 1 關開局應該是行人紅燈"
+        );
+        let cw = world.0.level().crosswalks[0];
+        // 站到斑馬線中間：離起點路緣超過 1 公尺，紅燈時才算踏上斑馬線。
+        world.0.ped.pos = cw.center();
+    }
+    app.update();
+    app.update();
+}
+
+#[test]
+fn level_select_shows_best_scores() {
+    let mut app = score_app();
+    assert!(!has_text(&mut app, "最佳安全評分"), "還沒有分數就不顯示");
+    let id = load_level_at(0).unwrap().id;
+    app.world_mut()
+        .resource_mut::<ProgressRes>()
+        .0
+        .record_score(
+            &id,
+            Score {
+                close_calls: 1,
+                ..Score::default()
+            },
+        );
+    press(&mut app, KeyCode::Escape);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::LevelSelect);
+    let texts = all_texts(&mut app);
+    let shown: Vec<_> = texts
+        .iter()
+        .filter(|t| t.contains("最佳安全評分"))
+        .collect();
+    assert_eq!(shown, vec!["最佳安全評分 2／3"], "{texts:?}");
 }
 
 // ---- 輪椅使用者（#55） ----

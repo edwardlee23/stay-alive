@@ -11,6 +11,7 @@ use std::f32::consts::FRAC_PI_2;
 use stay_alive_core::geom::{Obb, Rect, V2, angle_diff, circle_hits_obb, obb_hits_rect};
 use stay_alive_core::level::{LevelDef, VehicleKind};
 use stay_alive_core::pedestrian::{PedInput, Profile};
+use stay_alive_core::score::Score;
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
@@ -92,6 +93,25 @@ pub fn run_robot_as(
         }
     }
     w.outcome
+}
+
+/// 同 run_robot，另外回這一局的安全評分（成年人、沒有手機）。
+pub fn run_robot_scored(
+    level: &LevelDef,
+    seed: u64,
+    policy: &mut dyn FnMut(&World) -> PedInput,
+    max_secs: f32,
+) -> (Outcome, Score) {
+    let mut lv = level.clone();
+    lv.seed = seed;
+    let mut w = World::new(lv, Profile::ADULT);
+    for _ in 0..steps(max_secs) {
+        let input = policy(&w);
+        if *w.step(&input) != Outcome::Running {
+            break;
+        }
+    }
+    (w.outcome, w.score())
 }
 
 /// 多局的統計。
@@ -400,7 +420,8 @@ pub fn put_phone_away_after(mut policy: Policy, secs: f32) -> Policy {
 /// 繞行前後找得到橫移線（避開柱子、輪椅找斜坡）的最遠距離（公尺）。
 const SIDEWAYS_SEARCH: f32 = 8.0;
 /// 全知機器人（第 3 關）出去繞之前，後方多遠內不能有車（公尺）。
-const BEHIND: f32 = 25.0;
+/// 原本 25 公尺：過得了關，但約一成的局在車道上時後方的車不到 1 秒就到，安全評分會扣「搶在車前」（#53）。
+const BEHIND: f32 = 35.0;
 /// 成年人的半徑（公尺）；walker、detours 預設用它。
 const R: f32 = Profile::ADULT.radius;
 
@@ -757,16 +778,26 @@ impl Gapper {
 
     /// 同 clear，但只算行人現在的臉朝向看得到的車（`World::vehicle_visible`）。
     pub fn clear_seen(w: &World, dir: f32) -> bool {
-        Self::clear_if(w, dir, |i| w.vehicle_visible(i))
+        Self::clear_seen_within(w, dir, LOOKAHEAD)
+    }
+
+    /// 同 clear_seen，但看 secs 秒內會到斑馬線的車。
+    fn clear_seen_within(w: &World, dir: f32, secs: f32) -> bool {
+        Self::clear_if(w, dir, secs, |i| w.vehicle_visible(i))
     }
 
     /// 往 dir（+1 北上、-1 南下）的車道有沒有空檔。
     fn clear(w: &World, dir: f32) -> bool {
-        Self::clear_if(w, dir, |_| true)
+        Self::clear_within(w, dir, LOOKAHEAD)
     }
 
-    /// 同 clear，只算 counts(i) 為 true 的車。
-    fn clear_if(w: &World, dir: f32, counts: impl Fn(usize) -> bool) -> bool {
+    /// 同 clear，但看 secs 秒內會到斑馬線的車。
+    fn clear_within(w: &World, dir: f32, secs: f32) -> bool {
+        Self::clear_if(w, dir, secs, |_| true)
+    }
+
+    /// 同 clear_within，只算 counts(i) 為 true 的車。
+    fn clear_if(w: &World, dir: f32, secs: f32, counts: impl Fn(usize) -> bool) -> bool {
         let cw = w.level().crosswalks[0];
         !w.vehicles.iter().enumerate().any(|(i, v)| {
             if !counts(i) {
@@ -786,7 +817,7 @@ impl Gapper {
             };
             let gap = (near - front) * dir;
             let passed = (back - far) * dir > 0.0;
-            !passed && gap < v.cruise * LOOKAHEAD
+            !passed && gap < v.cruise * secs
         })
     }
 
@@ -803,9 +834,19 @@ impl Gapper {
     fn gap(&self, w: &World, dir: f32) -> bool {
         if self.look {
             let ok = (angle_diff(Self::look_for(dir), w.ped.yaw)).abs() < 0.05;
-            ok && Self::clear_seen(w, dir)
+            ok && Self::clear_seen_within(w, dir, self.lookahead(w, dir))
         } else {
             Self::clear(w, dir)
+        }
+    }
+
+    /// look 模式往後看幾秒的車：在中線等北上空檔時，看走完剩下全程（中線到終點）的秒數再多 1 秒內會到的車，
+    /// 至少 LOOKAHEAD；走完最後一條車道之前，北上的車都還到不了（安全評分不搶在車前）。在人行道等南下空檔時是 LOOKAHEAD。
+    fn lookahead(&self, w: &World, dir: f32) -> f32 {
+        if dir > 0.0 {
+            ((self.goal - self.mid).len() / w.ped.profile.walk_speed + 1.0).max(LOOKAHEAD)
+        } else {
+            LOOKAHEAD
         }
     }
 
@@ -911,8 +952,12 @@ impl BusWaiter {
         let mut input = PedInput::default();
         let at_wait = (w.ped.pos - self.wait).len() < 0.1;
         if !self.started && at_wait {
-            // 只在綠燈（不閃）時出發。
-            let green = w.ped_light() == PedLight::Green;
+            // 只在綠燈（不閃）時出發，而且走到斑馬線時還沒開始閃：閃綠燈時不再踏上斑馬線。
+            let sig = &w.level().signal;
+            let reach = WAIT_BACK / w.ped.profile.walk_speed + 0.5;
+            let green = w.ped_light() == PedLight::Green
+                && w.ped_remaining()
+                    .is_some_and(|r| r - sig.ped_flash_last > reach);
             let pending: Vec<&Vehicle> = w
                 .vehicles
                 .iter()
@@ -947,7 +992,7 @@ pub fn peek_point(lv: &LevelDef) -> V2 {
 }
 
 /// 第 7 關全知機器人：先走到廂型車車頭旁的探頭點，等北上車道有空檔（同第 5 關，見 Gapper）
-/// 走到路中線，在中線等南下車道有空檔，再走到終點。
+/// 走到路中線偏西、南下汽車道旁，在那裡等南下車道有空檔（所有行駛中的南下車（全知），在它走完全程之前都還到不了），再走到終點。
 pub struct Peeker {
     /// 0：走到探頭點；1：探頭點等北上空檔；2：走到中線；3：中線等南下空檔；4：走到終點。
     phase: u8,
@@ -964,7 +1009,9 @@ impl Peeker {
         Peeker {
             phase: 0,
             peek: peek_point(lv),
-            mid: V2::new(cw.center().x, lv.start.y),
+            // 中線偏西 1.5 公尺（x 18.5）：南下汽車（x 17，車身到 17.9）碰不到，又離南下機車道近，
+            // 從這裡走完機車道只要約 2.8 秒，比機車從畫面外騎到斑馬線（約 4.3 秒）快，不會搶在車前。
+            mid: V2::new(cw.center().x - 1.5, lv.start.y),
             goal: lv.goal.center(),
             waited: 0.0,
         }
@@ -985,7 +1032,9 @@ impl Peeker {
             self.phase = 3;
         }
         if self.phase == 3 {
-            if Gapper::clear(w, -1.0) {
+            // 從中線走到終點要的秒數再多 1 秒：走完最後一條機車道之前，南下的車都還到不了（安全評分不搶在車前）。
+            let walk = (self.goal - self.mid).len() / w.ped.profile.walk_speed + 1.0;
+            if Gapper::clear_within(w, -1.0, walk.max(LOOKAHEAD)) {
                 self.phase = 4;
             } else {
                 self.waited += DT;

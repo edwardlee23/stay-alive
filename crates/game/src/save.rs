@@ -230,9 +230,17 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-/// 關卡模式過關時記下這一關；第一次過才寫檔。無盡生存的過關不算。
-fn record_clear(world: Res<SimWorld>, mut progress: ResMut<ProgressRes>, store: Res<SaveStore>) {
-    if progress.0.mark_cleared(&world.0.level().id) {
+/// 關卡模式過關時記下這一關與這次的安全評分；第一次過或評分破紀錄才寫檔。
+/// 無盡生存與劇情模式的過關不算。
+pub(crate) fn record_clear(
+    world: Res<SimWorld>,
+    mut progress: ResMut<ProgressRes>,
+    store: Res<SaveStore>,
+) {
+    let id = &world.0.level().id;
+    let first = progress.0.mark_cleared(id);
+    let best = progress.0.record_score(id, world.0.score());
+    if first || best {
         save(&store, &progress.0);
     }
 }
