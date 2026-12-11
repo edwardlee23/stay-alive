@@ -591,6 +591,20 @@ fn validate_reverse(i: usize, sp: &Spawner, rev: &Reverse) -> Result<(), LevelEr
     if crate::geom::angle_diff(heading, start_heading).abs() > 0.1 {
         return invalid(format!("產生器 {i} 的倒車路線在接點的方向必須和路線相同"));
     }
+    // sim 只看接點前 REVERSE_AHEAD 內有沒有來車才倒車；倒車時車身（前保險桿走倒車路線，
+    // 加上半車寬）伸到接點前的部分不能超出這個範圍，不然會倒進沒看到的來車。
+    let dir = crate::geom::V2::from_angle(heading);
+    let ahead = rev
+        .path
+        .iter()
+        .map(|&p| (p - at).dot(dir))
+        .fold(0.0_f32, f32::max);
+    let reach = ahead + sp.kind.half_extents().y;
+    if reach > crate::vehicle::REVERSE_AHEAD {
+        return invalid(format!(
+            "產生器 {i} 的倒車路線伸到接點前 {reach:.1} 公尺（含半車寬），超過 REVERSE_AHEAD"
+        ));
+    }
     Ok(())
 }
 
@@ -912,6 +926,9 @@ mod tests {
             "reverse: Some((path: [(x: 40.0, y: 0.0), (x: 42.0, y: 0.0)], join: 40.0)),",
             // 只有一點
             "reverse: Some((path: [(x: 4.0, y: 0.0)], join: 4.0)),",
+            // 倒車路線超出接點太多（8 公尺加半車寬 0.9 > REVERSE_AHEAD）：
+            // sim 判斷能不能倒車只看接點前 REVERSE_AHEAD 內的來車，超出的部分會被沒看到的車撞上
+            "reverse: Some((path: [(x: 4.0, y: 0.0), (x: 12.0, y: 0.0), (x: 12.0, y: 5.0)], join: 4.0)),",
         ] {
             let t = text(0.5, 0, ROUTE2).replace(
                 "death: right_turn_no_yield,",
