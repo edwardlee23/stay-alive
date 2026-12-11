@@ -221,38 +221,92 @@ fn spawn_level_select(
             .collect();
     }
     let (mut node, bg) = overlay(0.7);
-    node.row_gap = px(8);
+    node.row_gap = px(SELECT_GAP);
+    let rows = select_rows(levels.len());
     commands
         .spawn((DespawnOnExit(AppState::LevelSelect), node, bg))
         .with_children(|p| {
-            p.spawn(line(&font, text::LEVEL_SELECT, 44.0, Color::WHITE));
-            for (i, (title, intro)) in levels.iter().enumerate() {
-                p.spawn((
-                    LevelRow(i),
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::axes(px(20), px(6)),
-                        width: px(820),
-                        max_width: percent(90),
-                        border_radius: BorderRadius::all(px(8)),
-                        ..default()
-                    },
-                    BackgroundColor(if i == current.0 { SELECTED } else { UNSELECTED }),
-                ))
-                .with_children(|row| {
-                    // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
-                    row.spawn(line(&font, title.clone(), 26.0, Color::WHITE));
-                    row.spawn(line(&font, intro.clone(), 18.0, DIM));
-                });
-            }
+            p.spawn(line(
+                &font,
+                text::LEVEL_SELECT,
+                SELECT_TITLE_SIZE,
+                Color::WHITE,
+            ));
+            // 兩欄：先排滿左欄再排右欄（1–5 在左、6–9 在右），9 關以上也放得進 720 高的畫面。
+            p.spawn(Node {
+                display: Display::Grid,
+                grid_template_columns: RepeatedGridTrack::flex(SELECT_COLUMNS as u16, 1.0),
+                grid_template_rows: RepeatedGridTrack::auto(rows as u16),
+                grid_auto_flow: GridAutoFlow::Column,
+                column_gap: px(12),
+                row_gap: px(SELECT_GAP),
+                width: px(1100),
+                max_width: percent(96),
+                ..default()
+            })
+            .with_children(|grid| {
+                for (i, (title, intro)) in levels.iter().enumerate() {
+                    grid.spawn((
+                        LevelRow(i),
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::axes(px(12), px(SELECT_ROW_PAD)),
+                            border_radius: BorderRadius::all(px(8)),
+                            ..default()
+                        },
+                        BackgroundColor(if i == current.0 { SELECTED } else { UNSELECTED }),
+                    ))
+                    .with_children(|row| {
+                        // 關卡標題以「第 n 關」開頭，n 就是關卡 id 開頭的編號，也是對應的數字鍵；沒有的編號按了沒反應。
+                        row.spawn(line(&font, title.clone(), SELECT_ROW_TITLE, Color::WHITE));
+                        row.spawn(line(&font, intro.clone(), SELECT_ROW_LINE, DIM));
+                    });
+                }
+            });
             p.spawn(line(
                 &font,
                 text::LEVEL_SELECT_KEYS,
-                20.0,
-                Color::srgb(1.0, 0.85, 0.3),
+                SELECT_KEYS_SIZE,
+                KEYS_COLOR,
             ));
         });
+}
+
+/// 選關畫面的版面數字（字級與間距，像素，設計解析度 720 高）。
+const SELECT_TITLE_SIZE: f32 = 44.0;
+const SELECT_ROW_TITLE: f32 = 26.0;
+const SELECT_ROW_LINE: f32 = 18.0;
+const SELECT_KEYS_SIZE: f32 = 20.0;
+const SELECT_GAP: f32 = 8.0;
+const SELECT_ROW_PAD: f32 = 6.0;
+/// 選關畫面的欄數。
+const SELECT_COLUMNS: usize = 2;
+/// 文字一行的高度是字級的幾倍（Bevy 預設行高）。
+const LINE_HEIGHT: f32 = 1.2;
+
+/// n 關排成 SELECT_COLUMNS 欄時，每欄幾列。
+fn select_rows(n: usize) -> usize {
+    n.div_ceil(SELECT_COLUMNS).max(1)
+}
+
+/// 選關畫面依版面數字估算的總高度（像素，設計解析度）：外框上下 padding、標題、關卡格子、按鍵說明與間距。
+/// `extra_lines` 是每關在簡介下面再多幾行同樣大小的字（例如最佳分數），用來確認之後加一行還放得下。
+pub fn level_select_height(levels: usize, extra_lines: usize) -> f32 {
+    let rows = select_rows(levels) as f32;
+    let row = 2.0 * SELECT_ROW_PAD
+        + LINE_HEIGHT * (SELECT_ROW_TITLE + SELECT_ROW_LINE * (1 + extra_lines) as f32);
+    let grid = rows * row + (rows - 1.0) * SELECT_GAP;
+    2.0 * 32.0
+        + LINE_HEIGHT * SELECT_TITLE_SIZE
+        + grid
+        + LINE_HEIGHT * SELECT_KEYS_SIZE
+        + 2.0 * SELECT_GAP
+}
+
+/// 設計解析度的畫面高度（像素）。
+pub fn design_height() -> f32 {
+    DESIGN_HEIGHT
 }
 
 fn highlight_level(current: Res<CurrentLevel>, mut rows: Query<(&LevelRow, &mut BackgroundColor)>) {

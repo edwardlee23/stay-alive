@@ -32,11 +32,11 @@ pub use levels::{CurrentLevel, LevelScoped, LoadedLevel};
 pub use props::{Decor, Mat, Prim, PropAssets, vehicle_parts};
 pub use save::{ProgressRes, SaveStore, SettingsRes, SettingsStore};
 pub use scene::PedSignalPost;
-pub use screens::plugin as screens_plugin;
+pub use screens::{design_height, level_select_height, plugin as screens_plugin};
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
-pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
+pub use vehicles::{ReverseLight, VehicleTag, plugin as vehicles_plugin};
 
 /// 介面上寫死的文字。
 pub(crate) mod text {

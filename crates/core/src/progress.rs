@@ -2,6 +2,8 @@
 //!
 //! 存檔是 RON：`(version: 1, cleared: ["01-right-turn", ...], best_days: 3, story_done: ["elder-market"])`。
 //! `story_done` 是第 4 階段加的，舊存檔沒有這個欄位時當作空的，版本號維持 1。
+//! `endless_unlocked` 是第 7–9 關加進來時加的：解鎖過無盡生存就記下來，之後新增關卡也不會重新上鎖。
+//! 舊存檔沒有這個欄位時，當時的 6 關（`LEGACY_LEVEL_IDS`）都過過就算已解鎖，版本號維持 1。
 //! 讀到空的、壞的或版本不認得的存檔一律當作沒有存檔，不 panic。
 
 use crate::level::{level_count, load_level_at};
@@ -10,6 +12,16 @@ use std::collections::BTreeSet;
 
 /// 目前的存檔格式版本。
 pub const PROGRESS_VERSION: u32 = 1;
+
+/// 存檔還沒有 `endless_unlocked` 欄位時（第 7 關加入前）的全部關卡：都過過的舊存檔當時已解鎖無盡生存。
+pub const LEGACY_LEVEL_IDS: [&str; 6] = [
+    "01-right-turn",
+    "02-left-turn",
+    "03-arcade",
+    "04-short-green",
+    "05-no-signal",
+    "06-big-vehicle",
+];
 
 /// 玩家的進度。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +33,9 @@ pub struct Progress {
     /// 玩完的劇情章節 id；劇情模式的過關不算進 cleared。
     #[serde(default)]
     pub story_done: BTreeSet<String>,
+    /// 曾經解鎖過無盡生存：之後新增的關卡沒過也不會重新上鎖。
+    #[serde(default)]
+    pub endless_kept: bool,
 }
 
 /// 存檔檔案的外層：多一個版本號。
@@ -31,17 +46,27 @@ struct SaveFile {
     best_days: u32,
     #[serde(default)]
     story_done: BTreeSet<String>,
+    /// 解鎖過無盡生存；舊存檔沒有這個欄位（None）。
+    #[serde(default)]
+    endless_unlocked: Option<bool>,
 }
 
 impl Progress {
     /// 從存檔文字讀進度；空的、壞的或版本不認得都回沒有進度。
     pub fn from_ron(s: &str) -> Progress {
         match ron::from_str::<SaveFile>(s) {
-            Ok(f) if f.version == PROGRESS_VERSION => Progress {
-                cleared: f.cleared,
-                best_days: f.best_days,
-                story_done: f.story_done,
-            },
+            Ok(f) if f.version == PROGRESS_VERSION => {
+                // 舊存檔沒記解鎖：當時的關卡都過過，就是當時已經解鎖了。
+                let endless_kept = f
+                    .endless_unlocked
+                    .unwrap_or_else(|| LEGACY_LEVEL_IDS.iter().all(|id| f.cleared.contains(*id)));
+                Progress {
+                    cleared: f.cleared,
+                    best_days: f.best_days,
+                    story_done: f.story_done,
+                    endless_kept,
+                }
+            }
             _ => Progress::default(),
         }
     }
@@ -53,13 +78,16 @@ impl Progress {
             cleared: self.cleared.clone(),
             best_days: self.best_days,
             story_done: self.story_done.clone(),
+            endless_unlocked: Some(self.endless_unlocked()),
         };
         ron::to_string(&f).expect("進度應該能序列化成 RON")
     }
 
     /// 記下過過這一關；第一次過才回 true。
     pub fn mark_cleared(&mut self, level_id: &str) -> bool {
-        self.cleared.insert(level_id.to_string())
+        let new = self.cleared.insert(level_id.to_string());
+        self.endless_kept = self.endless_unlocked();
+        new
     }
 
     /// 記下玩完這一章；第一次玩完才回 true。
@@ -67,13 +95,14 @@ impl Progress {
         self.story_done.insert(chapter_id.to_string())
     }
 
-    /// 無盡生存是否已解鎖：目前每一關都過過。後來新增的關卡沒過就重新鎖上。
+    /// 無盡生存是否已解鎖：目前每一關都過過，或曾經解鎖過（之後新增的關卡沒過也不重新上鎖）。
     pub fn endless_unlocked(&self) -> bool {
-        (0..level_count()).all(|i| {
-            load_level_at(i)
-                .map(|lv| self.cleared.contains(&lv.id))
-                .unwrap_or(false)
-        })
+        self.endless_kept
+            || (0..level_count()).all(|i| {
+                load_level_at(i)
+                    .map(|lv| self.cleared.contains(&lv.id))
+                    .unwrap_or(false)
+            })
     }
 
     /// 記下無盡生存活了幾天；破紀錄才回 true。
@@ -152,6 +181,55 @@ mod tests {
         }
         assert_eq!(p.cleared.len(), 6);
         assert!(!p.endless_unlocked(), "第 6 關沒過，不能解鎖");
+    }
+
+    /// 第 7–9 關加入前已經解鎖無盡生存的舊存檔（沒有 endless_unlocked 欄位、當時 6 關都過過）維持解鎖。
+    #[test]
+    fn old_unlocked_save_stays_unlocked() {
+        let old = r#"(version: 1, cleared: ["01-right-turn", "02-left-turn", "03-arcade", "04-short-green", "05-no-signal", "06-big-vehicle"], best_days: 4)"#;
+        let p = Progress::from_ron(old);
+        assert!(
+            level_count() > LEGACY_LEVEL_IDS.len(),
+            "這個測試假設之後有新增關卡"
+        );
+        assert!(p.endless_unlocked(), "舊存檔已解鎖，新增關卡後不該重新上鎖");
+        // 存回去再讀，仍然解鎖。
+        let back = Progress::from_ron(&p.to_ron());
+        assert!(back.endless_unlocked());
+        assert_eq!(back.best_days, 4);
+    }
+
+    /// 舊存檔沒過完當時的 6 關：沒解鎖，之後也要破完目前全部關卡才解鎖。
+    #[test]
+    fn old_locked_save_needs_every_current_level() {
+        let old = r#"(version: 1, cleared: ["01-right-turn", "02-left-turn", "03-arcade", "04-short-green", "05-no-signal"], best_days: 0)"#;
+        let mut p = Progress::from_ron(old);
+        assert!(!p.endless_unlocked());
+        p.mark_cleared("06-big-vehicle");
+        assert!(!p.endless_unlocked(), "新存檔規則：6 關不夠，要全部關卡");
+        for id in all_ids() {
+            p.mark_cleared(&id);
+        }
+        assert!(p.endless_unlocked());
+    }
+
+    /// 解鎖後記在存檔裡：就算存檔裡的關卡 id 之後對不上（關卡改名或新增），仍然解鎖。
+    #[test]
+    fn unlock_is_remembered_in_save() {
+        let mut p = Progress::default();
+        for id in all_ids() {
+            p.mark_cleared(&id);
+        }
+        let s = p.to_ron();
+        assert!(
+            s.contains("endless_unlocked:Some(true)") || s.contains("endless_unlocked: Some(true)"),
+            "{s}"
+        );
+        let mut back = Progress::from_ron(&s);
+        back.cleared.clear();
+        assert!(back.endless_unlocked());
+        let fresh = Progress::default().to_ron();
+        assert!(!Progress::from_ron(&fresh).endless_unlocked());
     }
 
     #[test]

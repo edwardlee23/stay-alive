@@ -7,9 +7,9 @@ use bevy::window::WindowFocused;
 use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
     AboutPage, AppState, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
-    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
-    SimWorld, VehicleTag, about_pages, camera_plugin, input_plugin, screens_plugin,
-    vehicles_plugin, yaw_to_rotation,
+    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, ReverseLight, Round,
+    SaveStore, SimPlugin, SimWorld, VehicleTag, about_pages, camera_plugin, input_plugin,
+    screens_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -19,6 +19,7 @@ use stay_alive_core::progress::Progress;
 use stay_alive_core::settings::Settings;
 use stay_alive_core::sim::{DT, Outcome};
 use stay_alive_core::story::load_story;
+use stay_alive_core::vehicle::Phase;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -454,21 +455,89 @@ fn switching_level_rebuilds_scene() {
     assert_eq!(hud_titles(&mut app), vec![title5]);
 }
 
-/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal，沒有的編號（9）沒反應。
+/// 選關數字鍵對應 id 開頭的編號：按 5 開 05-no-signal、按 9 開 09-reversing。
 #[test]
 fn digit_matches_level_number() {
-    let mut app = app();
-    press(&mut app, KeyCode::Enter);
+    for (key, want) in [
+        (KeyCode::Digit5, "05-no-signal"),
+        (KeyCode::Digit7, "07-parked-van"),
+        (KeyCode::Digit8, "08-no-sidewalk"),
+        (KeyCode::Digit9, "09-reversing"),
+    ] {
+        let mut app = app();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "{want}");
+        let id = app.world().resource::<SimWorld>().0.level().id.clone();
+        assert_eq!(id, want);
+    }
+}
+
+/// 第 7–9 關加入前已經解鎖無盡生存的舊存檔：讀進來後標題畫面仍顯示無盡生存可玩。
+#[test]
+fn old_unlocked_save_keeps_endless() {
+    const HINT: &str = "E 無盡生存";
+    let old = r#"(version: 1, cleared: ["01-right-turn", "02-left-turn", "03-arcade", "04-short-green", "05-no-signal", "06-big-vehicle"], best_days: 3)"#;
+    let store = SaveStore::Memory(Arc::new(Mutex::new(Some(old.to_string()))));
+    let mut app = scene_app_with(None, store);
     assert!(
-        (0..level_count()).all(|i| number_of(i) != 9),
-        "這個測試假設第 9 關不存在"
+        app.world().resource::<ProgressRes>().0.endless_unlocked(),
+        "舊存檔已解鎖，加了新關卡也不該重新上鎖"
     );
-    press(&mut app, KeyCode::Digit9);
-    assert_eq!(state(&app), AppState::LevelSelect);
-    press(&mut app, KeyCode::Digit5);
-    assert_eq!(state(&app), AppState::Playing);
-    let id = app.world().resource::<SimWorld>().0.level().id.clone();
-    assert_eq!(id, "05-no-signal");
+    app.init_resource::<UiScale>().add_plugins(screens_plugin);
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::LevelSelect);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Title);
+    app.update();
+    let texts = all_texts(&mut app);
+    assert!(texts.iter().any(|t| t == HINT), "{texts:?}");
+}
+
+/// 選關畫面依版面數字估算的高度放得進設計解析度的 720 像素：目前全部關卡，
+/// 以及每關再多一行字（例如最佳分數）時都要放得下。
+#[test]
+fn level_select_fits_screen() {
+    assert!(level_count() >= 9);
+    for extra in [0, 1] {
+        let h = stay_alive::level_select_height(level_count(), extra);
+        assert!(
+            h <= stay_alive::design_height(),
+            "{} 關、每關多 {extra} 行：選關畫面高 {h}，超過 {}",
+            level_count(),
+            stay_alive::design_height()
+        );
+    }
+}
+
+/// 第 9 關：倒車中的車亮倒車燈，停在格子裡的車不亮。
+#[test]
+fn reversing_car_shows_reverse_lights() {
+    let idx9 = (0..level_count())
+        .find(|&i| number_of(i) == 9)
+        .expect("要有第 9 關");
+    let mut app = scene_app_at(Some(idx9));
+    app.add_plugins(vehicles_plugin);
+    app.world_mut().run_schedule(Startup);
+    app.update();
+    let lit = |app: &mut App| {
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<&Visibility, With<ReverseLight>>();
+        let all: Vec<Visibility> = q.iter(w).copied().collect();
+        (
+            all.len(),
+            all.iter().filter(|v| **v != Visibility::Hidden).count(),
+        )
+    };
+    let cars = app.world().resource::<SimWorld>().0.vehicles.len();
+    assert!(cars > 0);
+    assert_eq!(lit(&mut app), (cars, 0), "停著的車不亮倒車燈");
+    app.world_mut().resource_mut::<SimWorld>().0.vehicles[0].phase = Phase::Reversing { hold: 1.0 };
+    app.update();
+    assert_eq!(lit(&mut app), (cars, 1), "倒車中的那一台要亮");
 }
 
 /// 換關時舊關卡的實體要先移除：假裝場景建的是別關，再進第 1 關，數量不能變成兩份。

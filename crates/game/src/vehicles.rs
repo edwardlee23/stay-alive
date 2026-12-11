@@ -1,5 +1,5 @@
 //! 車輛：每台 core Vehicle 對應一個實體，每幀依 obb() 的中心與角度更新位置；駕駛看見你時擋風玻璃上方浮出眼睛。
-//! 汽車用 Kenney 模型；機車（含騎士）與公車是 props 的自製模型。
+//! 汽車用 Kenney 模型；機車（含騎士）與公車是 props 的自製模型。倒車中的車亮倒車燈（HUD 不另提示）。
 
 use crate::camera::{ground_to_world, yaw_to_rotation};
 use crate::props::{self, PropAssets, vehicle_parts};
@@ -23,6 +23,10 @@ impl VehicleTag {
 #[derive(Component)]
 struct EyeIcon;
 
+/// 倒車燈（車尾兩塊白色發光方塊）：倒車中才顯示。
+#[derive(Component)]
+pub struct ReverseLight;
+
 /// Kenney Car Kit 的車款：檔名、模型的寬（x）與長（z）。模型車頭朝 +Z。
 const CAR_MODELS: [(&str, f32, f32); 2] = [("sedan", 1.5, 2.55), ("taxi", 1.5, 2.75)];
 
@@ -32,6 +36,8 @@ struct VehicleAssets {
     cars: Vec<Handle<WorldAsset>>,
     eye: Handle<Mesh>,
     eye_mat: Handle<StandardMaterial>,
+    /// 倒車燈的網格（單位方塊），材質和眼睛一樣是不受光照的白色。
+    light: Handle<Mesh>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -63,6 +69,7 @@ fn load_assets(
     commands.insert_resource(VehicleAssets {
         cars,
         eye: meshes.add(Sphere::new(0.12)),
+        light: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         eye_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
@@ -115,6 +122,23 @@ fn spawn_vehicle(
             }
         }
     };
+    // 倒車燈：車尾（+Z）兩側、離地 0.8 公尺。和眼睛一樣掛在一個沒有網格的父實體下，整組一起顯示或隱藏。
+    root.with_children(|p| {
+        p.spawn((
+            ReverseLight,
+            Transform::from_xyz(0.0, 0.8, half.x + 0.03),
+            Visibility::Hidden,
+        ))
+        .with_children(|l| {
+            for x in [-(half.y - 0.3), half.y - 0.3] {
+                l.spawn((
+                    Mesh3d(a.light.clone()),
+                    MeshMaterial3d(a.eye_mat.clone()),
+                    Transform::from_xyz(x, 0.0, 0.0).with_scale(Vec3::new(0.25, 0.12, 0.05)),
+                ));
+            }
+        });
+    });
     root.with_children(|p| {
         p.spawn((
             EyeIcon,
@@ -139,7 +163,8 @@ fn sync_vehicles(
     assets: Option<Res<VehicleAssets>>,
     shared: Option<Res<PropAssets>>,
     mut vehicles: Query<(Entity, &VehicleTag, &mut Transform, &Children)>,
-    mut eyes: Query<&mut Visibility, With<EyeIcon>>,
+    mut eyes: Query<&mut Visibility, (With<EyeIcon>, Without<ReverseLight>)>,
+    mut lights: Query<&mut Visibility, (With<ReverseLight>, Without<EyeIcon>)>,
 ) {
     let (Some(assets), Some(shared)) = (assets, shared) else {
         return;
@@ -167,13 +192,20 @@ fn sync_vehicles(
         *t = pose(i);
         // 只有行人看得到這台車、而且駕駛在煞車或停下時才顯示眼睛。
         let contact = w.eye_contact(i);
+        let reversing = w.vehicles[i].reversing();
+        let shown = |on: bool| {
+            if on {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            }
+        };
         for c in children {
             if let Ok(mut vis) = eyes.get_mut(*c) {
-                vis.set_if_neq(if contact {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                });
+                vis.set_if_neq(shown(contact));
+            }
+            if let Ok(mut vis) = lights.get_mut(*c) {
+                vis.set_if_neq(shown(reversing));
             }
         }
     }

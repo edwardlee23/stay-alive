@@ -581,7 +581,58 @@ pub fn prop_parts(prop: &Prop, seed: u32) -> Vec<Part> {
         }
         PropKind::Stall => place(stall(size), at),
         PropKind::Clutter => place(boxes(size, seed), at),
+        PropKind::ParkedVan => {
+            // 車身沿範圍的長邊，車頭朝哪邊看種子；車身就是整個範圍。
+            let along_x = size.x >= size.y;
+            let (long, short) = (size.x.max(size.y), size.x.min(size.y));
+            let flip = if hash(seed).is_multiple_of(2) {
+                0.0
+            } else {
+                PI
+            };
+            let yaw = if along_x { 0.0 } else { FRAC_PI_2 } + flip;
+            place(
+                van(Mat::paint(u64::from(hash(seed))), long, short),
+                at.with_rotation(yaw_to_rotation(yaw)),
+            )
+        }
     }
+}
+
+/// 違停的廂型車（區域座標：-Z 車頭、X 右側，原點在車身中心的地面），長 len、寬 width。
+/// 車身 0.35–2.25 公尺整個實心，比眼睛（1.6 公尺）高，擋視線和判定一致。
+pub fn van(paint: Mat, len: f32, width: f32) -> Vec<Part> {
+    let v = Vec3::new;
+    let (hl, hw) = (len / 2.0, width / 2.0);
+    // 車身比範圍內縮一點，車窗與燈貼在車身外，整台不超出範圍。
+    let mut out = vec![
+        Part::cube(paint, v(0.0, 1.3, 0.0), v(width - 0.04, 1.9, len - 0.08)),
+        // 側窗帶與擋風玻璃。
+        Part::cube(Mat::Glass, v(0.0, 1.75, -0.4), v(width, 0.6, len - 1.6)),
+        Part::cube(
+            Mat::Glass,
+            v(0.0, 1.7, -hl + 0.02),
+            v(width - 0.2, 0.7, 0.04),
+        ),
+    ];
+    for x in [-hw + 0.25, hw - 0.25] {
+        out.push(Part::cube(
+            Mat::Headlight,
+            v(x, 0.75, -hl + 0.02),
+            v(0.3, 0.15, 0.04),
+        ));
+        out.push(Part::cube(
+            Mat::Taillight,
+            v(x, 0.75, hl - 0.02),
+            v(0.2, 0.3, 0.04),
+        ));
+    }
+    for z in [-hl + 1.0, hl - 1.0] {
+        for x in [-hw + 0.15, hw - 0.15] {
+            out.push(wheel(v(x, 0.35, z), 0.7, 0.25));
+        }
+    }
+    out
 }
 
 /// 車種對應的模型（機車含騎士、公車；汽車用 Kenney 模型，不在這裡）。
@@ -1155,6 +1206,13 @@ mod tests {
                         });
                         assert!(solid && hi.y >= 2.2, "{}：攤販要整個實心到 2.2 m", lv.id);
                     }
+                    PropKind::ParkedVan => {
+                        let solid = parts.iter().any(|p| {
+                            let (a, b) = p.bounds();
+                            a.y <= 0.4 && b.y >= 2.2 && inside(&prop.rect, &ground(a, b), 0.05)
+                        });
+                        assert!(solid, "{}：廂型車要整個實心到 2.2 m", lv.id);
+                    }
                     PropKind::Clutter | PropKind::ParkedScooter => {
                         assert!(
                             hi.y <= 1.45,
@@ -1224,7 +1282,7 @@ mod tests {
         }
     }
 
-    /// 六關合起來要看得到設計決定 8 的每一種台灣街景元素；電線桿與電線每關都要有：
+    /// 全部關卡合起來要看得到設計決定 8 的每一種台灣街景元素；電線桿與電線每關都要有：
     /// 至少一根桿子（不在騎樓頂下），至少一段電線在 6 公尺以上跨過地圖上空。
     #[test]
     fn decor_has_taiwan_elements() {

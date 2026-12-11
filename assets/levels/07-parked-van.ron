@@ -1,0 +1,96 @@
+// 第 7 關：違停擋視線。座標為地面平面 (x, y)，y 朝北，單位公尺；地圖 (0,0)..(40,40)。
+// 南北向雙向道路（x 14–26），路段中間一條沒有號誌的斑馬線（y 17–21）。
+// 台灣靠右行駛：南下在西半（汽車 x 17、機車 x 15.2），北上在東半（汽車 x 21.6、機車 x 23.4）；
+// 東側路邊（x 24–26）是停車的位置，一台廂型車違停在斑馬線南側 1.5 公尺（依法交岔路口與斑馬線前後都不能停）。
+// 玩家在東側人行道，往西過馬路。廂型車比眼睛高，擋住玩家看北上車道，也擋住北上駕駛看玩家：
+// 要先走到廂型車車頭旁的停車位置（x 約 24.4，北上機車碰不到）探頭看，兩邊都有空檔再走。
+// 車輛路線的起訖點放在地圖外 35 公尺，車才不會在畫面路面中憑空出現或消失。
+(
+    id: "07-parked-van",
+    title: "第 7 關：違停擋視線",
+    intro: "斑馬線前停了一台廂型車。你看不到車，車也看不到你。",
+    size: (x: 40, y: 40),
+    start: (x: 27.5, y: 19),
+    // 開局朝西，面向斑馬線。
+    start_yaw: 3.1415927,
+    goal: (min: (x: 11.5, y: 17), max: (x: 13.5, y: 21)),
+    // 道路兩側的建築
+    blocked: [
+        (min: (x: 0, y: 0), max: (x: 11, y: 40)),
+        (min: (x: 29, y: 0), max: (x: 40, y: 40)),
+    ],
+    sidewalks: [
+        (min: (x: 11, y: 0), max: (x: 14, y: 40)),
+        (min: (x: 26, y: 0), max: (x: 29, y: 40)),
+    ],
+    crosswalks: [
+        (min: (x: 14, y: 17), max: (x: 26, y: 21)),
+    ],
+    occluders: [
+        (min: (x: 0, y: 0), max: (x: 11, y: 40)),
+        (min: (x: 29, y: 0), max: (x: 40, y: 40)),
+    ],
+    // 違停的廂型車：車頭在斑馬線南側 1.5 公尺。
+    props: [
+        (kind: parked_van, rect: (min: (x: 24.1, y: 9.5), max: (x: 25.9, y: 15.5))),
+    ],
+    // 沒有行人號誌；車流群組常綠。
+    signal: (
+        cycle: 60.0,
+        ped_green: (0.0, 0.0),
+        ped_flash_last: 0.0,
+        ped_signal: false,
+        car_groups: [
+            (green: (0.0, 60.0), yellow: 0.0),
+        ],
+    ),
+    spawners: [
+        // 南下汽車：看得到行人，但多半不讓。
+        (
+            kind: car,
+            route: [(x: 17, y: 75), (x: 17, y: -35)],
+            speed: 12.0,
+            interval: (5.0, 14.0),
+            yield_chance: 0.3,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: no_ped_signal,
+        ),
+        // 南下機車
+        (
+            kind: scooter,
+            route: [(x: 15.2, y: 75), (x: 15.2, y: -35)],
+            speed: 13.0,
+            interval: (6.0, 16.0),
+            yield_chance: 0.2,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: no_ped_signal,
+        ),
+        // 北上汽車：被廂型車擋住，看不到從車頭後走出來的行人。
+        (
+            kind: car,
+            route: [(x: 21.6, y: -35), (x: 21.6, y: 75)],
+            speed: 12.0,
+            interval: (5.0, 14.0),
+            yield_chance: 0.5,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: parked_blocks_view,
+        ),
+        // 北上機車：貼著廂型車騎過去。
+        (
+            kind: scooter,
+            route: [(x: 23.4, y: -35), (x: 23.4, y: 75)],
+            speed: 12.0,
+            interval: (6.0, 16.0),
+            yield_chance: 0.4,
+            signal_group: 0,
+            stop_line: 0.0,
+            death: parked_blocks_view,
+        ),
+    ],
+    seed: 1,
+    // 開局前先空跑 30 秒：玩家一開局就看到已經建立的車流。
+    warm_up: 30.0,
+)

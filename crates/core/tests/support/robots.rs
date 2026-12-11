@@ -13,7 +13,7 @@ use stay_alive_core::level::{LevelDef, VehicleKind};
 use stay_alive_core::pedestrian::{PedInput, Profile};
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
-use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
+use stay_alive_core::vehicle::{Phase, Vehicle, point_at, route_len};
 
 /// 難度標準（#9）：照該關安全提示玩的全知機器人，seed 1..=300 至少 99% 過關。
 pub const ROBOT_SEEDS: std::ops::RangeInclusive<u64> = 1..=300;
@@ -343,6 +343,18 @@ pub fn policy_for_profile(level: &LevelDef, profile: Profile) -> Policy {
             let mut bot = BusWaiter::new(level);
             Box::new(move |w: &World| bot.input(w))
         }
+        "07-parked-van" => {
+            let mut bot = Peeker::new(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
+        "08-no-sidewalk" => {
+            let mut bot = EdgeWalker::new(level, true);
+            Box::new(move |w: &World| bot.input(w))
+        }
+        "09-reversing" => {
+            let mut bot = ReverseDodger::new(level);
+            Box::new(move |w: &World| bot.input(w))
+        }
         id => panic!("關卡 {id} 沒有全知機器人策略"),
     }
 }
@@ -353,6 +365,7 @@ pub fn limit_for(level: &LevelDef) -> f32 {
         "01-right-turn" | "02-left-turn" | "04-short-green" => OMNISCIENT_WARMUP + 180.0,
         "03-arcade" | "05-no-signal" => 180.0,
         "06-big-vehicle" => 300.0,
+        "07-parked-van" | "08-no-sidewalk" | "09-reversing" => 180.0,
         id => panic!("關卡 {id} 沒有過關時限"),
     }
 }
@@ -823,5 +836,254 @@ impl BusWaiter {
             input.forward = 1.0;
         }
         input
+    }
+}
+
+// ---- 第 7 關：違停擋視線 ----
+
+/// 第 7 關的探頭點：違停廂型車車頭旁、斑馬線上的停車位置（北上機車碰不到）。
+pub fn peek_point(lv: &LevelDef) -> V2 {
+    let van = lv
+        .props
+        .iter()
+        .find(|p| p.kind == stay_alive_core::level::PropKind::ParkedVan)
+        .expect("第 7 關要有違停廂型車")
+        .rect;
+    V2::new(van.min.x + 0.3, lv.start.y)
+}
+
+/// 第 7 關全知機器人：先走到廂型車車頭旁的探頭點，等北上車道有空檔（同第 5 關，見 Gapper）
+/// 走到路中線，在中線等南下車道有空檔，再走到終點。
+pub struct Peeker {
+    /// 0：走到探頭點；1：探頭點等北上空檔；2：走到中線；3：中線等南下空檔；4：走到終點。
+    phase: u8,
+    peek: V2,
+    mid: V2,
+    goal: V2,
+    /// 在探頭點或中線為行駛中的車等了幾秒。
+    pub waited: f32,
+}
+
+impl Peeker {
+    pub fn new(lv: &LevelDef) -> Peeker {
+        let cw = lv.crosswalks[0];
+        Peeker {
+            phase: 0,
+            peek: peek_point(lv),
+            mid: V2::new(cw.center().x, lv.start.y),
+            goal: lv.goal.center(),
+            waited: 0.0,
+        }
+    }
+
+    pub fn input(&mut self, w: &World) -> PedInput {
+        if self.phase == 0 && (self.peek - w.ped.pos).len() < 0.1 {
+            self.phase = 1;
+        }
+        if self.phase == 1 {
+            if Gapper::clear(w, 1.0) {
+                self.phase = 2;
+            } else {
+                self.waited += DT;
+            }
+        }
+        if self.phase == 2 && (self.mid - w.ped.pos).len() < 0.1 {
+            self.phase = 3;
+        }
+        if self.phase == 3 {
+            if Gapper::clear(w, -1.0) {
+                self.phase = 4;
+            } else {
+                self.waited += DT;
+            }
+        }
+        match self.phase {
+            0 => Gapper::walk_to(w, self.peek),
+            2 => Gapper::walk_to(w, self.mid),
+            4 => Gapper::walk_to(w, self.goal),
+            _ => PedInput::default(),
+        }
+    }
+}
+
+// ---- 第 8 關：路口無人行道 ----
+
+/// 第 8 關的路線點：(位置, 是不是出發前要確認的等候點)。起點出發走到路邊、貼著建築往北走到人行道接上處，
+/// 走上人行道（騎樓柱子內側）往北到斑馬線東端（等候點），再過斑馬線到終點中心。
+fn edge_route(lv: &LevelDef) -> Vec<(V2, bool)> {
+    let r = Profile::ADULT.radius;
+    // 蓋到路邊的建築：西緣 x 就是路邊。
+    let wall = *lv
+        .blocked
+        .iter()
+        .filter(|b| b.min.x > lv.start.x - 2.0 && b.min.x < lv.start.x)
+        .min_by(|a, b| a.min.y.total_cmp(&b.min.y))
+        .expect("第 8 關要有蓋到路邊的建築");
+    let x = wall.min.x - r - 0.1;
+    let cw = lv.crosswalks[0];
+    // 人行道上走騎樓柱子內側（柱子排在人行道靠車道那一側）。
+    let side = wall.min.x + 1.4;
+    vec![
+        (lv.start, true),
+        (V2::new(x, wall.min.y - 0.5), false),
+        (V2::new(x, wall.max.y + 0.5), false),
+        (V2::new(side, wall.max.y + 1.2), false),
+        (V2::new(side, cw.center().y), false),
+        (V2::new(cw.max.x + 0.5, cw.center().y), true),
+        (lv.goal.center(), false),
+    ]
+}
+
+/// 全知機器人規劃路段時往後模擬的上限（秒）。
+const PLAN_LIMIT: f32 = 40.0;
+/// 等候時多久重新模擬一次（步數）。
+const PLAN_EVERY: usize = 15;
+
+/// 第 8 關機器人：沿 edge_route 走。look 為 true 是全知機器人：在等候點複製世界、模擬照路線走到下一個等候點，
+/// 一路平安才出發（回頭看後方來車、等到空檔）；過斑馬線還要行人綠燈剩至少 12 秒。
+/// look 為 false 是粗心玩法：不看後方就沿路邊走，只在斑馬線等綠燈。
+pub struct EdgeWalker {
+    points: Vec<(V2, bool)>,
+    next: usize,
+    look: bool,
+    tick: usize,
+    /// 在等候點等了幾秒。
+    pub waited: f32,
+}
+
+impl EdgeWalker {
+    pub fn new(lv: &LevelDef, look: bool) -> EdgeWalker {
+        EdgeWalker {
+            points: edge_route(lv),
+            next: 0,
+            look,
+            tick: 0,
+            waited: 0.0,
+        }
+    }
+
+    /// 照路線走的下一步；到了路線點就換下一個，遇到等候點回 None（要決定要不要出發）。
+    fn walk(&mut self, w: &World) -> Option<PedInput> {
+        while self.next < self.points.len() && (self.points[self.next].0 - w.ped.pos).len() < 0.05 {
+            if self.points[self.next].1 {
+                return None;
+            }
+            self.next += 1;
+        }
+        Some(match self.points.get(self.next) {
+            Some(&(p, _)) => walk_to(w, p),
+            None => PedInput::default(),
+        })
+    }
+
+    /// 從等候點 self.next 出發、照路線走到下一個等候點（或過關）會不會平安。
+    fn safe_to_go(&self, w: &World) -> bool {
+        let mut sim = w.clone();
+        let mut bot = EdgeWalker {
+            points: self.points.clone(),
+            next: self.next + 1,
+            look: false,
+            tick: 0,
+            waited: 0.0,
+        };
+        for _ in 0..steps(PLAN_LIMIT) {
+            let Some(input) = bot.walk(&sim) else {
+                return true;
+            };
+            match sim.step(&input) {
+                Outcome::Running => {}
+                Outcome::Cleared { .. } => return true,
+                Outcome::Dead { .. } => return false,
+            }
+        }
+        false
+    }
+
+    pub fn input(&mut self, w: &World) -> PedInput {
+        if let Some(input) = self.walk(w) {
+            return input;
+        }
+        // 在等候點：過斑馬線（不是起點）要綠燈剩夠久。
+        let crossing = self.next > 0;
+        let green_enough = w.ped_light() == PedLight::Green
+            && w.ped_remaining().is_some_and(|r| r >= MIN_GREEN_LEFT);
+        let mut go = !crossing || green_enough;
+        if go && self.look {
+            // 每 PLAN_EVERY 步重新模擬一次，其餘時間照上次的結論等。
+            go = self.tick.is_multiple_of(PLAN_EVERY) && self.safe_to_go(w);
+            self.tick += 1;
+        }
+        if go {
+            self.next += 1;
+            self.tick = 0;
+            return self.walk(w).unwrap_or_default();
+        }
+        self.waited += DT;
+        PedInput::default()
+    }
+}
+
+// ---- 第 9 關：倒車出停車格 ----
+
+/// 第 9 關行人走的那條線上，一格停車格倒車時車身會掃到的範圍（沿 x，相對車位中心，含行人半徑與餘裕）。
+const SWEEP: (f32, f32) = (-2.5, 1.8);
+/// 停著的車還要停多久才倒，機器人才敢從它後面經過：比走出它掃到的範圍多留的秒數。
+const REVERSE_MARGIN: f32 = 0.5;
+
+/// 第 9 關全知機器人：沿起點那條線往東走到終點。出發前看每一格：車已經倒走了，
+/// 或還要停到機器人走出那一格的範圍之後再多 REVERSE_MARGIN 秒，才出發；有車亮著倒車燈就等。
+pub struct ReverseDodger {
+    /// 每一格的車位中心 x 與那一格的車在倒車路線上的接點（沿路線的距離，用來認車）。
+    spots: Vec<(f32, f32)>,
+    goal: V2,
+    started: bool,
+    /// 在起點等了幾秒。
+    pub waited: f32,
+}
+
+impl ReverseDodger {
+    pub fn new(lv: &LevelDef) -> ReverseDodger {
+        let spots = lv
+            .spawners
+            .iter()
+            .filter_map(|sp| sp.reverse.as_ref())
+            .map(|r| (r.path.last().unwrap().x, r.join))
+            .collect();
+        ReverseDodger {
+            spots,
+            goal: lv.goal.center(),
+            started: false,
+            waited: 0.0,
+        }
+    }
+
+    /// 從現在的位置直走到終點時，每一格停著的車都不會在機器人經過時倒出來。
+    fn clear(&self, w: &World) -> bool {
+        let x0 = w.ped.pos.x;
+        let speed = w.ped.profile.walk_speed;
+        w.vehicles.iter().all(|v| {
+            let Some(&(xc, _)) = self.spots.iter().find(|&&(_, j)| v.join() == Some(j)) else {
+                return true;
+            };
+            match v.phase {
+                Phase::Driving => true,
+                Phase::Reversing { .. } => false,
+                Phase::Parked { wait } => {
+                    let leave = ((xc + SWEEP.1) - x0) / speed;
+                    leave < 0.0 || wait > leave + REVERSE_MARGIN
+                }
+            }
+        })
+    }
+
+    pub fn input(&mut self, w: &World) -> PedInput {
+        if !self.started {
+            self.started = self.clear(w);
+            if !self.started {
+                self.waited += DT;
+                return PedInput::default();
+            }
+        }
+        walk_to(w, self.goal)
     }
 }
