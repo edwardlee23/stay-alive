@@ -15,6 +15,7 @@ mod settings_menu;
 pub mod sim_plugin;
 pub mod state;
 mod story;
+mod touch;
 mod vehicles;
 
 use bevy::prelude::*;
@@ -37,6 +38,10 @@ pub use screens::plugin as screens_plugin;
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
+pub use touch::{
+    TOUCH_FALLBACK_VIEWPORT, TouchButton, TouchButtonUi, TouchButtons, TouchState,
+    ui_plugin as touch_ui_plugin,
+};
 pub use vehicles::{VehicleTag, plugin as vehicles_plugin};
 
 /// 介面上寫死的文字。
@@ -104,6 +109,29 @@ pub(crate) mod text {
     pub const PED_NONE: &str = "沒有行人號誌";
     pub const SECONDS: &str = "{} 秒";
     pub const DIGITS: &str = "0123456789.";
+    /// 觸控按鈕（網頁版的手機與平板）。
+    pub const TOUCH_START: &str = "開始";
+    pub const TOUCH_STORY: &str = "劇情模式";
+    pub const TOUCH_ENDLESS: &str = "無盡生存";
+    pub const TOUCH_ABOUT: &str = "關於數據";
+    pub const TOUCH_SETTINGS: &str = "設定";
+    pub const TOUCH_BACK: &str = "返回";
+    pub const TOUCH_TITLE: &str = "回標題";
+    pub const TOUCH_PAUSE: &str = "暫停";
+    pub const TOUCH_RESUME: &str = "繼續";
+    pub const TOUCH_RETRY: &str = "再試一次";
+    pub const TOUCH_RESTART: &str = "從頭再來";
+    pub const TOUCH_NEXT_LEVEL: &str = "下一關";
+    pub const TOUCH_REPLAY: &str = "再玩一次";
+    pub const TOUCH_CONTINUE: &str = "繼續走";
+    pub const TOUCH_STORY_MENU: &str = "劇情選單";
+    pub const TOUCH_PREV_PAGE: &str = "上一頁";
+    pub const TOUCH_NEXT_PAGE: &str = "下一頁";
+    pub const TOUCH_PHONE: &str = "收起手機";
+    pub const TOUCH_UP: &str = "↑";
+    pub const TOUCH_DOWN: &str = "↓";
+    pub const TOUCH_LEFT: &str = "←";
+    pub const TOUCH_RIGHT: &str = "→";
 
     /// 依序把 template 裡的每個 {} 換成 args。
     pub fn fill(template: &str, args: &[&str]) -> String {
@@ -189,6 +217,28 @@ pub fn ui_strings() -> &'static [&'static str] {
         PED_NONE,
         SECONDS,
         DIGITS,
+        TOUCH_START,
+        TOUCH_STORY,
+        TOUCH_ENDLESS,
+        TOUCH_ABOUT,
+        TOUCH_SETTINGS,
+        TOUCH_BACK,
+        TOUCH_TITLE,
+        TOUCH_PAUSE,
+        TOUCH_RESUME,
+        TOUCH_RETRY,
+        TOUCH_RESTART,
+        TOUCH_NEXT_LEVEL,
+        TOUCH_REPLAY,
+        TOUCH_CONTINUE,
+        TOUCH_STORY_MENU,
+        TOUCH_PREV_PAGE,
+        TOUCH_NEXT_PAGE,
+        TOUCH_PHONE,
+        TOUCH_UP,
+        TOUCH_DOWN,
+        TOUCH_LEFT,
+        TOUCH_RIGHT,
     ]
 }
 
@@ -244,6 +294,7 @@ impl Plugin for GamePlugin {
             screens::plugin,
             about::ui_plugin,
             audio::plugin,
+            touch::ui_plugin,
         ));
     }
 }
