@@ -427,6 +427,7 @@ mod tests {
             start_yaw: 0.0,
             ped_signal_posts: vec![],
             curbs: vec![],
+            ramps: vec![],
         }
     }
 

@@ -7,8 +7,8 @@ use bevy::window::WindowFocused;
 use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
     AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, LevelScenePlugin,
-    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, Round, SaveStore, SimPlugin,
-    SimWorld, VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin,
+    LevelScoped, LoadedLevel, PedInputRes, PedSignalPost, ProgressRes, RampBand, Round, SaveStore,
+    SimPlugin, SimWorld, VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin,
     screens_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
@@ -2394,12 +2394,54 @@ fn wheelchair_chapter_sits_lower_and_shows_hands() {
     );
 }
 
-/// 標題畫面（繞圈鏡頭）看不到輪椅的手。
+/// 輪椅的手只在遊玩（含暫停）時看得到：被撞進死亡畫面就收起來，回標題也看不到。
 #[test]
-fn title_hides_wheelchair_hands() {
+fn wheelchair_hands_hidden_when_dead_and_on_title() {
     let mut app = story_camera_app();
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "開機的標題畫面");
+    let story = load_story().unwrap();
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    start_chapter(&mut app, n);
+    app.update();
+    assert_ne!(hands(&mut app).0, Visibility::Hidden, "遊玩中");
+    // 站到北上內側車道（x 16.5）中央等車撞。
+    for _ in 0..(120.0 / DT) as usize {
+        if state(&app) != AppState::Playing {
+            break;
+        }
+        app.world_mut().resource_mut::<SimWorld>().0.ped.pos = V2::new(16.5, 20.0);
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::Dead);
+    app.update();
+    assert!(
+        app.world().resource::<SimWorld>().0.ped.profile.needs_ramp,
+        "死亡畫面仍是輪椅的世界"
+    );
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "死亡畫面");
+    press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
-    assert_eq!(hands(&mut app).0, Visibility::Hidden);
+    assert_eq!(hands(&mut app).0, Visibility::Hidden, "回到標題");
+}
+
+/// 斜坡畫成黃色警示帶：每個斜坡一個 RampBand。
+#[test]
+fn ramps_are_drawn() {
+    for i in [2, 5] {
+        let lv = load_level_at(i).unwrap();
+        assert!(!lv.ramps.is_empty(), "{} 有斜坡", lv.id);
+        let mut app = scene_app_at(Some(i));
+        let n = app
+            .world_mut()
+            .query_filtered::<Entity, With<RampBand>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(n, lv.ramps.len(), "{}", lv.id);
+    }
 }
 
 /// 關卡的高低差（路緣石）畫在場景裡：每一段一個 CurbStone。

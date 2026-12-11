@@ -43,18 +43,20 @@ pub(crate) struct PlayerCamera;
 #[derive(Component)]
 pub struct WheelchairHands;
 
-/// 手輪圈的中心（鏡頭座標，-Z 朝前）：左右各一，只有上緣露在畫面下緣。
-/// 視野角最窄 70°、視窗最寬 21:9 時，手仍整個在畫面內（見 wheelchair_hands_on_screen）。
-const RIM_CENTER: Vec3 = Vec3::new(0.27, -0.43, -0.6);
+/// 手輪圈的中心（鏡頭座標，-Z 朝前）：左右各一，在眼睛下方，只有握著手的前上段露在畫面下緣。
+/// 視野角最窄 70°、視窗最寬 21:9 時，手仍整個在畫面內（見 wheelchair_hands_on_screen）；
+/// 手輪圈與手都收在鏡頭前 0.45 公尺（輪椅的身體半徑）內，頂到東西時不會穿模（見 wheelchair_hands_inside_body）。
+const RIM_CENTER: Vec3 = Vec3::new(0.19, -0.22, -0.19);
 /// 手輪圈的半徑與管徑（公尺）。
-const RIM_RADIUS: f32 = 0.3;
+const RIM_RADIUS: f32 = 0.24;
 const RIM_TUBE: f32 = 0.012;
-/// 握在手輪圈上緣的手（半徑，公尺）。
-const HAND_RADIUS: f32 = 0.045;
+/// 握在手輪圈上的手（半徑，公尺）。
+const HAND_RADIUS: f32 = 0.035;
 
-/// 左右兩隻手的中心（鏡頭座標）：手輪圈的上緣。
+/// 左右兩隻手的中心（鏡頭座標）：握在手輪圈的前上方（往前 45°）。
 pub(crate) fn hand_centers() -> [Vec3; 2] {
-    [-1.0, 1.0].map(|side| RIM_CENTER * Vec3::new(side, 1.0, 1.0) + Vec3::Y * RIM_RADIUS)
+    let grip = Vec3::new(0.0, 1.0, -1.0).normalize() * RIM_RADIUS;
+    [-1.0, 1.0].map(|side| RIM_CENTER * Vec3::new(side, 1.0, 1.0) + grip)
 }
 
 /// 鏡頭外掛；死亡計時自己初始化，無頭測試不加畫面外掛也能用。
@@ -135,16 +137,16 @@ fn build_hands(
     }
 }
 
-/// 遊玩（含暫停、過關畫面）時，輪椅使用者看得到自己的手；死亡、標題背景與其他角色看不到。
+/// 遊玩（含暫停、過關畫面）時，輪椅使用者看得到自己的手；死亡畫面與其他角色看不到。
+/// 標題、選關、選章、開場與關於畫面時行人放在地圖外（PARKED），也看不到；
+/// 回標題時世界換回第 1 關的成年人，所以不必另看標題背景。
 fn show_hands(
     world: Res<SimWorld>,
     state: Res<State<AppState>>,
-    from: Res<SettingsFrom>,
     mut hands: Query<&mut Visibility, With<WheelchairHands>>,
 ) {
     let seated = world.0.ped.profile.needs_ramp
         && world.0.ped.pos != PARKED
-        && !is_title_background(state.get(), &from)
         && *state.get() != AppState::Dead;
     let want = if seated {
         Visibility::Inherited
@@ -364,7 +366,7 @@ mod tests {
         assert_eq!(bob.offset(true, false, 1.0 / 60.0), 0.0);
     }
 
-    /// 輪椅的手整個落在畫面內（下半部）：設定的視野角最窄 70° 到最寬 100°，16:9 與 21:9 的視窗都看得到。
+    /// 輪椅的手整個落在畫面內：設定的視野角最窄 70° 到最寬 100°，16:9 與 21:9 的視窗都看得到，手的中心在畫面下半部。
     #[test]
     fn wheelchair_hands_on_screen() {
         for h_deg in [70.0f32, 85.0, 100.0] {
@@ -376,16 +378,32 @@ mod tests {
                     let d = -c.z;
                     assert!(d > 0.0, "手要在鏡頭前方：{c}");
                     let x = (c.x.abs() + HAND_RADIUS) / d;
-                    let y_top = (c.y + HAND_RADIUS) / d;
                     let y_bottom = (c.y - HAND_RADIUS) / d;
                     assert!(x < tan_x, "{h_deg}°、比例 {aspect}：手 {c} 超出左右邊");
                     assert!(
                         y_bottom > -tan_y,
                         "{h_deg}°、比例 {aspect}：手 {c} 超出下緣"
                     );
-                    assert!(y_top < 0.0, "手應在畫面下半部：{c}");
+                    assert!(c.y < 0.0, "手應在畫面下半部：{c}");
                 }
             }
+        }
+    }
+
+    /// 手與手輪圈都收在輪椅的身體半徑內（鏡頭前 0.45 公尺內）：頂到機車或牆時不會穿進去。
+    #[test]
+    fn wheelchair_hands_inside_body() {
+        let reach = stay_alive_core::pedestrian::Profile::WHEELCHAIR.radius;
+        let rim_front = -RIM_CENTER.z + RIM_RADIUS + RIM_TUBE;
+        assert!(rim_front <= reach, "手輪圈伸到鏡頭前 {rim_front} 公尺");
+        for c in hand_centers() {
+            let front = -c.z + HAND_RADIUS;
+            assert!(front <= reach, "手伸到鏡頭前 {front} 公尺");
+            assert!(
+                c.length() + HAND_RADIUS <= reach,
+                "手離鏡頭 {} 公尺",
+                c.length()
+            );
         }
     }
 

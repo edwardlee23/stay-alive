@@ -158,6 +158,10 @@ pub struct LevelDef {
     /// 其他人跨得過去；沒畫到的路緣就是斜坡。
     #[serde(default)]
     pub curbs: Vec<Rect>,
+    /// 斜坡：只是畫面，在路緣上畫黃色警示帶標出哪裡上下得去（市區道路及附屬工程設計標準第 20 條：
+    /// 路面高低差變化位置應設置警示帶）。不擋任何人，不能和高低差重疊。
+    #[serde(default)]
+    pub ramps: Vec<Rect>,
 }
 
 /// 判斷兩條邊貼在一起時容許的浮點誤差（公尺）。
@@ -504,6 +508,21 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
         }
     }
 
+    for (i, r) in lv.ramps.iter().enumerate() {
+        if !(r.min.x < r.max.x && r.min.y < r.max.y) {
+            return invalid(format!("斜坡 {i} 的範圍必須滿足 min < max"));
+        }
+        if !(in_map(r.min) && in_map(r.max)) {
+            return invalid(format!("斜坡 {i} 不在地圖範圍內"));
+        }
+        let overlaps = |c: &Rect| {
+            r.min.x < c.max.x && c.min.x < r.max.x && r.min.y < c.max.y && c.min.y < r.max.y
+        };
+        if let Some(j) = lv.curbs.iter().position(overlaps) {
+            return invalid(format!("斜坡 {i} 和高低差 {j} 重疊"));
+        }
+    }
+
     if !lv.warm_up.is_finite() || lv.warm_up < 0.0 {
         return invalid("暖機秒數必須是 >= 0 的有限數".into());
     }
@@ -682,6 +701,39 @@ mod tests {
         let w = lv.walk_blocked_for(&Profile::WHEELCHAIR);
         assert_eq!(w.len(), n + 1);
         assert!(w.contains(&lv.curbs[0]));
+    }
+
+    /// 斜坡（ramps）只是畫面上的警示帶，不擋任何人；不能和高低差重疊、要在地圖內。
+    #[test]
+    fn ramps_are_visual_only() {
+        let lv = load_level(&text(0.5, 0, ROUTE2)).unwrap();
+        assert!(lv.ramps.is_empty(), "沒寫 ramps 時預設空");
+        let with = |ramp: &str| {
+            text(0.5, 0, ROUTE2).replace(
+                "seed: 1,",
+                &format!(
+                    "seed: 1,\n    curbs: [(min: (x: 20.0, y: 0.0), max: (x: 20.2, y: 20.0))],\n    ramps: [{ramp}],"
+                ),
+            )
+        };
+        let lv = load_level(&with("(min: (x: 20.0, y: 20.0), max: (x: 20.3, y: 24.0))"))
+            .expect("貼著高低差的斜坡合法");
+        assert_eq!(lv.ramps.len(), 1);
+        assert_eq!(
+            lv.walk_blocked_for(&Profile::WHEELCHAIR).len(),
+            lv.walk_blocked().len() + lv.curbs.len(),
+            "斜坡不擋路"
+        );
+        for bad in [
+            "(min: (x: 20.0, y: 19.0), max: (x: 20.3, y: 24.0))",
+            "(min: (x: 20.3, y: 20.0), max: (x: 20.0, y: 24.0))",
+            "(min: (x: 20.0, y: 38.0), max: (x: 20.3, y: 41.0))",
+        ] {
+            assert!(
+                matches!(load_level(&with(bad)), Err(LevelError::Invalid(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

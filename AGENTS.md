@@ -64,7 +64,7 @@ crates/core/src/geom.rs         V2、Rect、Obb、相交判定、角度差
 crates/core/src/rng.rs          可重現的 xorshift 亂數
 crates/core/src/signal.rs       號誌時相
 crates/core/src/death.rs        DeathKind
-crates/core/src/level.rs        LevelDef（RON）與驗證、高低差（curbs：輪椅上下不了的路緣）
+crates/core/src/level.rs        LevelDef（RON）與驗證、高低差（curbs：輪椅上下不了的路緣）與斜坡（ramps：只畫警示帶）
 crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
 crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭、Profile（步速、轉頭、身寬、眼高、要不要斜坡）
@@ -94,7 +94,7 @@ crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段�
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關；標題背景的車流、套用設定的視野角
 crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
-crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）；產生道具模型與街景裝飾
+crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）、斜坡警示帶；產生道具模型與街景裝飾
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記（汽車用 Kenney 模型，機車與公車用 props）
 crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面

@@ -163,3 +163,17 @@ fn wheelchair_needs_ramps_and_one_is_blocked() {
         y += 0.05;
     }
 }
+
+/// 東側路緣線（x 21.05）上每一點不是高低差就是斜坡（畫成警示帶），兩者不重疊。
+#[test]
+fn east_curb_line_is_curb_or_ramp() {
+    let lv = level3();
+    let mut y = 0.05;
+    while y < 70.0 {
+        let p = V2::new(21.05, y);
+        let curb = lv.curbs.iter().any(|c| c.contains(p));
+        let ramp = lv.ramps.iter().any(|c| c.contains(p));
+        assert!(curb || ramp, "y {y} 既不是高低差也不是斜坡");
+        y += 0.1;
+    }
+}

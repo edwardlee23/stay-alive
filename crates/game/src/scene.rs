@@ -230,6 +230,19 @@ fn spawn_world(
         ));
     }
 
+    // 斜坡：在路緣畫黃色警示帶，標出高低差變化、輪椅上下得去的地方。
+    let ramp_band = mat(srgb_hex(0xe8c020));
+    for r in &lv.ramps {
+        let (shape, t) = rect_box(r, 0.0, CURB + 0.01);
+        commands.spawn((
+            LevelScoped,
+            RampBand,
+            Mesh3d(meshes.add(shape)),
+            MeshMaterial3d(ramp_band.clone()),
+            t,
+        ));
+    }
+
     // 安全島外的中央分隔：沿安全島長邊、從島的兩端畫雙黃線到地圖外（延伸 EXTEND），只是畫面。
     let yellow = mat(srgb_hex(0xe8b830));
     for s in lv.sidewalks.iter().filter(|s| lv.is_island(s)) {
@@ -332,6 +345,10 @@ pub struct PedSignalPost;
 /// 一段路緣石：關卡的高低差（curbs），輪椅上下不了；沒有路緣石的路緣是斜坡。
 #[derive(Component)]
 pub struct CurbStone;
+
+/// 一個斜坡的黃色警示帶（關卡的 ramps），只是畫面。
+#[derive(Component)]
+pub struct RampBand;
 
 /// 行人號誌的紅燈或綠燈燈箱。
 #[derive(Component)]
