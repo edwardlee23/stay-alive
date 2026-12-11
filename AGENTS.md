@@ -99,7 +99,7 @@ crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update �
 crates/game/src/input.rs        鍵盤與滑鼠 → PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock）
 crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿；產生道具模型與街景裝飾
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記、倒車燈（汽車用 Kenney 模型，機車與公車用 props）
-crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆、違停廂型車，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線、機車格、電線桿）
+crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆、違停廂型車，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線（違停廂型車靠著的路緣畫紅線）、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
 crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
 crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面

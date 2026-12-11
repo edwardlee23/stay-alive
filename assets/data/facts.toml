@@ -163,14 +163,16 @@ verified_on = "2026-12-10"
 # 原文：「每百人有73人次跟家人朋友吃飯時滑手機，……37人次邊走路邊滑手機，22人次開車騎車時滑手機。」
 
 [[facts]]
-id = "no-stopping-near-crosswalk"
-text = "交岔路口 10 公尺內、行人穿越道上，依法連臨時停車都不行，更不能停車。"
-source_name = "全國法規資料庫：道路交通安全規則第 111、112 條"
+id = "red-line-no-stopping"
+text = "路緣畫紅線是禁止臨時停車的路段，連臨時停車都不行，更不能停車。"
+source_name = "全國法規資料庫：道路交通安全規則第 111 條第 1 項第 3 款、第 112 條"
 source_url = "https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040013&flno=111"
 period = "2026-12-11 查閱的現行條文"
 verified_on = "2026-12-11"
-# 原文（第 111 條）：「一、……人行道、行人穿越道、快車道等處，不得臨時停車。二、交岔路口、公共汽車招呼站十公尺內……不得臨時停車。」
+# 第 111 條第 1 項第 3 款：「設有禁止臨時停車標誌、標線處所不得臨時停車。」
 # 第 112 條第 1 項第 1 款：「禁止臨時停車處所不得停車。」
+# 紅線就是禁止臨時停車線：道路交通標誌標線號誌設置規則第 169 條「本標線為紅色實線」
+# （https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=K0040014&flno=169，2026-12-11 查閱）。
 
 [[facts]]
 id = "illegal-parking-fine"
@@ -340,7 +342,7 @@ driver_lines = [
   "看三小，我又沒看到你！",
   "找死喔！不會先看一下喔？",
 ]
-fact_ids = ["no-stopping-near-crosswalk", "illegal-parking-fine", "no-yield-share-2024h1"]
+fact_ids = ["red-line-no-stopping", "illegal-parking-fine", "no-yield-share-2024h1"]
 tip = "違停車擋住視線時，你看不到車，駕駛也看不到你。先走到車頭邊緣停一下，探頭看清楚兩邊來車，再走。"
 
 [[deaths]]

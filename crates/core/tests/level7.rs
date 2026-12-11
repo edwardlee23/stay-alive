@@ -29,7 +29,7 @@ fn level7_basics() {
         .expect("要有違停廂型車")
         .rect;
     let cw = lv.crosswalks[0];
-    // 違停在斑馬線前 10 公尺內（依法不能停的地方），車道上、不在人行道。
+    // 停在斑馬線南側不遠、正好擋住斑馬線旁的視線，車道上、不在人行道（畫面在它靠著的路緣畫紅線）。
     assert!(
         van.max.y < cw.min.y && cw.min.y - van.max.y < 10.0,
         "{van:?}"

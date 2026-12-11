@@ -815,8 +815,8 @@ fn subtract(lo: f32, hi: f32, cuts: &[(f32, f32)]) -> Vec<(f32, f32)> {
 }
 
 /// 路緣：紅線（禁止臨停）或黃線（禁止停車），每隔一段畫一排機車停車格（白線）；
-/// 停車格只畫在離車流路線夠遠的地方，斑馬線與終點前後不畫。
-fn curb_decor(lv: &LevelDef, f: &Facade, line_mat: Mat, out: &mut Vec<Part>) {
+/// 停車格只畫在離車流路線夠遠的地方，斑馬線與終點前後不畫；spaces 為 false（違停車靠著的路緣）整段不畫。
+fn curb_decor(lv: &LevelDef, f: &Facade, line_mat: Mat, spaces: bool, out: &mut Vec<Part>) {
     let cuts: Vec<(f32, f32)> = lv
         .crosswalks
         .iter()
@@ -850,7 +850,7 @@ fn curb_decor(lv: &LevelDef, f: &Facade, line_mat: Mat, out: &mut Vec<Part>) {
         for i in 0..n {
             let (c0, c1) = (s0 + w * i as f32, s0 + w * (i + 1) as f32);
             let area = f.rect(c0, c1, 0.0, 1.8);
-            if i % 3 == 1 && w >= 3.0 && clear(&area) {
+            if spaces && i % 3 == 1 && w >= 3.0 && clear(&area) {
                 if let Some(r0) = run.take() {
                     out.push(ground_box(line_mat, &f.rect(r0, c0, 0.0, 0.15), 0.0, 0.025));
                 }
@@ -1060,12 +1060,21 @@ pub fn decor(lv: &LevelDef, building_roofs: &[(V2, V2, f32)]) -> Vec<Part> {
     let mut poles = Vec::new();
     for (i, s) in sidewalks.iter().enumerate() {
         for (j, f) in street_sides(s, &solid, lv.size).iter().enumerate() {
-            let line = if (i + j) % 2 == 0 {
+            // 有違停廂型車靠著的路緣整段畫紅線（禁止臨時停車），不畫停車格：車是停在紅線上違停。
+            let strip = f.rect(f.lo, f.hi, 0.0, 2.0);
+            let no_stopping = lv.props.iter().any(|p| {
+                p.kind == PropKind::ParkedVan
+                    && p.rect.min.x < strip.max.x
+                    && strip.min.x < p.rect.max.x
+                    && p.rect.min.y < strip.max.y
+                    && strip.min.y < p.rect.max.y
+            });
+            let line = if no_stopping || (i + j) % 2 == 0 {
                 Mat::RedLine
             } else {
                 Mat::YellowLine
             };
-            curb_decor(lv, f, line, &mut out);
+            curb_decor(lv, f, line, !no_stopping, &mut out);
             poles.extend(pole_sites(lv, f, &arcades));
         }
     }
@@ -1128,6 +1137,27 @@ mod tests {
             hi.z - lo.z >= 1.6 * half_len && hi.x - lo.x >= 1.6 * half_wid,
             "{what}：模型 {lo:?}..{hi:?} 比車身小太多"
         );
+    }
+
+    /// 違停廂型車旁的路緣畫紅線（禁止臨時停車），車底下不畫停車格。
+    #[test]
+    fn parked_van_curb_is_red() {
+        for id in 0..level_count() {
+            let lv = load_level_at(id).unwrap();
+            let parts = decor(&lv, &building_roofs(&lv));
+            for van in lv.props.iter().filter(|p| p.kind == PropKind::ParkedVan) {
+                let beside = van.rect.expand(0.5);
+                let on = |m: Mat| {
+                    parts.iter().any(|p| {
+                        let (lo, hi) = p.bounds();
+                        p.mat == m && hi.y < 0.1 && overlaps(&ground(lo, hi), &beside)
+                    })
+                };
+                assert!(on(Mat::RedLine), "{}：廂型車旁沒有紅線", lv.id);
+                assert!(!on(Mat::YellowLine), "{}：廂型車旁畫了黃線", lv.id);
+                assert!(!on(Mat::WhiteLine), "{}：廂型車停在停車格", lv.id);
+            }
+        }
     }
 
     #[test]
