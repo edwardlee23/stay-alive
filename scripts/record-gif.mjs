@@ -11,7 +11,7 @@
 // 網頁版要用 GPU 跑 WebGL2；Windows 上用 ANGLE 的 D3D11。
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -143,25 +143,34 @@ function toGif(videoPath, m, out) {
   });
 }
 
-for (let attempt = 1; attempt <= RETRIES; attempt++) {
+let code = null;
+for (let attempt = 1; attempt <= RETRIES && code === null; attempt++) {
   const dir = mkdtempSync(join(tmpdir(), 'stay-alive-rec-'));
   try {
     const { died, marks, videoPath } = await record(dir);
     console.log(`第 ${attempt} 次：${died ? '被撞' : '沒被撞'}`, JSON.stringify(marks));
     if (!died) continue;
-    toGif(videoPath, marks, OUT);
-    const size = statSync(OUT).size;
-    console.log(`${OUT}：${(size / 1024 / 1024).toFixed(2)} MiB`);
+    // 先輸出到暫存資料夾，大小合格才複製到 OUT，超標時不蓋掉原本的 GIF。
+    const tmpGif = join(dir, 'gameplay.gif');
+    toGif(videoPath, marks, tmpGif);
+    const size = statSync(tmpGif).size;
+    console.log(`GIF：${(size / 1024 / 1024).toFixed(2)} MiB`);
     if (size > MAX_BYTES) {
-      console.error(`GIF 超過 ${MAX_BYTES / 1024 / 1024} MiB，調低 WIDTH 或 FPS 再錄`);
-      process.exit(1);
+      console.error(`GIF 超過 ${MAX_BYTES / 1024 / 1024} MiB，沒更新 ${OUT}；調低 WIDTH 或 FPS 再錄`);
+      code = 1;
+    } else {
+      copyFileSync(tmpGif, OUT);
+      console.log(`已寫入 ${OUT}`);
+      code = 0;
     }
-    process.exit(0);
   } catch (e) {
     console.error(`第 ${attempt} 次失敗：${e.message}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-console.error(`錄了 ${RETRIES} 次都沒錄到被撞，GIF 沒更新`);
-process.exit(1);
+if (code === null) {
+  console.error(`錄了 ${RETRIES} 次都沒錄到被撞，GIF 沒更新`);
+  code = 1;
+}
+process.exitCode = code;
