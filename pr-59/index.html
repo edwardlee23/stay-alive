@@ -2,7 +2,8 @@
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 手機與平板：不讓雙指縮放或雙擊放大，觸控都交給遊戲。 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Stay Alive 台灣過馬路</title>
   <!-- 沒有圖示：免得瀏覽器去要 favicon.ico 而在 console 留下 404。 -->
   <link rel="icon" href="data:,">
@@ -11,6 +12,8 @@
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #111; color: #ddd; }
     body { display: flex; align-items: center; justify-content: center; font-family: sans-serif; }
     canvas { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; outline: none; }
+    /* 觸控不捲動、不縮放、不拉動頁面，也不跳出選取文字或長按選單。 */
+    html, body, canvas { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   </style>
   <!-- 一般 script 比模組 script 先執行：要在 wasm 的 JS 膠水程式載入前換掉 AudioContext。 -->
   <script>
