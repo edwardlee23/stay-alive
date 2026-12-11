@@ -11,6 +11,7 @@ use std::f32::consts::FRAC_PI_2;
 use stay_alive_core::geom::{Obb, Rect, V2, angle_diff, circle_hits_obb, obb_hits_rect};
 use stay_alive_core::level::{LevelDef, VehicleKind};
 use stay_alive_core::pedestrian::{PedInput, Profile};
+use stay_alive_core::score::Score;
 use stay_alive_core::signal::PedLight;
 use stay_alive_core::sim::{DT, Outcome, World};
 use stay_alive_core::vehicle::{Vehicle, point_at, route_len};
@@ -92,6 +93,25 @@ pub fn run_robot_as(
         }
     }
     w.outcome
+}
+
+/// 同 run_robot，另外回這一局的安全評分（成年人、沒有手機）。
+pub fn run_robot_scored(
+    level: &LevelDef,
+    seed: u64,
+    policy: &mut dyn FnMut(&World) -> PedInput,
+    max_secs: f32,
+) -> (Outcome, Score) {
+    let mut lv = level.clone();
+    lv.seed = seed;
+    let mut w = World::new(lv, Profile::ADULT);
+    for _ in 0..steps(max_secs) {
+        let input = policy(&w);
+        if *w.step(&input) != Outcome::Running {
+            break;
+        }
+    }
+    (w.outcome, w.score())
 }
 
 /// 多局的統計。
@@ -381,7 +401,8 @@ pub fn put_phone_away_after(mut policy: Policy, secs: f32) -> Policy {
 }
 
 /// 全知機器人（第 3 關）出去繞之前，後方多遠內不能有車（公尺）。
-const BEHIND: f32 = 25.0;
+/// 原本 25 公尺：過得了關，但約一成的局在車道上時後方的車不到 1 秒就到，安全評分會扣「搶在車前」（#53）。
+const BEHIND: f32 = 35.0;
 /// 成年人的半徑（公尺）；walker、detours 預設用它。
 const R: f32 = Profile::ADULT.radius;
 
@@ -804,8 +825,12 @@ impl BusWaiter {
         let mut input = PedInput::default();
         let at_wait = (w.ped.pos - self.wait).len() < 0.1;
         if !self.started && at_wait {
-            // 只在綠燈（不閃）時出發。
-            let green = w.ped_light() == PedLight::Green;
+            // 只在綠燈（不閃）時出發，而且走到斑馬線時還沒開始閃：閃綠燈時不再踏上斑馬線。
+            let sig = &w.level().signal;
+            let reach = WAIT_BACK / w.ped.profile.walk_speed + 0.5;
+            let green = w.ped_light() == PedLight::Green
+                && w.ped_remaining()
+                    .is_some_and(|r| r - sig.ped_flash_last > reach);
             let pending: Vec<&Vehicle> = w
                 .vehicles
                 .iter()

@@ -68,9 +68,10 @@ crates/core/src/level.rs        LevelDef（RON）與驗證
 crates/core/src/vehicle.rs      車輛沿路線行駛、停等、禮讓
 crates/core/src/vision.rs       視野錐（視角由呼叫端給）與遮蔽
 crates/core/src/pedestrian.rs   行人移動與轉頭
-crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）與無盡生存解鎖規則
+crates/core/src/progress.rs     Progress（存檔內容、RON 序列化）、每關最佳安全評分與無盡生存解鎖規則
 crates/core/src/settings.rs     Settings：視野角、走路晃動、音量、滑鼠靈敏度（RON；壞檔用預設、超出範圍夾回）
-crates/core/src/sim.rs          World：一步模擬、結果判定
+crates/core/src/score.rs        Score：關卡模式的安全評分（等綠燈、不走進車道、不搶在車前；不計時）
+crates/core/src/sim.rs          World：一步模擬、結果判定、記錄安全評分
 crates/core/src/facts.rs        FactBook（TOML）與驗證
 crates/core/src/endless.rs      無盡生存：逐日難度（只調車流）、每天去程與回程挑關
 crates/core/src/story.rs        劇情模式：章節定義（RON）、角色（Role → Profile、手機）與驗證
@@ -82,13 +83,14 @@ crates/core/tests/level4.rs     第 4 關（綠燈秒數過短）整合測試
 crates/core/tests/level5.rs     第 5 關（無號誌斑馬線）整合測試
 crates/core/tests/level6.rs     第 6 關（大車轉彎：內輪差與死角）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
+crates/core/tests/score.rs      安全評分：每關全知機器人過關都拿滿分、不看號誌直走會扣分
 crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
 crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩與家長的粗心玩法比成年人容易死
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
 crates/game/src/state.rs        AppState
-crates/game/src/save.rs         SaveStore、ProgressRes、SettingsRes：進度與設定分開讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關
+crates/game/src/save.rs         SaveStore、ProgressRes、SettingsRes：進度與設定分開讀寫（原生寫檔、網頁版 localStorage）、關卡模式記錄過關與最佳安全評分
 crates/game/src/endless.rs      GameMode：無盡生存的開始、過關與死亡按鍵、最佳紀錄、HUD 與畫面文字
 crates/game/src/story.rs        劇情模式：標題 T、選章、開場、段落推進、死亡重走、章末記錄、依角色建世界與 HUD 標題
 crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、LevelScoped 換關重建
@@ -98,7 +100,7 @@ crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記（汽車用 Kenney 模型，機車與公車用 props）
 crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
-crates/game/src/screens.rs      標題、選關、選章、劇情開場、暫停、死亡、過關與章末畫面
+crates/game/src/screens.rs      標題、選關（含每關最佳評分）、選章、劇情開場、暫停、死亡、過關（含安全評分）與章末畫面
 crates/game/src/settings_menu.rs  設定選單：標題與暫停的 O、↑↓ 選項 ←→ 調值、存檔、Esc 回原畫面
 crates/game/src/about.rs        關於數據頁：列出 facts.toml 全部數據與來源
 crates/game/src/audio.rs        音效：執行時合成（引擎、喇叭、號誌、撞擊、介面、環境音），音量依設定

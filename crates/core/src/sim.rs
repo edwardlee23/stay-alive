@@ -1,12 +1,13 @@
 //! 模擬世界：以固定步長推進行人、號誌與車輛，判定死亡或過關。
 
 use crate::death::DeathKind;
-use crate::geom::{Rect, angle_diff, circle_hits_obb};
+use crate::geom::{Obb, Rect, angle_diff, circle_hits_obb};
 use crate::level::LevelDef;
 use crate::pedestrian::{PedInput, Pedestrian, Profile};
 use crate::rng::Rng;
+use crate::score::{CLOSE_CALL_SECS, Score, in_road};
 use crate::signal::PedLight;
-use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx};
+use crate::vehicle::{FOLLOW_GAP, MAX_DECEL, Vehicle, VehicleCtx, point_at};
 use crate::vision::{FOV, can_see};
 
 /// 固定模擬步長（秒）。
@@ -19,6 +20,8 @@ pub const MAX_SUBSTEPS: u32 = 10;
 const SPAWN_CLEARANCE: f32 = 2.0;
 /// 速度低於此值（公尺/秒）視為停下，可以和駕駛對上眼。
 const STOPPED_SPEED: f32 = 0.5;
+/// 判斷搶在車前時，沿車輛路線往前取樣的間隔（公尺）；比最小的車身（機車長 1.9 公尺）短很多。
+const CLOSE_CALL_STEP: f32 = 0.5;
 
 /// 手機兩次響之間隔幾秒（開啟或收起後重新計時，在這個範圍內依種子決定）。
 pub const PHONE_INTERVAL: (f32, f32) = (6.0, 12.0);
@@ -98,6 +101,11 @@ pub struct World {
     phone: Option<Phone>,
     /// 行人的水平視角（弧度）；預設 vision::FOV，玩家設定可改。
     fov: f32,
+    /// 安全評分（各項違規次數）。
+    score: Score,
+    /// 上一步結束時各項違規是不是正在發生：(在斑馬線上, 在車道上, 搶在車前)；
+    /// 從「沒有」變成「有」才算一次。
+    score_state: (bool, bool, bool),
 }
 
 impl World {
@@ -143,6 +151,8 @@ impl World {
             crossing_on_green: None,
             phone: None,
             fov: FOV,
+            score: Score::default(),
+            score_state: (false, false, false),
         };
         world.warm_up();
         world
@@ -200,6 +210,7 @@ impl World {
         self.track_crossing();
         self.spawn();
         self.drive(true);
+        self.track_score();
 
         let lv = &self.level;
         let r = self.ped.profile.radius;
@@ -273,6 +284,64 @@ impl World {
 
     pub fn ped_remaining(&self) -> Option<f32> {
         self.level.signal.ped_remaining(self.time)
+    }
+
+    /// 這一局到目前為止的安全評分。
+    pub fn score(&self) -> Score {
+        self.score
+    }
+
+    /// 更新安全評分：踏上斑馬線時是紅燈或閃爍（有行人號誌才算）、走進車道、
+    /// 搶在行駛中沒煞車的車前面，各自從沒有變成有的那一步記一次。
+    fn track_score(&mut self) {
+        let pos = self.ped.pos;
+        let lv = &self.level;
+        let on_crosswalk = lv.crosswalks.iter().any(|c| c.contains(pos));
+        let road = in_road(pos, &lv.sidewalks, &lv.crosswalks);
+        let close = self.close_call();
+        let (was_on, was_road, was_close) = self.score_state;
+        if on_crosswalk && !was_on && matches!(self.ped_light(), PedLight::Red | PedLight::Flashing)
+        {
+            self.score.red_light += 1;
+        }
+        if road && !was_road {
+            self.score.road += 1;
+        }
+        if close && !was_close {
+            self.score.close_calls += 1;
+        }
+        self.score_state = (on_crosswalk, road, close);
+    }
+
+    /// 有沒有行駛中、沒在煞車的車，照現在的速度沿路線開 CLOSE_CALL_SECS 秒內會撞上行人。
+    /// 停下或正在煞車的車表示駕駛看到你了，不算。
+    fn close_call(&self) -> bool {
+        let r = self.ped.profile.radius;
+        let pos = self.ped.pos;
+        self.vehicles
+            .iter()
+            .filter(|v| v.speed >= STOPPED_SPEED && !v.braking)
+            .any(|v| {
+                if circle_hits_obb(pos, r, &v.obb()) {
+                    return true;
+                }
+                let half = v.kind.half_extents();
+                let ahead = v.speed * CLOSE_CALL_SECS;
+                let mut d = CLOSE_CALL_STEP;
+                while d <= ahead + CLOSE_CALL_STEP / 2.0 {
+                    let (center, angle) = point_at(&v.route, v.s + d.min(ahead) - half.x);
+                    let body = Obb {
+                        center,
+                        half,
+                        angle,
+                    };
+                    if circle_hits_obb(pos, r, &body) {
+                        return true;
+                    }
+                    d += CLOSE_CALL_STEP;
+                }
+                false
+            })
     }
 
     /// 行人的水平視角（弧度）。
@@ -375,7 +444,9 @@ mod tests {
     use crate::geom::{Rect, V2};
     use crate::level::{LevelDef, Prop, PropKind, Spawner, VehicleKind};
     use crate::pedestrian::{PedInput, Profile};
+    use crate::score::Score;
     use crate::signal::{CarPhase, SignalPlan};
+    use crate::vehicle::Vehicle;
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect {
@@ -1041,6 +1112,158 @@ mod tests {
         w.advance(3.5 * DT, &input);
         let turned = crate::geom::angle_diff(w.ped.yaw, before);
         assert!((turned + 3.0 * max_step).abs() < 1e-5, "轉了 {turned}");
+    }
+
+    // ---- 安全評分 ----
+
+    /// 人行道 x 5–15、斑馬線 x 15–19（y 8–12），沒有車；行人站 (14.5, 10) 面向東。
+    fn score_world(ped_green: (f32, f32)) -> World {
+        let mut lv = level(vec![], far_goal());
+        lv.signal.ped_green = ped_green;
+        lv.sidewalks = vec![rect(5.0, 8.0, 15.0, 12.0)];
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        w
+    }
+
+    fn hold(w: &mut World, input: &PedInput, s: f32) {
+        for _ in 0..secs(s) {
+            w.step(input);
+        }
+    }
+
+    const BACK: PedInput = PedInput {
+        forward: -1.0,
+        strafe: 0.0,
+        turn: 0.0,
+        put_phone_away: false,
+    };
+
+    #[test]
+    fn score_starts_perfect() {
+        let w = score_world((0.0, 60.0));
+        assert_eq!(w.score(), Score::default());
+    }
+
+    #[test]
+    fn stepping_on_crosswalk_on_green_is_fine() {
+        let mut w = score_world((0.0, 60.0));
+        hold(&mut w, &FWD, 2.0);
+        assert!(
+            w.level().crosswalks[0].contains(w.ped.pos),
+            "應該走上斑馬線"
+        );
+        assert_eq!(w.score(), Score::default());
+    }
+
+    #[test]
+    fn stepping_on_crosswalk_on_red_counts() {
+        let mut w = score_world((59.0, 59.5));
+        hold(&mut w, &FWD, 2.0);
+        assert_eq!(w.score().red_light, 1);
+        assert_eq!(w.score().points(), Score::MAX_POINTS - 1);
+    }
+
+    #[test]
+    fn stepping_on_crosswalk_while_flashing_counts() {
+        // 綠燈 0–5 秒、最後 8 秒閃爍：一開局就是閃爍，還沒上斑馬線的人不該再踏上去。
+        let mut w = score_world((0.0, 5.0));
+        assert_eq!(w.ped_light(), PedLight::Flashing);
+        hold(&mut w, &FWD, 2.0);
+        assert_eq!(w.score().red_light, 1);
+    }
+
+    #[test]
+    fn red_light_counts_each_entry() {
+        let mut w = score_world((59.0, 59.5));
+        hold(&mut w, &FWD, 1.0);
+        hold(&mut w, &BACK, 1.5);
+        assert!(
+            !w.level().crosswalks[0].contains(w.ped.pos),
+            "應該退回人行道"
+        );
+        hold(&mut w, &FWD, 1.5);
+        assert_eq!(w.score().red_light, 2);
+    }
+
+    #[test]
+    fn no_ped_signal_never_counts_red() {
+        let mut lv = level(vec![], far_goal());
+        lv.signal.ped_signal = false;
+        lv.signal.ped_green = (0.0, 0.0);
+        lv.sidewalks = vec![rect(5.0, 8.0, 15.0, 12.0)];
+        let mut w = World::new(lv, Profile::ADULT);
+        w.ped.pos = V2::new(14.5, 10.0);
+        hold(&mut w, &FWD, 2.0);
+        assert_eq!(w.score(), Score::default());
+    }
+
+    #[test]
+    fn walking_into_road_counts_once_per_entry() {
+        let mut w = score_world((0.0, 60.0));
+        w.ped.yaw = std::f32::consts::FRAC_PI_2;
+        hold(&mut w, &FWD, 3.0);
+        assert!(w.ped.pos.y > 14.0, "應該走到車道上，y = {}", w.ped.pos.y);
+        hold(&mut w, &FWD, 2.0);
+        assert_eq!(w.score().road, 1, "一直待在車道上只算一次");
+        hold(&mut w, &BACK, 3.0);
+        hold(&mut w, &FWD, 3.0);
+        assert_eq!(w.score().road, 2);
+        assert_eq!(w.score().red_light, 0);
+    }
+
+    #[test]
+    fn hugging_the_curb_is_not_road() {
+        let mut w = score_world((0.0, 60.0));
+        w.ped.yaw = std::f32::consts::FRAC_PI_2;
+        hold(&mut w, &FWD, 2.0);
+        assert!(
+            w.ped.pos.y > 12.5 && w.ped.pos.y < 13.0,
+            "y = {}",
+            w.ped.pos.y
+        );
+        assert_eq!(w.score(), Score::default());
+    }
+
+    /// 車道 x = 17 北上的車（車速 9），車頭在 y = front_y；行人站在車道中央 (17, 10)。
+    fn car_toward_ped(front_y: f32, yields: bool, speed: f32) -> World {
+        let mut w = World::new(level(vec![lane(0.0)], far_goal()), Profile::ADULT);
+        w.vehicles.clear();
+        w.vehicle_spawner.clear();
+        w.next_spawn = vec![f32::INFINITY];
+        let mut v = Vehicle::from_spawner(&w.level.spawners[0], yields);
+        // 路線從 y = -10 出發。
+        v.set_s(front_y + 10.0);
+        v.speed = speed;
+        w.vehicles.push(v);
+        w.vehicle_spawner.push(0);
+        w.ped.pos = V2::new(17.0, 10.0);
+        w
+    }
+
+    #[test]
+    fn car_about_to_hit_counts_close_call_once() {
+        let mut w = car_toward_ped(4.0, false, 9.0);
+        w.step(&PedInput::default());
+        assert_eq!(w.score().close_calls, 1);
+        hold(&mut w, &PedInput::default(), 0.2);
+        assert_eq!(w.outcome, Outcome::Running);
+        assert_eq!(w.score().close_calls, 1, "同一次只算一次");
+    }
+
+    #[test]
+    fn far_car_is_not_close_call() {
+        let mut w = car_toward_ped(-10.0, false, 9.0);
+        w.step(&PedInput::default());
+        assert_eq!(w.score().close_calls, 0);
+    }
+
+    #[test]
+    fn stopped_car_is_not_close_call() {
+        // 停下的車（駕駛看到你了）就在面前，走到它前面不扣分。
+        let mut w = car_toward_ped(9.0, true, 0.0);
+        w.step(&PedInput::default());
+        assert_eq!(w.score().close_calls, 0);
     }
 
     // ---- 手機分心 ----
