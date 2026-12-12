@@ -27,6 +27,8 @@ rm -rf dist
 mv dist/stay_alive_bg.opt.wasm dist/stay_alive_bg.wasm
 cp web/index.html dist/
 cp -R assets dist/
+# 完整字型只當子集化的來源，網頁版用編進 wasm 的子集，不必放上 gh-pages（OFL.txt 留著）。
+rm dist/assets/fonts/Cubic_11.ttf
 du -sh dist
 # 大小預算另外檢查：bash scripts/check-web-size.sh（pages.yml 建置後與 ci.yml 的 check job
 # 在 PR 改到依賴、Rust 版本或網頁建置腳本時執行）。
