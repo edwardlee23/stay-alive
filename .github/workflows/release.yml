@@ -17,8 +17,9 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: check
+  # 不叫 check：main 的必要檢查只認名字，同名會讓改到發佈設定的 PR 有兩個 check（issue #68）。
+  release-check:
+    name: release-check
     runs-on: ubuntu-latest
     # 與 ci.yml 相同：沒有快取時 Bevy 編譯約 27 分鐘。
     timeout-minutes: 60
@@ -50,7 +51,7 @@ jobs:
 
   build:
     name: build (${{ matrix.platform }})
-    needs: check
+    needs: release-check
     strategy:
       fail-fast: false
       matrix:
