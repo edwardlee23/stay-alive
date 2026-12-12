@@ -1,6 +1,0 @@
-Seamless tileable texture, top-down orthographic view straight down onto a worn dark grey asphalt road surface of a city street in Taiwan.
-Fine dark grey aggregate with small light grey stones, a few slightly darker patched areas, faint tire polish, one or two thin cracks sealed with black tar.
-Even flat diffuse lighting, no shadows, no perspective, no vanishing point.
-Realistic but slightly simplified and clean, suitable as a texture for a low-poly 3D game.
-No road markings, no paint lines, no manhole covers, no leaves, no objects, no text, no letters, no numbers, no logos, no watermark.
-The left edge must continue seamlessly into the right edge and the top edge into the bottom edge, so the image tiles without visible seams. Square image.
