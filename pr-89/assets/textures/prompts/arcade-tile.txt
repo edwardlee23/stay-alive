@@ -1,7 +1,0 @@
-Seamless tileable texture, top-down orthographic view straight down onto the floor of a Taiwanese arcade walkway (qilou, the covered sidewalk in front of shops in Taiwan).
-Square unglazed ceramic floor tiles, each about 30 cm, in a regular grid of exactly 4 by 4 tiles that fills the whole image, with grout lines running exactly along the image edges.
-Tile colour is a warm light beige with some tiles slightly more terracotta, thin mid grey cement grout lines, light wear, a few faint dirt stains and scuffs.
-Even flat diffuse lighting, no shadows, no perspective.
-Realistic but slightly simplified and clean, suitable as a texture for a low-poly 3D game.
-No objects, no text, no letters, no numbers, no logos, no watermark.
-The left edge must continue seamlessly into the right edge and the top edge into the bottom edge, so the image tiles without visible seams. Square image.
