@@ -296,7 +296,7 @@ fn spawn_level_select(
         ))
         .with_children(|p| {
             p.spawn(line(&font, sl::TITLE_TEXT, sl::TITLE_SIZE, Color::WHITE));
-            // 兩欄：先排滿左欄再排右欄（1–5 在左、6–9 在右），9 關以上也放得進 720 高的畫面。
+            // 兩欄：先排滿左欄再排右欄（目前 10 關：1–5 在左、6–10 在右），9 關以上也放得進 720 高的畫面。
             p.spawn(Node {
                 display: Display::Grid,
                 grid_template_columns: RepeatedGridTrack::flex(sl::COLUMNS as u16, 1.0),
@@ -364,7 +364,7 @@ pub mod select_layout {
     /// 至少是 720 × 4/3 = 960 像素；更窄的視窗文字會折得更多，不保證放得下。
     pub const NARROWEST_ASPECT: f32 = 4.0 / 3.0;
     /// 觸控啟用時外框右邊 padding（畫面寬的比例）：讓出觸控按鈕直排（左緣在 touch::COLUMN_LEFT）再多 2%，
-    /// 第 6–9 關那一欄才不會被按鈕蓋住。
+    /// 右邊那一欄（目前第 6–10 關）才不會被按鈕蓋住。
     pub const TOUCH_RESERVED: f32 = 1.0 - crate::touch::COLUMN_LEFT + 0.02;
 
     /// n 關排成 COLUMNS 欄時，每欄幾列。

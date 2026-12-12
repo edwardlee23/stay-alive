@@ -28,7 +28,8 @@ impl Rng {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 
-    /// [a, b) 的 f32。
+    /// [a, b] 的 f32：next_f32 是 [0, 1)，但乘上 (b - a) 再加 a 的浮點捨入可能剛好得到 b
+    /// （例如 6 + 6·(1 - 2^-24) 算出 12）。
     pub fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.next_f32()
     }
