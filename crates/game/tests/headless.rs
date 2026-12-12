@@ -334,9 +334,47 @@ fn death_enter_retries_same_level() {
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Digit1);
     die(&mut app);
+    wait_death_screen(&mut app);
     press(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(current_level(&app), 0);
+}
+
+/// 倒下期間（死亡畫面的新聞、數據、提示出現前）按 Enter、Esc 都不離開死亡畫面；出現後才接受。
+fn assert_dead_keys_wait_for_fall(app: &mut App) {
+    press(app, KeyCode::Enter);
+    assert_eq!(state(app), AppState::Dead, "倒下中按 Enter 不能跳走");
+    press(app, KeyCode::Escape);
+    assert_eq!(state(app), AppState::Dead, "倒下中按 Esc 不能跳走");
+    wait_death_screen(app);
+    press(app, KeyCode::Enter);
+    assert_eq!(state(app), AppState::Playing);
+}
+
+#[test]
+fn levels_death_keys_wait_for_fall() {
+    let mut app = story_app();
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Digit1);
+    die_under_car(&mut app);
+    assert_dead_keys_wait_for_fall(&mut app);
+}
+
+#[test]
+fn endless_death_keys_wait_for_fall() {
+    let mut app = endless_app();
+    press(&mut app, KeyCode::KeyE);
+    assert!(matches!(mode(&app), GameMode::Endless(_)));
+    die_under_car(&mut app);
+    assert_dead_keys_wait_for_fall(&mut app);
+}
+
+#[test]
+fn story_death_keys_wait_for_fall() {
+    let mut app = story_app();
+    start_chapter(&mut app, 0);
+    die_under_car(&mut app);
+    assert_dead_keys_wait_for_fall(&mut app);
 }
 
 #[test]
@@ -1181,6 +1219,7 @@ fn e_held_from_death_screen_does_not_start_endless() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .clear();
+    wait_death_screen(&mut app);
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     app.world_mut()
@@ -1483,6 +1522,7 @@ fn story_esc_returns_to_levels_mode() {
     let mut app = story_app();
     start_chapter(&mut app, 2);
     die_under_car(&mut app);
+    wait_death_screen(&mut app);
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(mode(&app), GameMode::Levels);
@@ -1531,6 +1571,7 @@ fn t_held_from_death_screen_does_not_open_story() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .clear();
+    wait_death_screen(&mut app);
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     app.world_mut()
@@ -1986,6 +2027,7 @@ fn title_after_death_shows_first_level() {
     press(&mut app, KeyCode::Digit5);
     assert_eq!(level_id(&app), "05-no-signal");
     die_under_car(&mut app);
+    wait_death_screen(&mut app);
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(level_id(&app), load_level_at(0).unwrap().id);
@@ -2843,6 +2885,7 @@ fn wheelchair_hands_hidden_when_dead_and_on_title() {
         "死亡畫面仍是輪椅的世界"
     );
     assert_eq!(hands(&mut app).0, Visibility::Hidden, "死亡畫面");
+    wait_death_screen(&mut app);
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(hands(&mut app).0, Visibility::Hidden, "回到標題");
@@ -3124,6 +3167,24 @@ fn die_by_car(app: &mut App) {
     assert_eq!(state(app), AppState::Dead);
 }
 
+/// 倒下期間點觸控的「再試一次」「回標題」也不離開死亡畫面。
+#[test]
+fn touch_death_buttons_wait_for_fall() {
+    let mut app = touch_app();
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Digit1);
+    die_by_car(&mut app);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Dead);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(state(&app), AppState::Dead);
+    for _ in 0..60 {
+        app.update();
+    }
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(state(&app), AppState::Playing);
+}
+
 #[test]
 fn touch_menu_buttons_cover_every_screen() {
     let mut app = touch_app();
@@ -3148,9 +3209,11 @@ fn touch_menu_buttons_cover_every_screen() {
     tap(&mut app, KeyCode::Enter);
     tap(&mut app, KeyCode::Digit1);
     die_by_car(&mut app);
+    wait_death_screen(&mut app);
     tap(&mut app, KeyCode::Enter);
     assert_eq!(state(&app), AppState::Playing);
     die_by_car(&mut app);
+    wait_death_screen(&mut app);
     tap(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     // 劇情：選章、開場、開始。
