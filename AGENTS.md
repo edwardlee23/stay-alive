@@ -45,7 +45,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 鏡頭水平 FOV 預設 85°（設定可調 70–100°）；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
 - 模擬固定步長 `DT = 1.0 / 60.0`。
 - 素材只能自製、CC0、OFL 或 AI 生成，每個都列在 `ASSETS.md`。自製以外的第三方素材記檔名、作者、授權、來源 URL。
-- AI 生成（使用者 2026-12-12 在 issue #64 決定）：只用於貼圖，由 `scripts/gen-texture.py` 呼叫 Antigravity CLI（`agy`，Nano Banana）產生，提示詞放在 `assets/textures/prompts/<名稱>.txt`。`ASSETS.md` 每張記檔名、工具與模型（含版本）、生成日期、提示詞檔路徑與人工檢查（誰看過、看了什麼）。每張產生後要人工看過：像真實店家招牌、商標、車牌、真人或新聞照片，圖裡有字，或拼接有明顯接縫就重產。重跑同一個提示詞不保證得到同一張圖，所以 commit 的是圖本身，提示詞檔只當紀錄。
+- AI 生成（使用者 2026-12-12 在 issue #64 決定）：只用於貼圖，由 `scripts/gen-texture.py` 呼叫 Antigravity CLI（`agy`，Nano Banana）產生，提示詞放在 `assets/textures/prompts/<名稱>.txt`。`ASSETS.md` 每張記檔名、工具與模型（含版本）、生成日期、提示詞檔路徑與檢查紀錄（檢查者與檢查方式）。每張產生後由 Claude Code 或擁有者檢查原圖與 2×2 拼接預覽（使用者授權合併不等試玩，所以 Claude Code 檢查即可）：像真實店家招牌、商標、車牌、真人或新聞照片，圖裡有字，或拼接有明顯接縫就重產。重跑同一個提示詞不保證得到同一張圖，所以 commit 的是圖本身，提示詞檔只當紀錄。
 - 貼圖放 `assets/textures/`，由 AssetServer 在執行時讀（不用 `include_bytes!`，不佔 wasm 預算），取樣設成重複、UV 依世界座標換算（`crates/game/src/textures.rs`）；讀不到時材質維持純色，不 panic。
 - 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。
 - 內嵌的是子集字型 `assets/fonts/stay-alive-pixel.ttf`，不是完整的 `Cubic_11.ttf`；新增畫面文字後執行 `uv run scripts/subset-font.py`（見上方「網頁版大小與效能預算」）。

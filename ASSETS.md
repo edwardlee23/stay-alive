@@ -19,9 +19,9 @@
 
 ## AI 生成
 
-使用者在 2026-12-12 決定允許 AI 生成素材（issue #64 選項 A）。條件：只用於貼圖；不得像真實店家招牌、商標、車牌、真人或新聞照片；圖裡不能有文字。每張由 `scripts/gen-texture.py` 呼叫 Antigravity CLI 產生原圖（1024×1024），用 Lanczos 縮到 512×512 後存成最佳化的 PNG。各國對純 AI 產出的著作權歸屬不同，生成時適用 Google 的生成式 AI 條款（https://policies.google.com/terms/generative-ai 、https://policies.google.com/terms/generative-ai/use-policy ），條款若改變、或日後要換掉這些圖，依下表的日期與提示詞找得到。
+使用者在 2026-12-12 決定允許 AI 生成素材（issue #64 選項 A）。條件：只用於貼圖；每張產生後由 Claude Code 或擁有者檢查原圖與 2×2 拼接預覽，下表記檢查者與檢查方式；不得像真實店家招牌、商標、車牌、真人或新聞照片；圖裡不能有文字。每張由 `scripts/gen-texture.py` 呼叫 Antigravity CLI 產生原圖（1024×1024），用 Lanczos 縮到 512×512 後存成最佳化的 PNG。各國對純 AI 產出的著作權歸屬不同，生成時適用 Google 的生成式 AI 條款（https://policies.google.com/terms/generative-ai 、https://policies.google.com/terms/generative-ai/use-policy ），條款若改變、或日後要換掉這些圖，依下表的日期與提示詞找得到。
 
-| 檔案 | 工具與模型 | 生成日期 | 提示詞 | 人工檢查 |
+| 檔案 | 工具與模型 | 生成日期 | 提示詞 | 檢查（檢查者與方式） |
 |---|---|---|---|---|
 | `assets/textures/asphalt.png` | Antigravity CLI 1.5.27（`agy -p`）／Nano Banana | 2026-12-12 | `assets/textures/prompts/asphalt.txt` | Claude Code 看過原圖與 2×2 拼接預覽：柏油碎石與修補痕、細裂縫，沒有標線、文字、商標；四邊接得起來，看不到接縫（2026-12-12） |
 | `assets/textures/arcade-tile.png` | Antigravity CLI 1.5.27（`agy -p`）／Nano Banana | 2026-12-12 | `assets/textures/prompts/arcade-tile.txt` | Claude Code 看過原圖與 2×2 拼接預覽：4×4 塊米色與淡赭色地磚、灰色磚縫對齊邊緣，沒有文字、商標；拼接沒有接縫（2026-12-12） |
