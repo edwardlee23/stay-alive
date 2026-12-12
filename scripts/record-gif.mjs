@@ -1,6 +1,6 @@
 // 錄 README 的遊玩 GIF（docs/media/gameplay.gif）：用 Playwright 開網頁版（main），
 // 標題 → 選關 → 第 7 關「違停擋視線」→ 轉頭看違停的廂型車 → 走出去、邊走邊轉頭看來車 → 被撞 → 死亡畫面，
-// 再用 ffmpeg 剪成約 12 秒、寬 720 px、12 fps 的 GIF（palettegen／paletteuse 兩段式）。
+// 再用 ffmpeg 剪成約 13 秒、寬 600 px、10 fps 的 GIF（palettegen／paletteuse 兩段式）。
 //
 // 需要 Node.js、ffmpeg，以及在某個暫存資料夾裝好的 Playwright：
 //   cd <暫存資料夾> && npm install playwright && npx playwright install chromium
@@ -21,8 +21,9 @@ const { chromium } = require('playwright');
 
 const URL = process.env.STAY_ALIVE_URL ?? 'https://edwardlee23.github.io/stay-alive/';
 const OUT = resolve(process.argv[2] ?? 'gameplay.gif');
-const WIDTH = 720;
-const FPS = 12;
+// 第一批貼圖（#83）讓畫面細節變多，720 px、12 fps 會超過 5 MiB，所以降到 600 px、10 fps。
+const WIDTH = 600;
+const FPS = 10;
 const RETRIES = 4;
 const MAX_BYTES = 5 * 1024 * 1024;
 // 開局後等多久才起步（毫秒）。等太久或太短都可能剛好沒有車。
@@ -77,7 +78,8 @@ async function record(dir) {
     const mark = (name) => (marks[name] = (Date.now() - t0) / 1000);
 
     await page.goto(URL);
-    await page.waitForFunction(() => document.querySelector('canvas'), null, { timeout: 60000 });
+    // wasm 約 25 MB，網路或電腦慢時 60 秒不一定載得完。
+    await page.waitForFunction(() => document.querySelector('canvas'), null, { timeout: 120000 });
     // 等 wasm 與模型載完、標題畫面的車流跑起來。
     await sleep(9000);
     await page.mouse.move(640, 360);
@@ -166,7 +168,12 @@ for (let attempt = 1; attempt <= RETRIES && code === null; attempt++) {
   } catch (e) {
     console.error(`第 ${attempt} 次失敗：${e.message}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // 逾時失敗時錄影檔可能還被瀏覽器佔著（Windows 上 EPERM），刪不掉就留著，不中斷重試。
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    } catch (e) {
+      console.error(`暫存資料夾刪不掉，留在 ${dir}：${e.code ?? e.message}`);
+    }
   }
 }
 if (code === null) {
