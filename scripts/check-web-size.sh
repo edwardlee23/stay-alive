@@ -11,6 +11,13 @@ wasm="$dist/stay_alive_bg.wasm"
 budget=${WASM_BUDGET_BYTES:-26000000}
 gzip_budget=${WASM_GZIP_BUDGET_BYTES:-8250000}
 
+for b in "$budget" "$gzip_budget"; do
+  if ! [[ $b =~ ^[0-9]+$ ]]; then
+    echo "預算「$b」必須是非負整數（bytes，不能有底線、小數或科學記號）" >&2
+    exit 1
+  fi
+done
+
 if [ ! -f "$wasm" ]; then
   echo "找不到 $wasm：先執行 bash scripts/build-web.sh" >&2
   exit 1

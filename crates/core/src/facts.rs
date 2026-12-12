@@ -173,6 +173,9 @@ fn validate(book: &FactBook) -> Result<(), FactError> {
         if blank(&d.tip) {
             return invalid(format!("死因 {:?} 的安全提示不能空白", d.kind));
         }
+        if d.fact_ids.is_empty() {
+            return invalid(format!("死因 {:?} 的真實統計不能是空的", d.kind));
+        }
         if let Some(id) = d.fact_ids.iter().find(|id| book.fact(id).is_none()) {
             return invalid(format!("死因 {:?} 引用了不存在的數據「{id}」", d.kind));
         }
@@ -368,11 +371,12 @@ verified_on = "2026-12-09"
     }
 
     #[test]
-    fn rejects_empty_headlines_tip_and_driver_lines() {
+    fn rejects_empty_headlines_tip_driver_lines_and_fact_ids() {
         let base = text("https://example.org/", "2026-12-09", "a", LINES);
         let cases = [
             base.replace(r#"headlines = ["標題"]"#, "headlines = []"),
             base.replace(r#"tip = "提示""#, r#"tip = "  ""#),
+            base.replace(r#"fact_ids = ["a"]"#, "fact_ids = []"),
             text("https://example.org/", "2026-12-09", "a", "[]"),
         ];
         for t in cases {

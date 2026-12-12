@@ -609,7 +609,20 @@ mod tests {
         assert_eq!(b[0].key, KeyCode::Escape);
         let mut c = ctx(AppState::Playing);
         c.phone_up = true;
-        assert!(buttons_for(&c).iter().any(|b| b.key == KeyCode::KeyF));
+        let up = buttons_for(&c);
+        assert!(up.iter().any(|b| b.key == KeyCode::KeyF));
+        // 每個按鈕都整個落在畫面四邊 15% 的帶狀範圍內，不蓋住中間的搖桿與轉頭區。
+        const EDGE: f32 = 0.15;
+        for x in &up {
+            let r = x.rect;
+            assert!(
+                r.max.y <= EDGE
+                    || r.min.y >= 1.0 - EDGE
+                    || r.max.x <= EDGE
+                    || r.min.x >= 1.0 - EDGE,
+                "{x:?} 不在畫面邊緣"
+            );
+        }
     }
 
     #[test]

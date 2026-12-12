@@ -1020,10 +1020,7 @@ mod tests {
         let islands: Vec<&Rect> = lv.sidewalks.iter().filter(|s| lv.is_island(s)).collect();
         assert_eq!(islands.len(), 1);
         assert_eq!((islands[0].min.x, islands[0].max.x), (28.0, 30.0));
-        for text in [
-            LEVEL1_RON, LEVEL2_RON, LEVEL3_RON, LEVEL5_RON, LEVEL6_RON, LEVEL7_RON, LEVEL8_RON,
-            LEVEL9_RON,
-        ] {
+        for text in LEVELS.iter().filter(|t| **t != LEVEL4_RON) {
             let lv = load_level(text).unwrap();
             assert!(!lv.sidewalks.iter().any(|s| lv.is_island(s)), "{}", lv.id);
         }

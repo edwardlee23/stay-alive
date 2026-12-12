@@ -20,8 +20,10 @@ fn level5() -> LevelDef {
 
 #[test]
 fn level5_matches_include_str_path() {
-    let text = include_str!("../../../assets/levels/05-no-signal.ron");
-    assert!(load_level(text).is_ok());
+    assert_eq!(
+        LEVEL5_RON,
+        include_str!("../../../assets/levels/05-no-signal.ron")
+    );
 }
 
 #[test]

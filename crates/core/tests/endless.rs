@@ -89,6 +89,7 @@ fn careless(lv: &LevelDef) -> (Box<dyn Fn() -> Policy>, f32) {
 
 #[test]
 fn capped_difficulty_is_harder() {
+    let (mut sum_day1, mut sum_hard) = (0, 0);
     for i in 0..level_count() {
         let base = level_on_day(i, 1);
         let capped = level_on_day(i, CAPPED_DAY);
@@ -106,5 +107,12 @@ fn capped_difficulty_is_harder() {
             "{}：封頂難度的死亡 {hard} 局少於第 1 天的 {day1} 局",
             base.id
         );
+        sum_day1 += day1;
+        sum_hard += hard;
     }
+    // 個別關卡可能剛好持平，但全部關卡加總一定要更容易死，否則難度根本沒調。
+    assert!(
+        sum_hard > sum_day1,
+        "全部關卡加總：封頂難度的死亡 {sum_hard} 局沒有多於第 1 天的 {sum_day1} 局"
+    );
 }
