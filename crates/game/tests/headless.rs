@@ -624,7 +624,7 @@ fn level_select_fits_screen() {
 }
 
 /// 觸控啟用時，選關畫面右側讓出觸控按鈕直排的寬度：外框右邊 padding 是畫面寬的 TOUCH_RESERVED，
-/// 每顆觸控按鈕都在那一段裡，不蓋到第 6–9 關的文字；觸控關掉時恢復一般 padding。
+/// 每顆觸控按鈕都在那一段裡，不蓋到右邊那一欄（目前第 6–10 關）的文字；觸控關掉時恢復一般 padding。
 #[test]
 fn level_select_leaves_room_for_touch_buttons() {
     use stay_alive::select_layout as sl;

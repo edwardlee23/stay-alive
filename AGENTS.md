@@ -103,7 +103,7 @@ crates/core/tests/level10.rs    第 10 關（夜間無照明）整合測試
 crates/core/tests/levels.rs     關卡清單：全部能載入、id 遞增、每個死因都有文案
 crates/core/tests/score.rs      安全評分：每關全知機器人過關都拿滿分、不看號誌直走會扣分
 crates/core/tests/endless.rs    無盡生存封頂難度：每關全知機器人仍過得去、粗心玩法比第 1 天更容易死
-crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩、家長與輪椅使用者的粗心玩法比成年人容易死
+crates/core/tests/story.rs      劇情每章每段照角色的全知機器人過得去、長輩、家長與輪椅使用者的粗心玩法不比成年人安全太多（每段死亡至少成年人的九成）
 crates/game/Cargo.toml          stay-alive（bin）
 crates/game/src/lib.rs          GamePlugin、介面文字、內嵌字型
 crates/game/src/main.rs         App 組裝、debug 建置的情境環境變數
@@ -170,4 +170,6 @@ web/index.html                  wasm 載入頁（viewport 禁止縮放、觸控�
 - 第 3 階段完成：PR #36（存檔與解鎖）、#37（無盡生存 core）、#39（無盡生存遊玩）已合併。
 - 第 4 階段完成：PR #41（劇情模式 core）、#42（劇情模式遊玩：選章、開場、段落推進、手機畫面）已合併。
 - 第 5 階段完成：PR #44（設定選單與標題畫面）、#45（程式合成音效）、#46（自製機車、公車與台灣街景裝飾）已合併。
-- 關卡追加：第 7–9 關（違停擋視線、路口無人行道、倒車出停車格，#50）；第 10 關夜間無照明（#51，設計見 `docs/superpowers/specs/2026-12-11-night-level-design.md`）。
+- 關卡追加：PR #60（第 7–9 關：違停擋視線、路口無人行道、倒車出停車格）、#61（第 10 關夜間無照明，設計見 `docs/superpowers/specs/2026-12-11-night-level-design.md`）已合併。
+- 功能追加：PR #56（網頁版手機與平板的觸控操作）、#57（劇情模式輪椅使用者章節：高低差與斜坡）、#58（關卡模式安全評分與每關最佳紀錄）、#59（網頁版字型子集化與 wasm 大小預算）、#62（README 遊玩 GIF）、#83（AI 生成的台灣街景貼圖與素材規則）已合併。
+- v0.6.0 已發佈（PR #63 版號改成 0.6.0）。
