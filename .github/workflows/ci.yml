@@ -42,6 +42,9 @@ jobs:
       - run: cargo check -p stay-alive --target wasm32-unknown-unknown
       # 大小預算腳本本身的測試：用假 wasm，不必建網頁版，每次都跑。
       - run: bash scripts/check-web-size-test.sh
+      # 貼圖大小預算：assets/textures/ 總大小（不用建置，每次都跑）。預算見 AGENTS.md。
+      - name: 檢查貼圖大小預算
+        run: bash scripts/check-texture-size.sh
       # 授權允許清單：PR 改到 Cargo.lock、Cargo.toml、crates/*/Cargo.toml、about.toml 或 about.hbs
       # 才跑（Cargo.toml 改 features 或本專案 crate 的 license 時 Cargo.lock 不一定變），與 release.yml 同一個
       # cargo-about 指令，兩個發佈平台各一次、輸出丟掉。Dependabot 的 PR 只等這個 job 就自動合併，

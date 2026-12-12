@@ -4,6 +4,7 @@ use crate::camera::{ground_to_world, yaw_to_rotation};
 use crate::levels::{LevelScoped, LoadedLevel};
 use crate::props::{self, Decor, PropAssets, decor, prop_parts};
 use crate::sim_plugin::SimWorld;
+use crate::textures::{self, SceneMaterials, Tex, world_uvs};
 use bevy::light::light_consts::lux;
 use bevy::prelude::*;
 use stay_alive_core::geom::{Rect, V2};
@@ -160,6 +161,7 @@ fn median_lines(island: &Rect, size: V2) -> Vec<Rect> {
 /// 關卡場景：開始時與換關時（LoadedLevel 改變）依目前關卡產生。舊的實體由開新一局時移除。
 pub(crate) fn level_plugin(app: &mut App) {
     props::init(app);
+    textures::plugin(app);
     app.add_systems(
         Update,
         (spawn_world, spawn_signals).run_if(resource_changed::<LoadedLevel>),
@@ -185,6 +187,7 @@ fn spawn_world(
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<AssetServer>,
     shared: Res<PropAssets>,
+    scene_mats: Res<SceneMaterials>,
     world: Res<SimWorld>,
 ) {
     let lv: &LevelDef = world.0.level();
@@ -216,12 +219,13 @@ fn spawn_world(
             ..default()
         })
     };
-    let road = mat(srgb_hex(0x3a3a3a));
-    let sidewalk = mat(srgb_hex(0xb8a68a));
+    // 路面、人行道、牆面與騎樓柱用共用材質：讀到 AI 生成的貼圖後換成貼圖，讀不到時維持純色。
+    let road = scene_mats.material(Tex::Asphalt);
+    let sidewalk = scene_mats.material(Tex::ArcadeTile);
+    let wall = scene_mats.material(Tex::WallTile);
+    let pillar = wall.clone();
     let stripe = mat(Color::srgb(0.93, 0.93, 0.93));
-    let wall = mat(srgb_hex(0x8c8478));
     let ceiling = mat(srgb_hex(0xd8d2c4));
-    let pillar = mat(srgb_hex(0xa89c8a));
     let island = mat(srgb_hex(0x8f8f8f));
 
     if let Some(night) = night {
@@ -298,11 +302,16 @@ fn spawn_world(
         max: lv.size + V2::new(EXTEND, EXTEND),
     };
     let size = ground.max - ground.min;
+    let at = ground_to_world(ground.center(), 0.0);
     commands.spawn((
         LevelScoped,
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))),
+        Mesh3d(meshes.add(world_uvs(
+            Plane3d::default().mesh().size(size.x, size.y).into(),
+            at,
+            Tex::Asphalt.tile(),
+        ))),
         MeshMaterial3d(road),
-        Transform::from_translation(ground_to_world(ground.center(), 0.0)),
+        Transform::from_translation(at),
     ));
 
     let sidewalks: Vec<Rect> = lv
@@ -318,7 +327,8 @@ fn spawn_world(
         } else {
             sidewalk.clone()
         };
-        commands.spawn((LevelScoped, Mesh3d(meshes.add(shape)), MeshMaterial3d(m), t));
+        let mesh = world_uvs(shape.into(), t.translation, Tex::ArcadeTile.tile());
+        commands.spawn((LevelScoped, Mesh3d(meshes.add(mesh)), MeshMaterial3d(m), t));
     }
 
     // 路緣石（高低差）：比人行道高出一點的灰色石條，看得出哪裡沒有斜坡；沒畫到的路緣是斜坡。
@@ -395,7 +405,7 @@ fn spawn_world(
         let (shape, t) = rect_box(&b.expand(-0.3), 0.0, 9.0);
         commands.spawn((
             LevelScoped,
-            Mesh3d(meshes.add(shape)),
+            Mesh3d(meshes.add(world_uvs(shape.into(), t.translation, Tex::WallTile.tile()))),
             MeshMaterial3d(wall.clone()),
             t,
         ));
@@ -422,7 +432,11 @@ fn spawn_world(
     }
 
     // 騎樓：建築臨人行道的一側，柱子在路緣那一側，斑馬線前後不放柱子。
-    let column = meshes.add(Cuboid::new(PILLAR, ARCADE_HEIGHT, PILLAR));
+    let column = meshes.add(world_uvs(
+        Cuboid::new(PILLAR, ARCADE_HEIGHT, PILLAR).into(),
+        Vec3::ZERO,
+        Tex::WallTile.tile(),
+    ));
     for (strip, pillars) in lv.arcades() {
         let (shape, t) = rect_box(&strip, ARCADE_HEIGHT, ARCADE_HEIGHT + 0.3);
         commands.spawn((

@@ -187,26 +187,54 @@ fn spawn_vehicle(
     });
 }
 
-/// 夜間車燈：車頭兩顆白色頭燈、車尾兩顆紅色尾燈（機車各一顆），都是不受光照的小方塊；
+/// 夜間另外畫的車燈小方塊：（中心、大小、是不是尾燈），區域座標同 spawn_vehicle。
+/// 機車與公車的自製模型本身就有發光的頭燈與尾燈零件，不再疊一組；只有汽車（Kenney 模型）要補。
+fn lamp_cubes(kind: VehicleKind) -> Vec<(Vec3, Vec3, bool)> {
+    if kind != VehicleKind::Car {
+        return Vec::new();
+    }
+    let half = kind.half_extents();
+    let (xs, y): (&[f32], f32) = (&[-(half.y - 0.3), half.y - 0.3], 0.7);
+    xs.iter()
+        .flat_map(|&x| {
+            [
+                (
+                    Vec3::new(x, y, -(half.x + 0.02)),
+                    Vec3::new(0.25, 0.12, 0.04),
+                    false,
+                ),
+                (
+                    Vec3::new(x, y + 0.1, half.x + 0.02),
+                    Vec3::new(0.2, 0.1, 0.04),
+                    true,
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// 照亮前方路面的聚光燈位置（區域座標）：自製模型放在模型車頭前、頭燈零件的高度，汽車放在車身前。
+fn headlight_spot(kind: VehicleKind) -> Vec3 {
+    let parts = vehicle_parts(kind, 0);
+    match parts.iter().find(|p| p.mat == props::Mat::Headlight) {
+        Some(lamp) => {
+            let (lo, _) = props::bounds(&parts);
+            Vec3::new(0.0, lamp.t.translation.y, lo.z - 0.1)
+        }
+        None => Vec3::new(0.0, 0.7, -(kind.half_extents().x + 0.1)),
+    }
+}
+
+/// 夜間車燈：汽車補上車頭兩顆白色頭燈、車尾兩顆紅色尾燈，都是不受光照的小方塊（機車與公車用模型自己的燈）；
 /// 另有一個照亮前方路面的聚光燈（Headlight），lit 為 false 時先隱藏。
 fn spawn_lamps(root: &mut EntityCommands, a: &VehicleAssets, kind: VehicleKind, lit: bool) {
-    let half = kind.half_extents();
-    let (xs, y): (&[f32], f32) = match kind {
-        VehicleKind::Scooter => (&[0.0], 0.9),
-        _ => (&[-(half.y - 0.3), half.y - 0.3], 0.7),
-    };
     root.with_children(|p| {
-        for &x in xs {
+        for (c, size, tail) in lamp_cubes(kind) {
+            let mat = if tail { &a.tail_mat } else { &a.eye_mat };
             p.spawn((
                 Mesh3d(a.light.clone()),
-                MeshMaterial3d(a.eye_mat.clone()),
-                Transform::from_xyz(x, y, -(half.x + 0.02)).with_scale(Vec3::new(0.25, 0.12, 0.04)),
-            ));
-            p.spawn((
-                Mesh3d(a.light.clone()),
-                MeshMaterial3d(a.tail_mat.clone()),
-                Transform::from_xyz(x, y + 0.1, half.x + 0.02)
-                    .with_scale(Vec3::new(0.2, 0.1, 0.04)),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_translation(c).with_scale(size),
             ));
         }
         p.spawn((
@@ -220,7 +248,7 @@ fn spawn_lamps(root: &mut EntityCommands, a: &VehicleAssets, kind: VehicleKind, 
                 shadow_maps_enabled: false,
                 ..default()
             },
-            Transform::from_xyz(0.0, y, -(half.x + 0.1))
+            Transform::from_translation(headlight_spot(kind))
                 .looking_to(Vec3::new(0.0, -0.12, -1.0), Vec3::Y),
             if lit {
                 Visibility::Inherited
@@ -330,6 +358,58 @@ fn sync_vehicles(
                 v.kind,
                 pose(i),
                 lamps,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::props::Mat;
+
+    const KINDS: [VehicleKind; 3] = [VehicleKind::Car, VehicleKind::Scooter, VehicleKind::Bus];
+
+    /// 夜間車燈貼在模型上：自製模型（機車、公車）本身有頭燈與尾燈零件就不再疊一組；
+    /// 汽車（Kenney 模型拉成 core 車身長）的燈塊不超出車身前後；聚光燈在車頭前不遠（#72）。
+    #[test]
+    fn night_lamps_sit_on_model() {
+        for kind in KINDS {
+            let half = kind.half_extents();
+            let parts = vehicle_parts(kind, 0);
+            let (lo, hi) = if parts.is_empty() {
+                (
+                    Vec3::new(-half.y, 0.0, -half.x),
+                    Vec3::new(half.y, 2.0, half.x),
+                )
+            } else {
+                props::bounds(&parts)
+            };
+            let has = |m: Mat| parts.iter().any(|p| p.mat == m);
+            let cubes = lamp_cubes(kind);
+            if has(Mat::Headlight) && has(Mat::Taillight) {
+                assert!(
+                    cubes.is_empty(),
+                    "{kind:?} 模型已有車燈，又疊了 {} 塊",
+                    cubes.len()
+                );
+            }
+            for (c, size, _) in &cubes {
+                let (z0, z1) = (c.z - size.z / 2.0, c.z + size.z / 2.0);
+                assert!(
+                    z0 >= lo.z - 0.05 && z1 <= hi.z + 0.05 && c.y <= hi.y,
+                    "{kind:?} model z {}..{}, lamp off model (z0,z1,y): ({z0}, {z1}, {})",
+                    lo.z,
+                    hi.z,
+                    c.y
+                );
+            }
+            let spot = headlight_spot(kind);
+            assert!(
+                spot.z < lo.z && spot.z > lo.z - 0.2,
+                "{kind:?} 聚光燈 z {} 離車頭 {} 太遠",
+                spot.z,
+                lo.z
             );
         }
     }
