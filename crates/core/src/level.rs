@@ -400,18 +400,39 @@ impl LevelDef {
             .iter()
             .flat_map(|cw| {
                 let d = cw.max - cw.min;
+                // 每端先試預設那一側；那裡沒有人行道（例如人行道比斑馬線窄）就換斑馬線另一側（#73）。
                 let ends = if d.x >= d.y {
                     [
-                        V2::new(cw.min.x - 0.6, cw.min.y - 0.4),
-                        V2::new(cw.max.x + 0.6, cw.max.y + 0.4),
+                        [
+                            V2::new(cw.min.x - 0.6, cw.min.y - 0.4),
+                            V2::new(cw.max.x + 0.6, cw.min.y - 0.4),
+                        ],
+                        [
+                            V2::new(cw.max.x + 0.6, cw.max.y + 0.4),
+                            V2::new(cw.min.x - 0.6, cw.max.y + 0.4),
+                        ],
                     ]
                 } else {
                     [
-                        V2::new(cw.max.x + 0.4, cw.min.y - 0.6),
-                        V2::new(cw.min.x - 0.4, cw.max.y + 0.6),
+                        [
+                            V2::new(cw.max.x + 0.4, cw.min.y - 0.6),
+                            V2::new(cw.min.x - 0.4, cw.min.y - 0.6),
+                        ],
+                        [
+                            V2::new(cw.min.x - 0.4, cw.max.y + 0.6),
+                            V2::new(cw.max.x + 0.4, cw.max.y + 0.6),
+                        ],
                     ]
                 };
-                ends.map(|p| (p, facing_across(cw, p)))
+                ends.map(|[a, b]| {
+                    let on_sidewalk = |p: V2| lv.sidewalks.iter().any(|s| s.contains(p));
+                    let p = if !on_sidewalk(a) && on_sidewalk(b) {
+                        b
+                    } else {
+                        a
+                    };
+                    (p, facing_across(cw, p))
+                })
             })
             .collect()
     }
@@ -1070,6 +1091,21 @@ mod tests {
             }
         }
         assert!(pillars > 0 && poles > 0, "柱子 {pillars}、號誌桿 {poles}");
+    }
+
+    /// 號誌桿立在人行道上（畫面上桿底放在人行道高度）：每關每支號誌桿都落在某塊 sidewalks 裡（#73）。
+    #[test]
+    fn signal_posts_stand_on_sidewalks() {
+        let mut off = Vec::new();
+        for text in LEVELS {
+            let lv = load_level(text).unwrap();
+            for (p, _) in lv.signal_posts() {
+                if !lv.sidewalks.iter().any(|s| s.contains(p)) {
+                    off.push((lv.id.clone(), p));
+                }
+            }
+        }
+        assert!(off.is_empty(), "號誌桿不在人行道上：{off:?}");
     }
 
     #[test]
