@@ -23,8 +23,10 @@ fn level4() -> LevelDef {
 
 #[test]
 fn level4_matches_include_str_path() {
-    let text = include_str!("../../../assets/levels/04-short-green.ron");
-    assert!(load_level(text).is_ok());
+    assert_eq!(
+        LEVEL4_RON,
+        include_str!("../../../assets/levels/04-short-green.ron")
+    );
 }
 
 #[test]

@@ -40,6 +40,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo check -p stay-alive --target wasm32-unknown-unknown
+      # 大小預算腳本本身的測試：用假 wasm，不必建網頁版，每次都跑。
+      - run: bash scripts/check-web-size-test.sh
       # 貼圖大小預算：assets/textures/ 總大小（不用建置，每次都跑）。預算見 AGENTS.md。
       - name: 檢查貼圖大小預算
         run: bash scripts/check-texture-size.sh

@@ -11,7 +11,7 @@ cargo test --workspace
 cargo check -p stay-alive --target wasm32-unknown-unknown
 ```
 
-**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑這四個；PR 改到依賴或授權設定時另加授權清單檢查（見下方「合併、發佈與依賴更新」），改到依賴、Rust 版本或網頁建置腳本時另加網頁版大小預算檢查（見下方「網頁版大小與效能預算」）。
+**完整本機檢查**＝上面四個指令依序跑，全部通過才算過。CI 的 `check` job 跑這四個，另外每次跑 `bash scripts/check-web-size-test.sh`（用假 wasm 測大小預算腳本，不用建置；本機改到 `scripts/check-web-size.sh` 時也要跑它）；PR 改到依賴或授權設定時另加授權清單檢查（見下方「合併、發佈與依賴更新」），改到依賴、Rust 版本或網頁建置腳本時另加網頁版大小預算檢查（見下方「網頁版大小與效能預算」）。
 
 Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；升級 Rust 用獨立的 PR。
 
@@ -130,6 +130,7 @@ crates/game/tests/font.rs       字型測試：遊戲會顯示的字都要在子
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 scripts/check-web-size.sh       網頁版 wasm 大小（原始與 gzip）預算檢查，pages.yml 建置後與 ci.yml 的 check job（改到依賴、Rust 版本或網頁建置腳本時）執行
+scripts/check-web-size-test.sh  check-web-size.sh 的自我測試（假 wasm；預算不合法或超標要失敗），ci.yml 的 check job 每次都跑
 scripts/check-texture-size.sh   assets/textures/ 總大小預算檢查（2,000,000 bytes），ci.yml 的 check job 每次執行
 scripts/gen-texture.py          用 agy（Nano Banana）依提示詞產生貼圖，縮小、壓縮後放進 assets/textures/（uv run，Pillow）
 scripts/subset-font.py          產生字集 charset.txt 與子集字型 stay-alive-pixel.ttf（uv run，fonttools）

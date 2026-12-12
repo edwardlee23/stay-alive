@@ -11,6 +11,14 @@ wasm="$dist/stay_alive_bg.wasm"
 budget=${WASM_BUDGET_BYTES:-26000000}
 gzip_budget=${WASM_GZIP_BUDGET_BYTES:-8250000}
 
+for b in "$budget" "$gzip_budget"; do
+  # 最多 15 位，遠低於 bash 64 位元整數上限；太長的數字 [ -gt ] 會回 2 而被當成沒超標。
+  if ! [[ $b =~ ^[0-9]{1,15}$ ]]; then
+    echo "預算「$b」必須是 15 位以內的非負整數（bytes，不能有底線、小數或科學記號）" >&2
+    exit 1
+  fi
+done
+
 if [ ! -f "$wasm" ]; then
   echo "找不到 $wasm：先執行 bash scripts/build-web.sh" >&2
   exit 1

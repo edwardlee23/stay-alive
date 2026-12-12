@@ -28,8 +28,10 @@ fn level1_loads_and_right_turn_crosses_crosswalk() {
 
 #[test]
 fn level1_matches_include_str_path() {
-    let text = include_str!("../../../assets/levels/01-right-turn.ron");
-    assert!(load_level(text).is_ok());
+    assert_eq!(
+        LEVEL1_RON,
+        include_str!("../../../assets/levels/01-right-turn.ron")
+    );
 }
 
 /// 關卡本身的暖機（warm_up 45 秒）之後再空跑的秒數：補到 t = 60，下一個行人綠燈開始時，
