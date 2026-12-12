@@ -515,6 +515,22 @@ fn digit_matches_level_number() {
     }
 }
 
+/// 小鍵盤的數字鍵與上排數字鍵同義（Numpad0 也是第 10 關）。
+#[test]
+fn numpad_digit_matches_level_number() {
+    for (key, want) in [
+        (KeyCode::Numpad3, "03-arcade"),
+        (KeyCode::Numpad0, "10-night"),
+    ] {
+        let mut app = app();
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, key);
+        assert_eq!(state(&app), AppState::Playing, "{want}");
+        let id = app.world().resource::<SimWorld>().0.level().id.clone();
+        assert_eq!(id, want);
+    }
+}
+
 /// 第 7–9 關加入前已經解鎖無盡生存的舊存檔：讀進來後標題畫面仍顯示無盡生存可玩。
 #[test]
 fn old_unlocked_save_keeps_endless() {
@@ -1309,6 +1325,17 @@ fn title_t_opens_story_select() {
     press(&mut app, KeyCode::Escape);
     assert_eq!(state(&app), AppState::Title);
     assert_eq!(mode(&app), GameMode::Levels);
+}
+
+/// 選章畫面：小鍵盤的數字鍵與上排數字鍵同義。
+#[test]
+fn story_select_accepts_numpad() {
+    let mut app = story_app();
+    press(&mut app, KeyCode::KeyT);
+    assert_eq!(state(&app), AppState::StorySelect);
+    press(&mut app, KeyCode::Numpad2);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    assert_eq!(mode(&app), GameMode::Story { chapter: 1, leg: 0 });
 }
 
 #[test]

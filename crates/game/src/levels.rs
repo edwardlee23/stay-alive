@@ -32,6 +32,29 @@ const DIGITS: [KeyCode; 10] = [
     KeyCode::Digit0,
 ];
 
+/// 小鍵盤的數字鍵，順序同 DIGITS：與上排數字鍵同義。
+const NUMPAD: [KeyCode; 10] = [
+    KeyCode::Numpad1,
+    KeyCode::Numpad2,
+    KeyCode::Numpad3,
+    KeyCode::Numpad4,
+    KeyCode::Numpad5,
+    KeyCode::Numpad6,
+    KeyCode::Numpad7,
+    KeyCode::Numpad8,
+    KeyCode::Numpad9,
+    KeyCode::Numpad0,
+];
+
+/// 這一幀按下的數字鍵（上排或小鍵盤）代表的編號：1–9 是 1–9，0 是 10。
+pub(crate) fn number_pressed(keys: &ButtonInput<KeyCode>) -> Option<u32> {
+    DIGITS
+        .iter()
+        .zip(NUMPAD.iter())
+        .position(|(d, n)| keys.just_pressed(*d) || keys.just_pressed(*n))
+        .map(|i| i as u32 + 1)
+}
+
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<CurrentLevel>()
@@ -78,10 +101,7 @@ fn select_keys(
     mut next: ResMut<NextState<AppState>>,
 ) {
     let count = level_count();
-    let digit_level = DIGITS
-        .iter()
-        .position(|k| keys.just_pressed(*k))
-        .and_then(|d| level_index_for_number(d as u32 + 1));
+    let digit_level = number_pressed(&keys).and_then(level_index_for_number);
     if let Some(i) = digit_level {
         current.set_if_neq(CurrentLevel(i));
         ui.write(UiSound::Confirm);
