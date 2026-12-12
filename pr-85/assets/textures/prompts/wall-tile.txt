@@ -1,8 +1,0 @@
-Seamless tileable texture, straight-on orthographic front view of the exterior wall of an old Taiwanese apartment building, covered in "erdingua" facing tiles (二丁掛).
-The tiles are small long rectangular glazed ceramic tiles, about 23 cm wide and 6 cm tall, laid horizontally in a running bond pattern (each row offset by half a tile, like brickwork).
-Exactly 4 tiles across each row and exactly 16 rows fill the whole image, with grout lines aligned to the image edges.
-Tile colour is a muted warm brown-beige with slight variation between tiles, recessed light grey grout, subtle weathering and faint grime streaks running downward.
-Even flat diffuse lighting, no shadows, no perspective.
-Realistic but slightly simplified and clean, suitable as a texture for a low-poly 3D game.
-No windows, no doors, no signs, no objects, no text, no letters, no numbers, no logos, no watermark.
-The left edge must continue seamlessly into the right edge and the top edge into the bottom edge, so the image tiles without visible seams. Square image.
