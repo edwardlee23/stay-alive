@@ -73,7 +73,19 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # 只在發佈建置 strip（拿掉符號與除錯資訊）：Linux 執行檔約從 180 MB 縮到 105 MB（issue #76）。
+      # 不寫進 Cargo.toml 的 [profile.release]，免得 wasm-release 跟著改、動到網頁版。
       - run: cargo build --release --locked -p stay-alive
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+      - name: Linux 執行檔已 strip
+        if: runner.os == 'Linux'
+        run: |
+          file target/release/stay-alive
+          if file target/release/stay-alive | grep -q 'not stripped'; then
+            echo "::error::target/release/stay-alive 沒有 strip"
+            exit 1
+          fi
       # 第三方 crate 授權聲明：cargo-about 依 Cargo.lock 與 about.toml 的允許清單，
       # 取這個平台依賴圖中的 crate（含建置期依賴與 proc-macro，不含 dev-dependencies）。授權不在允許清單就失敗，不打包也不發佈。
       - name: 安裝 cargo-about
@@ -84,7 +96,8 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: cargo about generate -m crates/game/Cargo.toml --locked --fail --target "$TARGET" -o THIRD_PARTY_LICENSES.txt about.hbs
       # 字型、關卡、數據已編進執行檔，但 Kenney 模型由 Bevy 的 AssetServer 在執行時讀
-      # 執行檔旁的 assets/，所以整個 assets/（含各素材的授權檔）一起打包。
+      # 執行檔旁的 assets/，所以整個 assets/（含各素材的授權檔）一起打包；
+      # 只拿掉完整字型 Cubic_11.ttf：它只當子集化的來源，遊戲用的是編進執行檔的子集（OFL.txt 留著）。
       - name: 打包
         shell: bash
         env:
@@ -94,6 +107,7 @@ jobs:
           name="stay-alive-$LABEL-$PLATFORM"
           mkdir -p "pkg/$name" out
           cp -R assets LICENSE ASSETS.md README.md THIRD_PARTY_LICENSES.txt "pkg/$name/"
+          rm "pkg/$name/assets/fonts/Cubic_11.ttf"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp target/release/stay-alive.exe "pkg/$name/"
             (cd pkg && 7z a -tzip "../out/$name.zip" "$name")
