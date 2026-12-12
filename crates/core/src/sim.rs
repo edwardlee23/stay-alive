@@ -495,7 +495,8 @@ impl World {
         )
     }
 
-    /// 看得到第 i 台車、它正在煞車或已停下，且你不在駕駛死角裡（夜間還要被照亮）：駕駛看見你了。
+    /// 看得到第 i 台車、它正在煞車或已停下，且你不在駕駛死角裡、中間沒有違停廂型車擋著
+    /// （夜間還要被照亮）：駕駛看見你了。
     /// 低頭看手機時一律對不上眼。
     pub fn eye_contact(&self, i: usize) -> bool {
         let v = &self.vehicles[i];
@@ -503,6 +504,7 @@ impl World {
             && self.vehicle_visible(i)
             && (v.braking || v.speed < STOPPED_SPEED)
             && v.sees_ped(self.ped.pos, self.night_lights())
+            && !v.view_blocked_by(self.ped.pos, &self.driver_view_blocked)
     }
 
     /// 到時間的產生器放車；同路線上有車離起點太近（新車停不住）就延到下一步。
@@ -1679,6 +1681,36 @@ mod tests {
         assert!(run(V2::new(14.5, -3.0), 0.0));
         // 右側死角（東）面向西：看得到車，駕駛看不到你。
         assert!(!run(V2::new(19.5, -3.0), std::f32::consts::PI));
+    }
+
+    /// 違停廂型車擋在停著的車和行人之間：行人看得到車，駕駛看不到行人，對不上眼（#67）。
+    #[test]
+    fn parked_van_blocks_eye_contact() {
+        // 車紅燈停在停止線（車頭 (17, 0)），廂型車在行人與車頭之間。
+        let car = Spawner {
+            route: vec![V2::new(17.0, -20.0), V2::new(17.0, 50.0)],
+            interval: (100.0, 100.0),
+            stop_line: 20.0,
+            ..lane(1.0)
+        };
+        let mut lv = level(vec![car], far_goal());
+        lv.signal.car_groups[0].green = (30.0, 60.0);
+        lv.props = vec![Prop {
+            kind: PropKind::ParkedVan,
+            rect: rect(13.5, 0.5, 15.0, 3.5),
+        }];
+        let mut w = World::new(lv, Profile::ADULT);
+        w.next_spawn[0] = 0.0;
+        w.ped.pos = V2::new(12.0, 3.0);
+        w.ped.yaw = (V2::new(17.0, 0.0) - w.ped.pos).angle();
+        for _ in 0..secs(8.0) {
+            assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+        }
+        let v = &w.vehicles[0];
+        assert!(v.speed < STOPPED_SPEED, "車應已停下");
+        assert!(v.s > 17.0 && v.s <= 20.5, "車頭應在停止線前，s = {}", v.s);
+        assert!(w.vehicle_visible(0), "行人應看得到車");
+        assert!(!w.eye_contact(0), "駕駛被廂型車擋住，不該對上眼");
     }
 
     #[test]
