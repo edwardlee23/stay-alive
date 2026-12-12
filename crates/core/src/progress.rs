@@ -6,10 +6,13 @@
 //! `endless_unlocked` 是第 7–9 關加進來時加的：解鎖過無盡生存就記下來，之後新增關卡也不會重新上鎖。
 //! 舊存檔沒有這個欄位時，當時的 6 關（`LEGACY_LEVEL_IDS`）都過過就算已解鎖，版本號維持 1。
 //! 讀到空的、壞的或版本不認得的存檔一律當作沒有存檔，不 panic。
+//! 外層讀得懂、只有某些欄位（或某幾筆評分）讀不懂時，只丟掉讀不懂的部分，其他欄位照樣保留；
+//! `from_ron_checked` 另外回報內容是否完整，讓遊戲端在覆蓋原檔前先備份。
 
 use crate::level::{level_count, load_level_at};
 use crate::score::Score;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 目前的存檔格式版本。
@@ -43,8 +46,47 @@ pub struct Progress {
     pub endless_kept: bool,
 }
 
+/// 讀存檔用的欄位：先讀成 RON 的值，之後再逐欄轉型，壞一欄不連帶毀掉整份。沒有這個欄位時是 None。
+#[derive(Default)]
+pub(crate) struct Field(Option<ron::Value>);
+
+impl<'de> Deserialize<'de> for Field {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        ron::Value::deserialize(d).map(|v| Field(Some(v)))
+    }
+}
+
+impl Field {
+    /// 轉成 T：沒有這個欄位回 default；讀不懂也回 default，並把 intact 設成 false。
+    pub(crate) fn take<T: DeserializeOwned>(self, default: T, intact: &mut bool) -> T {
+        match self.0 {
+            None => default,
+            Some(v) => v.into_rust().unwrap_or_else(|_| {
+                *intact = false;
+                default
+            }),
+        }
+    }
+}
+
+/// 讀檔用的外層：版本號一定要讀得懂，其他欄位逐欄轉型，缺的用預設值。
+#[derive(Deserialize)]
+struct RawFile {
+    version: u32,
+    #[serde(default)]
+    cleared: Field,
+    #[serde(default)]
+    best_days: Field,
+    #[serde(default)]
+    story_done: Field,
+    #[serde(default)]
+    best_scores: Field,
+    #[serde(default)]
+    endless_unlocked: Field,
+}
+
 /// 存檔檔案的外層：多一個版本號。
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct SaveFile {
     version: u32,
     cleared: BTreeSet<String>,
@@ -59,24 +101,47 @@ struct SaveFile {
 }
 
 impl Progress {
-    /// 從存檔文字讀進度；空的、壞的或版本不認得都回沒有進度。
+    /// 從存檔文字讀進度；空的、壞的或版本不認得都回沒有進度，讀不懂的欄位用預設值。
     pub fn from_ron(s: &str) -> Progress {
-        match ron::from_str::<SaveFile>(s) {
-            Ok(f) if f.version == PROGRESS_VERSION => {
-                // 舊存檔沒記解鎖：當時的關卡都過過，就是當時已經解鎖了。
-                let endless_kept = f
-                    .endless_unlocked
-                    .unwrap_or_else(|| LEGACY_LEVEL_IDS.iter().all(|id| f.cleared.contains(*id)));
-                Progress {
-                    cleared: f.cleared,
-                    best_days: f.best_days,
-                    story_done: f.story_done,
-                    best_scores: f.best_scores,
-                    endless_kept,
+        Progress::from_ron_checked(s).0
+    }
+
+    /// 從存檔文字讀進度，並回報內容是否完整：空白（沒有存檔）與全部讀得懂才算完整；
+    /// 整份壞掉、版本不認得，或有欄位、評分讀不懂（已丟掉）都不算。
+    pub fn from_ron_checked(s: &str) -> (Progress, bool) {
+        let f = match ron::from_str::<RawFile>(s) {
+            Ok(f) if f.version == PROGRESS_VERSION => f,
+            _ => return (Progress::default(), s.trim().is_empty()),
+        };
+        let mut intact = true;
+        let cleared: BTreeSet<String> = f.cleared.take(BTreeSet::new(), &mut intact);
+        let best_days = f.best_days.take(0, &mut intact);
+        let story_done = f.story_done.take(BTreeSet::new(), &mut intact);
+        // 評分逐筆轉：壞一筆只丟那一筆。
+        let raw_scores: BTreeMap<String, ron::Value> =
+            f.best_scores.take(BTreeMap::new(), &mut intact);
+        let best_scores = raw_scores
+            .into_iter()
+            .filter_map(|(id, v)| match v.into_rust::<Score>() {
+                Ok(score) => Some((id, score)),
+                Err(_) => {
+                    intact = false;
+                    None
                 }
-            }
-            _ => Progress::default(),
-        }
+            })
+            .collect();
+        let endless_unlocked: Option<bool> = f.endless_unlocked.take(None, &mut intact);
+        // 舊存檔沒記解鎖：當時的關卡都過過，就是當時已經解鎖了。
+        let endless_kept = endless_unlocked
+            .unwrap_or_else(|| LEGACY_LEVEL_IDS.iter().all(|id| cleared.contains(*id)));
+        let p = Progress {
+            cleared,
+            best_days,
+            story_done,
+            best_scores,
+            endless_kept,
+        };
+        (p, intact)
     }
 
     /// 存檔文字，外層帶版本號。
@@ -341,6 +406,50 @@ mod tests {
         let s = p.to_ron();
         assert!(s.contains("best_scores"), "{s}");
         assert_eq!(Progress::from_ron(&s), p);
+    }
+
+    /// 只壞一筆評分（負數）：其他欄位與其他評分照樣讀進來，並標記內容不完整。
+    #[test]
+    fn bad_score_keeps_other_fields() {
+        let s = r#"(version: 1, cleared: ["01-right-turn"], best_days: 3, best_scores: {"01-right-turn": (red_light: -1), "02-left-turn": (road: 1)})"#;
+        let (p, intact) = Progress::from_ron_checked(s);
+        assert!(!intact, "有欄位讀不懂就不算完整");
+        assert!(p.cleared.contains("01-right-turn"));
+        assert_eq!(p.best_days, 3);
+        assert_eq!(p.best_scores.len(), 1, "{:?}", p.best_scores);
+        assert_eq!(p.best_scores["02-left-turn"].road, 1);
+        assert_eq!(Progress::from_ron(s), p);
+    }
+
+    /// 某個欄位整個型別不對：只有那個欄位用預設值。
+    #[test]
+    fn bad_field_keeps_other_fields() {
+        let (p, intact) = Progress::from_ron_checked(
+            r#"(version: 1, cleared: ["01-right-turn"], best_days: "三", story_done: ["elder-market"])"#,
+        );
+        assert!(!intact);
+        assert!(p.cleared.contains("01-right-turn"));
+        assert_eq!(p.best_days, 0);
+        assert!(p.story_done.contains("elder-market"));
+    }
+
+    /// 正常的存檔、空白與沒有存檔算完整；整份壞掉或版本不認得不算。
+    #[test]
+    fn intact_flag() {
+        let mut p = Progress::default();
+        p.mark_cleared("01-right-turn");
+        p.record_score("01-right-turn", Score::default());
+        assert!(Progress::from_ron_checked(&p.to_ron()).1);
+        assert!(Progress::from_ron_checked(r#"(version: 1, cleared: [], best_days: 0)"#).1);
+        assert!(Progress::from_ron_checked("").1);
+        assert!(Progress::from_ron_checked(" \n").1);
+        for s in [
+            "亂碼",
+            "(version: 2, cleared: [], best_days: 9)",
+            "(cleared: [])",
+        ] {
+            assert!(!Progress::from_ron_checked(s).1, "輸入：{s:?}");
+        }
     }
 
     #[test]

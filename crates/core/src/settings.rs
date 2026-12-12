@@ -1,8 +1,10 @@
 //! 玩家設定：視野角、走路晃動、音量與滑鼠靈敏度。和進度分開存，壞設定不會連帶毀掉進度。
 //!
 //! 存檔是 RON：`(version: 1, fov_deg: 85, head_bob: false, volume: 70, mouse: 100)`。
-//! 讀到空的、壞的或版本不認得的設定檔一律用預設值；缺的欄位用預設值；超出範圍的數值夾回範圍。都不 panic。
+//! 讀到空的、壞的或版本不認得的設定檔一律用預設值；缺的或讀不懂的欄位用預設值，其他欄位照樣保留；
+//! 超出範圍的數值夾回範圍。都不 panic。
 
+use crate::progress::Field;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -39,30 +41,18 @@ impl Default for Settings {
     }
 }
 
-/// 讀檔用的外層：數值先用有號整數接，負數也能讀進來再夾回範圍；每個欄位都可以缺，缺的用預設值。
+/// 讀檔用的外層：版本號一定要讀得懂，其他欄位逐欄轉型；每個欄位都可以缺，缺的或讀不懂的用預設值。
 #[derive(Deserialize)]
 struct RawFile {
     version: u32,
-    #[serde(default = "default_fov")]
-    fov_deg: i64,
     #[serde(default)]
-    head_bob: bool,
-    #[serde(default = "default_volume")]
-    volume: i64,
-    #[serde(default = "default_mouse")]
-    mouse: i64,
-}
-
-fn default_fov() -> i64 {
-    Settings::default().fov_deg.into()
-}
-
-fn default_volume() -> i64 {
-    Settings::default().volume.into()
-}
-
-fn default_mouse() -> i64 {
-    Settings::default().mouse.into()
+    fov_deg: Field,
+    #[serde(default)]
+    head_bob: Field,
+    #[serde(default)]
+    volume: Field,
+    #[serde(default)]
+    mouse: Field,
 }
 
 /// 寫檔用的外層：多一個版本號。
@@ -81,17 +71,32 @@ fn clamp_to(v: i64, range: &RangeInclusive<u32>) -> u32 {
 }
 
 impl Settings {
-    /// 從設定檔文字讀設定；壞的回預設、缺欄位用預設、超出範圍的夾回範圍。
+    /// 從設定檔文字讀設定；壞的回預設、缺或讀不懂的欄位用預設、超出範圍的夾回範圍。
     pub fn from_ron(s: &str) -> Settings {
-        match ron::from_str::<RawFile>(s) {
-            Ok(f) if f.version == SETTINGS_VERSION => Settings {
-                fov_deg: clamp_to(f.fov_deg, &FOV_RANGE),
-                head_bob: f.head_bob,
-                volume: clamp_to(f.volume, &VOLUME_RANGE),
-                mouse: clamp_to(f.mouse, &MOUSE_RANGE),
-            },
-            _ => Settings::default(),
-        }
+        Settings::from_ron_checked(s).0
+    }
+
+    /// 從設定檔文字讀設定，並回報內容是否完整：空白（沒有設定檔）與全部讀得懂才算完整；
+    /// 整份壞掉、版本不認得或有欄位讀不懂都不算。超出範圍只是夾回，仍算完整。
+    pub fn from_ron_checked(s: &str) -> (Settings, bool) {
+        let f = match ron::from_str::<RawFile>(s) {
+            Ok(f) if f.version == SETTINGS_VERSION => f,
+            _ => return (Settings::default(), s.trim().is_empty()),
+        };
+        let d = Settings::default();
+        let mut intact = true;
+        // 數值先用有號整數接，負數也能讀進來再夾回範圍。
+        let fov_deg: i64 = f.fov_deg.take(d.fov_deg.into(), &mut intact);
+        let head_bob = f.head_bob.take(d.head_bob, &mut intact);
+        let volume: i64 = f.volume.take(d.volume.into(), &mut intact);
+        let mouse: i64 = f.mouse.take(d.mouse.into(), &mut intact);
+        let s = Settings {
+            fov_deg: clamp_to(fov_deg, &FOV_RANGE),
+            head_bob,
+            volume: clamp_to(volume, &VOLUME_RANGE),
+            mouse: clamp_to(mouse, &MOUSE_RANGE),
+        };
+        (s, intact)
     }
 
     /// 設定檔文字，外層帶版本號。
@@ -160,6 +165,38 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    /// 只壞一個欄位（視野角是小數）：其他欄位照樣讀進來，並標記內容不完整。
+    #[test]
+    fn settings_bad_field_keeps_others() {
+        let (s, intact) =
+            Settings::from_ron_checked("(version: 1, fov_deg: 90.5, volume: 30, mouse: 150)");
+        assert!(!intact);
+        assert_eq!(
+            s,
+            Settings {
+                volume: 30,
+                mouse: 150,
+                ..Settings::default()
+            }
+        );
+        let (s, intact) = Settings::from_ron_checked("(version: 1, head_bob: 1, volume: 20)");
+        assert!(!intact);
+        assert_eq!((s.head_bob, s.volume), (false, 20));
+    }
+
+    #[test]
+    fn settings_intact_flag() {
+        assert!(Settings::from_ron_checked(&Settings::default().to_ron()).1);
+        assert!(
+            Settings::from_ron_checked("(version: 1, fov_deg: 300)").1,
+            "超出範圍只是夾回"
+        );
+        assert!(Settings::from_ron_checked("").1);
+        for s in ["亂碼", "(version: 2, fov_deg: 90)", "(fov_deg: 90)"] {
+            assert!(!Settings::from_ron_checked(s).1, "輸入：{s:?}");
+        }
     }
 
     #[test]

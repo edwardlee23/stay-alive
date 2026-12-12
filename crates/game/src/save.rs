@@ -2,7 +2,8 @@
 //! 設定和進度分開存（原生 `settings.ron`、網頁版鍵 `stay-alive.settings`），壞設定不會連帶毀掉進度。
 //!
 //! 讀寫失敗都不 panic：沒有存檔就從頭開始；讀舊存檔出錯時這次遊戲只存在記憶體（不覆蓋舊檔）；
-//! 寫不進去只留警告，遊戲照常進行。
+//! 存檔有讀不懂的內容時，讀得懂的部分照用，開機時先把原檔備份成 `<檔名>.bad`（網頁版另存鍵 `<鍵>.bad`）
+//! 再照常寫回，備份失敗就改存記憶體；寫不進去只留警告，遊戲照常進行。
 
 use crate::sim_plugin::SimWorld;
 use crate::state::AppState;
@@ -88,18 +89,27 @@ fn tmp_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// 讀存檔的原始文字；`Ok(None)` 是還沒有存檔（檔案不存在）。
-fn read_raw(store: &SaveStore) -> std::io::Result<Option<String>> {
+/// 備份讀不懂的存檔：`progress.ron.bad`。
+fn bad_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".bad");
+    PathBuf::from(s)
+}
+
+/// 讀存檔的原始文字與它是否原封不動（沒有換掉壞字元）；`Ok(None)` 是還沒有存檔（檔案不存在）。
+fn read_raw(store: &SaveStore) -> std::io::Result<Option<(String, bool)>> {
     match store {
-        SaveStore::File(path) => match std::fs::read_to_string(path) {
-            Ok(s) => Ok(Some(s)),
+        SaveStore::File(path) => match std::fs::read(path) {
+            // 不是 UTF-8：壞內容（設計決定 7），換掉壞字元後交給解析，並標記不是原封不動，開機時先備份原檔。
+            Ok(bytes) => Ok(Some(match String::from_utf8(bytes) {
+                Ok(s) => (s, true),
+                Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), false),
+            })),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            // 不是 UTF-8：壞內容，當作沒有存檔（設計決定 7），下次寫入時覆蓋。
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(Some(String::new())),
             Err(e) => Err(e),
         },
-        SaveStore::LocalStorage(key) => Ok(local_storage_get(key)),
-        SaveStore::Memory(slot) => Ok(lock(slot).clone()),
+        SaveStore::LocalStorage(key) => Ok(local_storage_get(key).map(|s| (s, true))),
+        SaveStore::Memory(slot) => Ok(lock(slot).clone().map(|s| (s, true))),
     }
 }
 
@@ -113,7 +123,7 @@ pub fn load(store: &SaveStore) -> Progress {
     read_raw(store)
         .ok()
         .flatten()
-        .map_or_else(Progress::default, |s| Progress::from_ron(&s))
+        .map_or_else(Progress::default, |(s, _)| Progress::from_ron(&s))
 }
 
 /// 寫進度；失敗只留警告。檔案先寫暫存檔再改名，寫一半當機不會毀掉舊檔。
@@ -126,7 +136,7 @@ pub fn load_settings(store: &SaveStore) -> Settings {
     read_raw(store)
         .ok()
         .flatten()
-        .map_or_else(Settings::default, |s| Settings::from_ron(&s))
+        .map_or_else(Settings::default, |(s, _)| Settings::from_ron(&s))
 }
 
 /// 寫設定；和寫進度一樣，失敗只留警告。
@@ -188,20 +198,50 @@ fn local_storage_set(_: &str, _: &str) -> bool {
 /// 開機時讀進度。讀取出錯（不是「沒有存檔」）時，這次遊戲改存記憶體，
 /// 不寫回原來的位置，以免用空進度覆蓋讀不到的舊進度。
 fn open(store: SaveStore) -> (SaveStore, Progress) {
-    open_with(store, Progress::from_ron)
+    open_with(store, Progress::from_ron_checked)
 }
 
-/// 開機時讀存檔：沒有存檔或內容壞掉用預設值；讀取出錯時改存記憶體，不覆蓋原來的檔案。
-fn open_with<T: Default>(store: SaveStore, parse: fn(&str) -> T) -> (SaveStore, T) {
+/// 開機時讀存檔：沒有存檔用預設值；讀取出錯時改存記憶體，不覆蓋原來的檔案。
+/// 內容有讀不懂的部分（parse 回報不完整）時，讀得懂的照用，先備份原檔再照常寫回；備份失敗改存記憶體。
+fn open_with<T: Default>(store: SaveStore, parse: fn(&str) -> (T, bool)) -> (SaveStore, T) {
     match read_raw(&store) {
-        Ok(raw) => {
-            let v = raw.map_or_else(T::default, |s| parse(&s));
-            (store, v)
+        Ok(None) => (store, T::default()),
+        Ok(Some((raw, lossless))) => {
+            let (v, intact) = parse(&raw);
+            if intact && lossless {
+                return (store, v);
+            }
+            match backup(&store, &raw) {
+                Ok(()) => {
+                    warn!("存檔有壞的內容（{store:?}）：存檔先另存成 .bad 備份，其他部分照用");
+                    (store, v)
+                }
+                Err(e) => {
+                    warn!("存檔有壞的內容（{store:?}），備份失敗：{e}；這次遊戲的變更不會寫回");
+                    (SaveStore::Memory(Default::default()), v)
+                }
+            }
         }
         Err(e) => {
             warn!("讀取存檔失敗（{store:?}）：{e}；這次遊戲的變更不會寫回");
             (SaveStore::Memory(Default::default()), T::default())
         }
+    }
+}
+
+/// 把讀不懂的存檔原樣備份：檔案複製成 `<檔名>.bad`、網頁版另存到鍵 `<鍵>.bad`；
+/// 記憶體存檔關掉遊戲就沒了，不備份。
+fn backup(store: &SaveStore, raw: &str) -> std::io::Result<()> {
+    match store {
+        SaveStore::File(path) => std::fs::copy(path, bad_path(path)).map(|_| ()),
+        SaveStore::LocalStorage(key) => {
+            if local_storage_set(&format!("{key}.bad"), raw) {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("localStorage 寫入失敗"))
+            }
+        }
+        SaveStore::Memory(_) => Ok(()),
     }
 }
 
@@ -219,7 +259,7 @@ pub(crate) fn plugin(app: &mut App) {
         .remove_resource::<SettingsStore>()
         .map_or_else(|| store.settings_store(), |s| s.0);
     let (store, progress) = open(store);
-    let (settings_store, settings) = open_with(settings_store, Settings::from_ron);
+    let (settings_store, settings) = open_with(settings_store, Settings::from_ron_checked);
     app.insert_resource(store)
         .insert_resource(ProgressRes(progress))
         .insert_resource(SettingsStore(settings_store))
@@ -397,7 +437,7 @@ mod tests {
             matches!(store, SaveStore::File(ref f) if *f == missing),
             "{store:?}"
         );
-        // 不是 UTF-8 的壞檔是壞內容，不是讀取錯誤：當作沒有存檔，照樣用檔案，下次寫入時覆蓋。
+        // 不是 UTF-8 的壞檔是壞內容，不是讀取錯誤：當作沒有存檔，照樣用檔案；原檔先原樣備份，下次寫入時才覆蓋。
         let garbled = root.join("garbled.ron");
         std::fs::write(&garbled, [0xff, 0xfe, 0x00, 0x80]).unwrap();
         let (store, p) = open(SaveStore::File(garbled.clone()));
@@ -406,6 +446,90 @@ mod tests {
             matches!(store, SaveStore::File(ref f) if *f == garbled),
             "{store:?}"
         );
+        assert_eq!(
+            std::fs::read(bad_path(&garbled)).unwrap(),
+            [0xff, 0xfe, 0x00, 0x80]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 存檔只壞一筆評分：讀得懂的進度照用，開機時先把原檔備份成 `.bad`，之後過關寫檔也不會弄丟原檔內容。
+    #[test]
+    fn damaged_save_is_backed_up_before_overwrite() {
+        let root = unique_dir("damaged");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("progress.ron");
+        let original = r#"(version: 1, cleared: ["01-right-turn"], best_days: 3, best_scores: {"01-right-turn": (red_light: -1)})"#;
+        std::fs::write(&path, original).unwrap();
+        let (store, mut p) = open(SaveStore::File(path.clone()));
+        assert!(p.cleared.contains("01-right-turn"));
+        assert_eq!(p.best_days, 3);
+        assert!(
+            matches!(store, SaveStore::File(ref f) if *f == path),
+            "{store:?}"
+        );
+        // 過關寫檔（record_clear 做的事）。
+        p.mark_cleared("02-left-turn");
+        save(&store, &p);
+        assert_eq!(
+            std::fs::read_to_string(bad_path(&path)).unwrap(),
+            original,
+            "原檔內容要留在備份裡"
+        );
+        let back = load(&store);
+        assert!(back.cleared.contains("01-right-turn") && back.cleared.contains("02-left-turn"));
+        assert_eq!(back.best_days, 3);
+        // 完整的存檔不留備份。
+        let good = root.join("good.ron");
+        save(&SaveStore::File(good.clone()), &back);
+        let (_, again) = open(SaveStore::File(good.clone()));
+        assert_eq!(again, back);
+        assert!(!bad_path(&good).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 有不是 UTF-8 的位元組但換掉後 RON 仍讀得懂：也算不完整，先原樣備份，之後存檔才不會弄丟原始位元組。
+    #[test]
+    fn lossy_utf8_save_is_backed_up() {
+        let root = unique_dir("lossy");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("progress.ron");
+        let mut original = br#"(version: 1, cleared: ["01-right-turn", "x"#.to_vec();
+        original.push(0xff);
+        original.extend_from_slice(br#""], best_days: 3)"#);
+        std::fs::write(&path, &original).unwrap();
+        let (store, p) = open(SaveStore::File(path.clone()));
+        assert!(p.cleared.contains("01-right-turn"));
+        assert_eq!(p.best_days, 3);
+        assert!(
+            matches!(store, SaveStore::File(ref f) if *f == path),
+            "{store:?}"
+        );
+        save(&store, &p);
+        assert_eq!(
+            std::fs::read(bad_path(&path)).expect("應該備份成 .bad"),
+            original
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 設定檔同樣：只壞視野角時音量與滑鼠保留，原檔先備份再讓設定選單覆蓋。
+    #[test]
+    fn damaged_settings_are_backed_up() {
+        let root = unique_dir("damaged-settings");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.ron");
+        let original = "(version: 1, fov_deg: 90.5, volume: 30, mouse: 150)";
+        std::fs::write(&path, original).unwrap();
+        let (store, s) = open_with(SaveStore::File(path.clone()), Settings::from_ron_checked);
+        assert_eq!((s.volume, s.mouse), (30, 150));
+        assert!(
+            matches!(store, SaveStore::File(ref f) if *f == path),
+            "{store:?}"
+        );
+        save_settings(&store, &s);
+        assert_eq!(std::fs::read_to_string(bad_path(&path)).unwrap(), original);
+        assert_eq!(load_settings(&store), s);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
