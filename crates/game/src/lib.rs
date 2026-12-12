@@ -15,6 +15,7 @@ mod settings_menu;
 pub mod sim_plugin;
 pub mod state;
 mod story;
+mod textures;
 mod touch;
 mod vehicles;
 
@@ -38,6 +39,7 @@ pub use screens::{LevelSelectRoot, design_height, plugin as screens_plugin, sele
 pub use settings_menu::{SettingsCursor, SettingsFrom};
 pub use sim_plugin::{CursorLocked, Facts, PedInputRes, Round, SimPlugin, SimStep, SimWorld};
 pub use state::AppState;
+pub use textures::{SceneMaterials, Tex};
 pub use touch::{
     TOUCH_FALLBACK_VIEWPORT, TouchButton, TouchButtonUi, TouchButtons, TouchState,
     ui_plugin as touch_ui_plugin,
