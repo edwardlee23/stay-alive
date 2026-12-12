@@ -391,7 +391,7 @@ impl Vehicle {
     }
 
     /// 駕駛現在知不知道行人在 p：夜間除了 `driver_sees_lit`，看過、還記得的行人（不在死角裡）也算。
-    /// 白天同 `driver_sees`。禮讓與眼神接觸都用它。
+    /// 白天同 `driver_sees`。禮讓與眼神接觸都用它；違停廂型車擋視線另由 `view_blocked_by` 判定。
     pub fn sees_ped(&self, p: V2, night: Option<&[StreetLight]>) -> bool {
         self.driver_sees_lit(p, night) || (night.is_some() && self.noticed && self.driver_sees(p))
     }
@@ -482,10 +482,14 @@ impl Vehicle {
 
     /// 駕駛（車頭）和行人之間被違停車擋住。
     fn view_blocked(&self, ctx: &VehicleCtx) -> bool {
+        self.view_blocked_by(ctx.ped_pos, ctx.view_blocked)
+    }
+
+    /// 駕駛（車頭）和地面上的點 p 之間被 blockers（違停廂型車）任一個擋住。
+    /// 禮讓、夜間記住行人與眼神接觸都要檢查。
+    pub fn view_blocked_by(&self, p: V2, blockers: &[Rect]) -> bool {
         let driver = point_at(&self.route, self.s).0;
-        ctx.view_blocked
-            .iter()
-            .any(|r| segment_hits_rect(driver, ctx.ped_pos, r))
+        blockers.iter().any(|r| segment_hits_rect(driver, p, r))
     }
 
     /// 倒車時要不要為行人停：會禮讓、看得到行人，而且行人在往後 REVERSE_LOOK 公尺的倒車路徑上。
@@ -563,7 +567,8 @@ impl Vehicle {
                 .any(|cw| cw.expand(PED_NEAR).contains(ctx.ped_pos));
             self.noticed = near
                 && ctx.ped_has_right_of_way
-                && (self.noticed || self.driver_sees_lit(ctx.ped_pos, ctx.night));
+                && (self.noticed
+                    || (self.driver_sees_lit(ctx.ped_pos, ctx.night) && !self.view_blocked(ctx)));
         }
         let stop = [
             self.signal_stop(ctx.light),
@@ -1313,5 +1318,41 @@ mod tests {
         run(&mut v, 10.0, &ctx, |v| {
             assert!(point_at(&r, v.s).0.x <= 30.0, "s = {}", v.s);
         });
+    }
+
+    /// 夜間被廂型車擋住的行人，就算被照亮，駕駛也不會「記得」看過他（#67）。
+    #[test]
+    fn night_view_blocker_prevents_noticing() {
+        let cws = [crosswalk()];
+        let van = [Rect {
+            min: V2::new(22.0, -5.0),
+            max: V2::new(28.0, -2.0),
+        }];
+        let ped = V2::new(31.0, -5.5);
+        let lights = [StreetLight {
+            pos: ped,
+            radius: 3.0,
+            broken: false,
+        }];
+        let mut ctx = VehicleCtx {
+            light: CarLight::Green,
+            ped_pos: ped,
+            ped_has_right_of_way: true,
+            crosswalks: &cws,
+            leader_back: None,
+            view_blocked: &van,
+            reverse_clear: true,
+            night: Some(&lights),
+        };
+        let mut v = car(true, 100.0);
+        v.s = 14.0;
+        v.step(DT, &ctx);
+        assert!(!v.noticed, "隔著廂型車不該注意到行人");
+        // 拿掉廂型車就注意到了。
+        ctx.view_blocked = &[];
+        let mut v = car(true, 100.0);
+        v.s = 14.0;
+        v.step(DT, &ctx);
+        assert!(v.noticed, "看得到、被照亮的行人應被注意到");
     }
 }
