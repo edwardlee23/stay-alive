@@ -55,7 +55,8 @@ mod tests {
     fn rng_range() {
         let mut r = Rng::new(3);
         for _ in 0..100 {
-            assert!((2.0..5.0).contains(&r.range(2.0, 5.0)));
+            // 閉區間：浮點捨入可能剛好得到 b（見 Rng::range 的註解）。
+            assert!((2.0..=5.0).contains(&r.range(2.0, 5.0)));
         }
     }
 }
