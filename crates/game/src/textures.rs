@@ -1,4 +1,4 @@
-//! AI 生成的街景貼圖（`assets/textures/`，來源與人工檢查見 ASSETS.md）：柏油路面、騎樓地磚、
+//! AI 生成的街景貼圖（`assets/textures/`，來源與檢查紀錄見 ASSETS.md）：柏油路面、騎樓地磚、
 //! 建築外牆二丁掛。
 //!
 //! 貼圖和 Kenney 模型一樣在執行時由 AssetServer 讀，不編進執行檔，wasm 大小不變。取樣設成重複，
