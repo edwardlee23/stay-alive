@@ -44,6 +44,7 @@ pub(crate) fn plugin(app: &mut App) {
                     .run_if(in_state(AppState::Title)),
                 dead_keys
                     .run_if(in_state(AppState::Dead))
+                    .run_if(crate::levels::death_screen_ready)
                     .run_if(is_endless),
                 cleared_keys
                     .run_if(in_state(AppState::Cleared))

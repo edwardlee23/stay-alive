@@ -2,6 +2,7 @@
 
 use crate::audio::UiSound;
 use crate::endless::is_levels;
+use crate::screens::{DeathTimer, FALL_SECS};
 use crate::state::AppState;
 use bevy::prelude::*;
 use stay_alive_core::level::{level_count, level_index_for_number};
@@ -59,18 +60,39 @@ pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<CurrentLevel>()
         .init_resource::<LoadedLevel>()
+        .init_resource::<DeathTimer>()
+        .add_systems(OnEnter(AppState::Dead), reset_death_timer)
         .add_systems(
             Update,
             (
+                tick_death_timer.run_if(in_state(AppState::Dead)),
                 title_keys.run_if(in_state(AppState::Title)),
                 select_keys.run_if(in_state(AppState::LevelSelect)),
                 // 無盡生存的死亡與過關按鍵在 endless 外掛。
-                dead_keys.run_if(in_state(AppState::Dead)).run_if(is_levels),
+                dead_keys
+                    .run_if(in_state(AppState::Dead))
+                    .run_if(death_screen_ready)
+                    .run_if(is_levels),
                 cleared_keys
                     .run_if(in_state(AppState::Cleared))
                     .run_if(is_levels),
             ),
         );
+}
+
+fn reset_death_timer(mut timer: ResMut<DeathTimer>) {
+    timer.0 = 0.0;
+}
+
+/// 死亡計時放在這裡（不在畫面層），沒有畫面外掛的無頭測試也照樣倒下、照樣擋按鍵。
+pub(crate) fn tick_death_timer(time: Res<Time<Real>>, mut timer: ResMut<DeathTimer>) {
+    timer.0 += time.delta_secs();
+}
+
+/// 倒下結束、死亡畫面的新聞、數據與提示出現了沒有；之前不接受死亡畫面的按鍵（含觸控按鈕送出的），
+/// 連按 Enter 也不會跳過宣導內容。
+pub(crate) fn death_screen_ready(timer: Res<DeathTimer>) -> bool {
+    timer.0 >= FALL_SECS
 }
 
 /// 還有沒有下一關。

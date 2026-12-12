@@ -50,7 +50,10 @@ pub(crate) fn plugin(app: &mut App) {
                     .run_if(in_state(AppState::Title)),
                 select_keys.run_if(in_state(AppState::StorySelect)),
                 intro_keys.run_if(in_state(AppState::StoryIntro)),
-                dead_keys.run_if(in_state(AppState::Dead)).run_if(is_story),
+                dead_keys
+                    .run_if(in_state(AppState::Dead))
+                    .run_if(crate::levels::death_screen_ready)
+                    .run_if(is_story),
                 cleared_keys
                     .run_if(in_state(AppState::Cleared))
                     .run_if(is_story),

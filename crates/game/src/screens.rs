@@ -44,8 +44,7 @@ const INK: Color = Color::srgb(0.1, 0.1, 0.1);
 pub(crate) const DIM: Color = Color::srgb(0.7, 0.7, 0.7);
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<DeathTimer>()
-        .add_systems(OnEnter(AppState::Title), spawn_title)
+    app.add_systems(OnEnter(AppState::Title), spawn_title)
         .add_systems(OnEnter(AppState::LevelSelect), spawn_level_select)
         .add_systems(OnEnter(AppState::StorySelect), spawn_story_select)
         .add_systems(OnEnter(AppState::StoryIntro), spawn_story_intro)
@@ -69,7 +68,12 @@ pub fn plugin(app: &mut App) {
                 .after(crate::save::record_clear),
         )
         .add_systems(Update, fit_ui_to_window)
-        .add_systems(Update, death_sequence.run_if(in_state(AppState::Dead)))
+        .add_systems(
+            Update,
+            death_sequence
+                .after(crate::levels::tick_death_timer)
+                .run_if(in_state(AppState::Dead)),
+        )
         .add_plugins(crate::settings_menu::ui_plugin);
 }
 
@@ -526,8 +530,7 @@ fn spawn_paused(mut commands: Commands, font: Res<UiFont>) {
         });
 }
 
-fn start_death(mut commands: Commands, mut timer: ResMut<DeathTimer>) {
-    timer.0 = 0.0;
+fn start_death(mut commands: Commands) {
     // 死亡畫面內容最多，行距與上下留白比其他畫面緊。
     let (mut node, bg) = overlay(0.0);
     node.row_gap = px(10);
@@ -546,7 +549,7 @@ fn start_death(mut commands: Commands, mut timer: ResMut<DeathTimer>) {
 fn death_sequence(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut timer: ResMut<DeathTimer>,
+    timer: Res<DeathTimer>,
     font: Res<UiFont>,
     world: Res<SimWorld>,
     facts: Res<Facts>,
@@ -554,7 +557,6 @@ fn death_sequence(
     progress: Res<ProgressRes>,
     mut fades: Query<(Entity, &mut DeathFade, &mut BackgroundColor)>,
 ) {
-    timer.0 += time.delta_secs();
     let k = (timer.0 / FALL_SECS).min(1.0);
     for (e, mut fade, mut bg) in &mut fades {
         bg.0 = Color::srgba(0.0, 0.0, 0.0, k);
