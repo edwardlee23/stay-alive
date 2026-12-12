@@ -12,8 +12,9 @@ budget=${WASM_BUDGET_BYTES:-26000000}
 gzip_budget=${WASM_GZIP_BUDGET_BYTES:-8250000}
 
 for b in "$budget" "$gzip_budget"; do
-  if ! [[ $b =~ ^[0-9]+$ ]]; then
-    echo "預算「$b」必須是非負整數（bytes，不能有底線、小數或科學記號）" >&2
+  # 最多 15 位：再長會超出 bash 的整數範圍，[ -gt ] 回 2 而被當成沒超標。
+  if ! [[ $b =~ ^[0-9]{1,15}$ ]]; then
+    echo "預算「$b」必須是 15 位以內的非負整數（bytes，不能有底線、小數或科學記號）" >&2
     exit 1
   fi
 done
