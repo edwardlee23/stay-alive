@@ -89,11 +89,19 @@ impl Plugin for SimPlugin {
                         .run_if(resource_changed::<SettingsRes>),
                 ),
             )
-            // 標題畫面不放行人；回標題時場景不是第 1 關或這一局已經結束（死亡、過關、劇情章末經選章回來），
+            // 標題畫面不放行人；回標題時場景不是第 1 關或這一局已經結束（死亡、過關），
             // 背景換回第 1 關的新車流。
             .add_systems(
                 OnEnter(AppState::Title),
                 (start_title_world, park_pedestrian).chain(),
+            )
+            // 劇情章末按 Enter 直接回選章，不經過標題：同樣換回停好行人的背景世界。
+            .add_systems(
+                OnTransition {
+                    exited: AppState::Cleared,
+                    entered: AppState::StorySelect,
+                },
+                (story_end_world, park_pedestrian).chain(),
             );
         // 從暫停回來沿用原本的世界，其他情況開新的一局。
         for from in [
@@ -199,7 +207,45 @@ fn start_title_world(
     if loaded.0 == 0 && world.0.outcome == Outcome::Running {
         return;
     }
-    switch_level(&mut commands, &mut loaded, &scoped, 0);
+    reset_background_world(
+        &mut commands,
+        &mut world,
+        &mut round,
+        &settings,
+        &mut loaded,
+        &scoped,
+    );
+}
+
+/// 劇情章末回選章：這一局已經過關結束，背景一律換成第 1 關的新車流，行人由 park_pedestrian 移走。
+fn story_end_world(
+    mut commands: Commands,
+    mut world: ResMut<SimWorld>,
+    mut round: ResMut<Round>,
+    settings: Res<SettingsRes>,
+    mut loaded: ResMut<LoadedLevel>,
+    scoped: Query<Entity, With<LevelScoped>>,
+) {
+    reset_background_world(
+        &mut commands,
+        &mut world,
+        &mut round,
+        &settings,
+        &mut loaded,
+        &scoped,
+    );
+}
+
+/// 背景世界換成第 1 關的新車流（開局不同的種子）。
+fn reset_background_world(
+    commands: &mut Commands,
+    world: &mut ResMut<SimWorld>,
+    round: &mut ResMut<Round>,
+    settings: &SettingsRes,
+    loaded: &mut ResMut<LoadedLevel>,
+    scoped: &Query<Entity, With<LevelScoped>>,
+) {
+    switch_level(commands, loaded, scoped, 0);
     world.0 = new_world(0, round.0);
     world.0.set_fov(settings.0.fov_rad());
     // 換了世界，車輛編號從頭算；改 Round 讓畫面層清掉舊的車輛模型。
