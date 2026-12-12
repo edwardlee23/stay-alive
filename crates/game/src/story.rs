@@ -18,19 +18,6 @@ use stay_alive_core::sim::World;
 use stay_alive_core::story::{Chapter, Story, load_story};
 use std::sync::OnceLock;
 
-/// 選章用的數字鍵：第 n 個鍵開第 n 章。
-const CHAPTER_KEYS: [KeyCode; 9] = [
-    KeyCode::Digit1,
-    KeyCode::Digit2,
-    KeyCode::Digit3,
-    KeyCode::Digit4,
-    KeyCode::Digit5,
-    KeyCode::Digit6,
-    KeyCode::Digit7,
-    KeyCode::Digit8,
-    KeyCode::Digit9,
-];
-
 /// 內嵌的章節檔，第一次用到時解析一次。
 pub(crate) fn story() -> &'static Story {
     static STORY: OnceLock<Story> = OnceLock::new();
@@ -109,10 +96,10 @@ fn select_keys(
     mut next: ResMut<NextState<AppState>>,
 ) {
     let count = story().chapters.len();
-    let picked = CHAPTER_KEYS
-        .iter()
-        .take(count)
-        .position(|k| keys.just_pressed(*k));
+    // 數字鍵（上排或小鍵盤）n 開第 n 章。
+    let picked = crate::levels::number_pressed(&keys)
+        .map(|n| n as usize - 1)
+        .filter(|&c| c < count);
     if let Some(c) = picked {
         *mode = GameMode::Story { chapter: c, leg: 0 };
         ui.write(UiSound::Confirm);
