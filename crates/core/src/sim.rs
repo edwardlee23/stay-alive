@@ -91,7 +91,10 @@ pub struct World {
     /// 關卡定義。唯讀：行人與視線的阻擋範圍在開局快取，開局後改關卡會與快取不符。
     level: LevelDef,
     /// 模擬時間（秒），也是號誌的循環時間；開局時等於 level.warm_up。
+    /// 每步由 `clock` 換算，不直接累加 f32（標題畫面掛幾天也不會越走越慢，#74）。
     pub time: f32,
+    /// 以 f64 累加的模擬時間；`time` 被外部直接改過時，下一步從 `time` 重新接上。
+    clock: f64,
     pub ped: Pedestrian,
     pub vehicles: Vec<Vehicle>,
     pub outcome: Outcome,
@@ -162,6 +165,7 @@ impl World {
         let mut world = World {
             level,
             time: 0.0,
+            clock: 0.0,
             ped,
             vehicles: Vec::new(),
             outcome: Outcome::Running,
@@ -296,7 +300,11 @@ impl World {
         } else if lv.goal.contains(self.ped.pos) {
             self.outcome = Outcome::Cleared { time: self.time };
         }
-        self.time += DT;
+        if self.clock as f32 != self.time {
+            self.clock = f64::from(self.time);
+        }
+        self.clock += f64::from(DT);
+        self.time = self.clock as f32;
         &self.outcome
     }
 
@@ -1916,6 +1924,23 @@ mod tests {
         assert_eq!(a.vehicles.len(), b.vehicles.len());
         for (va, vb) in a.vehicles.iter().zip(&b.vehicles) {
             assert_eq!(va.s, vb.s);
+        }
+    }
+
+    /// 標題畫面掛很久（約 9 小時、約 6 天）後再走 60 秒，模擬時間也要前進約 60 秒（#74）。
+    #[test]
+    fn time_keeps_pace_after_days() {
+        for start in [32_768.0_f32, 524_288.0] {
+            let mut w = World::new(level(vec![], far_goal()), Profile::ADULT);
+            w.time = start;
+            for _ in 0..secs(60.0) {
+                assert_eq!(*w.step(&PedInput::default()), Outcome::Running);
+            }
+            let moved = w.time - start;
+            assert!(
+                (moved - 60.0).abs() < 0.6,
+                "從 {start} 秒走 60 秒只前進了 {moved} 秒"
+            );
         }
     }
 
