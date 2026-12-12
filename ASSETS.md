@@ -1,6 +1,6 @@
 # 素材來源與授權
 
-遊戲只用自製、CC0 或 OFL 授權的素材。每個第三方素材都列在這裡。
+遊戲只用自製、CC0、OFL 授權或 AI 生成的素材。每個第三方素材與 AI 生成的素材都列在這裡。
 
 | 檔案 | 作者 | 授權 | 來源 |
 |---|---|---|---|
@@ -16,6 +16,18 @@
 | `assets/models/kenney/city-kit-commercial/building-g.glb` | Kenney（City Kit (Commercial)） | CC0 1.0，見 `assets/models/kenney/city-kit-commercial/License.txt` | https://kenney.nl/assets/city-kit-commercial |
 | `assets/models/kenney/city-kit-commercial/building-h.glb` | Kenney（City Kit (Commercial)） | CC0 1.0，見 `assets/models/kenney/city-kit-commercial/License.txt` | https://kenney.nl/assets/city-kit-commercial |
 | `assets/models/kenney/city-kit-commercial/Textures/colormap.png` | Kenney（City Kit (Commercial)） | CC0 1.0，見 `assets/models/kenney/city-kit-commercial/License.txt` | https://kenney.nl/assets/city-kit-commercial |
+
+## AI 生成
+
+使用者在 2026-12-12 決定允許 AI 生成素材（issue #64 選項 A）。條件：只用於貼圖；不得像真實店家招牌、商標、車牌、真人或新聞照片；圖裡不能有文字。每張由 `scripts/gen-texture.py` 呼叫 Antigravity CLI 產生原圖（1024×1024），用 Lanczos 縮到 512×512 後存成最佳化的 PNG。各國對純 AI 產出的著作權歸屬不同，生成時適用 Google 的生成式 AI 條款（https://policies.google.com/terms/generative-ai 、https://policies.google.com/terms/generative-ai/use-policy ），條款若改變、或日後要換掉這些圖，依下表的日期與提示詞找得到。
+
+| 檔案 | 工具與模型 | 生成日期 | 提示詞 | 人工檢查 |
+|---|---|---|---|---|
+| `assets/textures/asphalt.png` | Antigravity CLI 1.5.27（`agy -p`）／Nano Banana | 2026-12-12 | `assets/textures/prompts/asphalt.txt` | Claude Code 看過原圖與 2×2 拼接預覽：柏油碎石與修補痕、細裂縫，沒有標線、文字、商標；四邊接得起來，看不到接縫（2026-12-12） |
+| `assets/textures/arcade-tile.png` | Antigravity CLI 1.5.27（`agy -p`）／Nano Banana | 2026-12-12 | `assets/textures/prompts/arcade-tile.txt` | Claude Code 看過原圖與 2×2 拼接預覽：4×4 塊米色與淡赭色地磚、灰色磚縫對齊邊緣，沒有文字、商標；拼接沒有接縫（2026-12-12） |
+| `assets/textures/wall-tile.png` | Antigravity CLI 1.5.27（`agy -p`）／Nano Banana | 2026-12-12 | `assets/textures/prompts/wall-tile.txt` | Claude Code 看過原圖與 2×2 拼接預覽：二丁掛磁磚交丁鋪貼、每列 4 塊共 16 列，沒有窗、招牌、文字、商標；拼接後磚列與交丁接得上（2026-12-12） |
+
+貼圖由 AssetServer 在執行時從 `assets/textures/` 讀（`crates/game/src/textures.rs`），讀不到時路面、人行道與牆面維持原本的純色。
 
 音效全部由程式在執行時合成（`crates/game/src/audio.rs`，自製），不放任何音檔，也不用第三方錄音或取樣。
 

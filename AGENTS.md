@@ -22,6 +22,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 ### 網頁版大小與效能預算
 
 - **大小預算**：`bash scripts/check-web-size.sh` 量 `dist/stay_alive_bg.wasm` 的原始大小與 `gzip -9` 後大小，超過就失敗。預算：原始 26,000,000 bytes、gzip 後 8,250,000 bytes（量測值往上約 5%）。CI 的必要檢查 `check` job 在 PR 改到 `Cargo.lock`、`Cargo.toml`、`crates/*/Cargo.toml`、`rust-toolchain.toml`、`scripts/build-web.sh` 或 `scripts/check-web-size.sh` 時（判斷方式與授權清單檢查相同），建一次網頁版並跑這支腳本，超標就不能合併；Dependabot 的依賴升級也在這裡擋下，不會等到 main 部署才失敗。沒改到就跳過，免得每個 PR 多花十幾分鐘的 wasm-release LTO 建置；所以只改遊戲程式或素材的 PR 不在 `check` 檢查大小，由 `pages.yml` 的 build job（同 repo 的 PR 與 main，在 `build-web.sh` 之後）檢查，超標時部署失敗。要確認超過時會失敗：`WASM_BUDGET_BYTES=1 bash scripts/check-web-size.sh`。預算要調高時改腳本裡的預設值與這裡，並在 PR 寫原因與前後數字。
+- **貼圖預算**：`bash scripts/check-texture-size.sh` 量 `assets/textures/` 底下所有檔案的總大小，上限 2,000,000 bytes，超過就失敗。貼圖不在 wasm 裡，但網頁版玩家一樣要下載。CI 的 `check` job 每次都跑（不用建置）。要確認超過時會失敗：`TEXTURE_BUDGET_BYTES=1 bash scripts/check-texture-size.sh`。量測值（2026-12-12，第一批三張 512×512）：1,294,682 bytes。
 - **量測值**（2026-12-11，issue #54 的字型子集化）：子集化前 27,516,911 bytes（gzip 8,475,767）；子集化後 24,903,331 bytes（gzip 7,866,423）；合併第 7–10 關、觸控、輪椅章節、安全評分與夜間關卡後 25,081,417 bytes（gzip 7,920,466），預算仍留約 3.7%／4.2%。
 - **字型子集**：遊戲內嵌的 `assets/fonts/stay-alive-pixel.ttf` 是 Cubic 11 只含遊戲用字的子集（約 800 字、180 KB；完整字型 2.6 MB）。字集是可列印 ASCII、facts.toml、關卡標題與簡介、介面字串、chapters.ron，加上 core 與 game 原始碼（含子目錄，跳過註解與 `#[cfg(test)]` 標記的項目）字串與字元字面值裡的非 ASCII 字（`\u{…}` 跳脫會解碼），寫在 `assets/fonts/charset.txt`。畫面文字有增減時 `crates/game/tests/font.rs` 會失敗，執行 `uv run scripts/subset-font.py`（uv 依腳本開頭釘的 fonttools 版本安裝）重產字集與子集，兩個都 commit。字集裡有 Cubic 11 本身沒有的字時腳本列出那些字並失敗，要改用別的字。
 - **畫面效能**：`scripts/measure-fps.js` 是 Playwright 的 page 函式。先 `bash scripts/build-web.sh`，再 `python -m http.server 8765 --bind 127.0.0.1 --directory dist`，用 Playwright 執行它（例如 Playwright MCP 的 `browser_run_code_unsafe` 指定 `filename`）。它在 1280×720 的視窗分別量標題畫面（背景車流）、第 3 關（裝飾最多）、第 4 關（車流最多）各 10 秒，以 requestAnimationFrame 間隔算平均 FPS 與 1% low（最慢 1% 幀的平均）。自動化瀏覽器的數字不等於玩家的筆電，只當前後比較的相對基準；改到畫面、模型或裝飾數量的 PR 可以量一次寫進 PR。
@@ -34,6 +35,7 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 不用 Google Street View 截圖、新聞照片，或任何沒有授權的字型、模型、音效。
 - 數據不寫成比來源更誇張的數字；沒有來源的數字不進遊戲。
 - 不改 `.git/config` 裡的 noreply email。
+- AI 生成的素材不得像真實店家招牌、商標、車牌、真人或新聞照片，圖裡不能有文字（招牌文字照舊由程式畫）。
 
 ## Rules
 
@@ -42,7 +44,9 @@ Rust 版本由 `rust-toolchain.toml` 釘在 1.100，本機與 CI 用同一版；
 - 單位：長度公尺、時間秒、角度弧度。core 是地面平面座標 (x, y)，y 朝北；Bevy 3D 對應 (x, 高度, -y)。眼睛高度 1.6 公尺（輪椅使用者坐姿 1.2 公尺，見 `Profile::eye_height`）。
 - 鏡頭水平 FOV 預設 85°（設定可調 70–100°）；Bevy 的 `PerspectiveProjection.fov` 是垂直角，要由水平角與視窗比例換算。預設不做走路晃動。
 - 模擬固定步長 `DT = 1.0 / 60.0`。
-- 素材只能自製、CC0 或 OFL，每個都列在 `ASSETS.md`（檔名、作者、授權、來源 URL）。
+- 素材只能自製、CC0、OFL 或 AI 生成，每個都列在 `ASSETS.md`。自製以外的第三方素材記檔名、作者、授權、來源 URL。
+- AI 生成（使用者 2026-12-12 在 issue #64 決定）：只用於貼圖，由 `scripts/gen-texture.py` 呼叫 Antigravity CLI（`agy`，Nano Banana）產生，提示詞放在 `assets/textures/prompts/<名稱>.txt`。`ASSETS.md` 每張記檔名、工具與模型（含版本）、生成日期、提示詞檔路徑與人工檢查（誰看過、看了什麼）。每張產生後要人工看過：像真實店家招牌、商標、車牌、真人或新聞照片，圖裡有字，或拼接有明顯接縫就重產。重跑同一個提示詞不保證得到同一張圖，所以 commit 的是圖本身，提示詞檔只當紀錄。
+- 貼圖放 `assets/textures/`，由 AssetServer 在執行時讀（不用 `include_bytes!`，不佔 wasm 預算），取樣設成重複、UV 依世界座標換算（`crates/game/src/textures.rs`）；讀不到時材質維持純色，不 panic。
 - 字型、關卡與數據檔用 `include_bytes!`／`include_str!` 編進執行檔，原生與 wasm 走同一條路，不依賴執行時的 assets 目錄。
 - 內嵌的是子集字型 `assets/fonts/stay-alive-pixel.ttf`，不是完整的 `Cubic_11.ttf`；新增畫面文字後執行 `uv run scripts/subset-font.py`（見上方「網頁版大小與效能預算」）。
 - 每筆數據都要有 https 來源 URL、資料期間與 `verified_on`（YYYY-MM-DD）。
@@ -111,8 +115,9 @@ crates/game/src/levels.rs       CurrentLevel、選關與結束畫面按鍵、Lev
 crates/game/src/sim_plugin.rs   SimWorld、PedInputRes、CursorLocked；Update 呼叫 World::advance，切換暫停、死亡、過關；標題背景的車流、套用設定的視野角
 crates/game/src/input.rs        鍵盤與滑鼠（加上觸控搖桿與拖曳）→ PedInputRes、暫停畫面按鍵、游標鎖定（網頁版看 pointer lock；觸控啟用時不鎖）
 crates/game/src/touch.rs        觸控（手機與平板）：各畫面的觸控按鈕送出同一個按鍵、遊玩中左半虛擬搖桿右半拖曳轉頭、按鈕與搖桿圖示
-crates/game/src/scene.rs        3D 路口：道路、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）、斜坡警示帶；產生道具模型與街景裝飾、夜間的天空與路燈
+crates/game/src/scene.rs        3D 路口：道路（柏油貼圖）、人行道（地磚貼圖）、斑馬線、建築、騎樓、號誌桿、路緣石（高低差）、斜坡警示帶；產生道具模型與街景裝飾、夜間的天空與路燈
 crates/game/src/vehicles.rs     車輛模型與 World 同步、眼神接觸標記、倒車燈、夜間車燈（照亮路面的聚光燈最多 4 個）（汽車用 Kenney 模型，機車與公車用 props）
+crates/game/src/textures.rs     AI 生成貼圖：AssetServer 讀 assets/textures/（重複取樣、補 mipmap）、讀到才套上路面／人行道／牆面的共用材質（讀不到維持純色）、依世界座標算 UV
 crates/game/src/props.rs        自製模型（共用網格與材質）：機車與騎士、公車、攤販、紙箱堆、違停廂型車，台灣街景裝飾（鐵窗、冷氣、直立招牌、頂樓加蓋、紅黃線（違停廂型車靠著的路緣畫紅線）、機車格、電線桿）
 crates/game/src/hud.rs          行人號誌倒數、關卡標題、準心、駕駛罵聲、學生章節的手機畫面
 crates/game/src/screens.rs      標題、選關（含每關最佳評分）、選章、劇情開場、暫停、死亡、過關（含安全評分）與章末畫面
@@ -125,6 +130,8 @@ crates/game/tests/font.rs       字型測試：遊戲會顯示的字都要在子
 .cargo/config.toml              BEVY_ASSET_ROOT 指向 repo 根目錄（cargo run／test 讀 assets/）
 scripts/build-web.sh            網頁版建置（wasm-bindgen、wasm-opt）到 dist/
 scripts/check-web-size.sh       網頁版 wasm 大小（原始與 gzip）預算檢查，pages.yml 建置後與 ci.yml 的 check job（改到依賴、Rust 版本或網頁建置腳本時）執行
+scripts/check-texture-size.sh   assets/textures/ 總大小預算檢查（2,000,000 bytes），ci.yml 的 check job 每次執行
+scripts/gen-texture.py          用 agy（Nano Banana）依提示詞產生貼圖，縮小、壓縮後放進 assets/textures/（uv run，Pillow）
 scripts/subset-font.py          產生字集 charset.txt 與子集字型 stay-alive-pixel.ttf（uv run，fonttools）
 scripts/measure-fps.js          網頁版 FPS 量測（Playwright 的 page 函式）
 scripts/record-gif.mjs          重錄 README 的遊玩 GIF：Playwright 開網頁版玩第 7 關到被撞，ffmpeg 剪成 GIF（用法見檔頭註解）
@@ -145,6 +152,8 @@ assets/fonts/Cubic_11.ttf       完整字型，只當子集化的來源，不編
 assets/fonts/stay-alive-pixel.ttf  Cubic 11 的子集（改名 Stay Alive Pixel），遊戲內嵌的字型
 assets/fonts/charset.txt        子集字型的字集，由 crates/game/tests/font.rs 的 write_charset 產生
 assets/fonts/OFL.txt
+assets/textures/                AI 生成的貼圖（asphalt.png 柏油路面、arcade-tile.png 騎樓地磚、wall-tile.png 二丁掛外牆，512×512），執行時讀
+assets/textures/prompts/        每張貼圖的提示詞檔（紀錄用）
 assets/models/kenney/          Kenney CC0 模型（只放用到的 .glb、Textures/colormap.png 與 License.txt）
 web/index.html                  wasm 載入頁（viewport 禁止縮放、觸控不捲動）
 .github/workflows/ci.yml

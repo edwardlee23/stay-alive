@@ -10,10 +10,10 @@ use stay_alive::save::{SettingsRes, SettingsStore, load, load_settings};
 use stay_alive::{
     AboutPage, AppState, CurbStone, CurrentLevel, CursorLocked, Facts, GameMode, Headlight,
     LevelScenePlugin, LevelScoped, LoadedLevel, MAX_HEADLIGHTS, PedInputRes, PedSignalPost,
-    ProgressRes, RampBand, ReverseLight, Round, SaveStore, SimPlugin, SimWorld, StreetLamp,
-    StreetLampLight, TOUCH_FALLBACK_VIEWPORT, TouchButtonUi, TouchButtons, TouchState, VehicleTag,
-    WheelchairHands, about_pages, camera_plugin, input_plugin, screens_plugin, touch_ui_plugin,
-    vehicles_plugin, yaw_to_rotation,
+    ProgressRes, RampBand, ReverseLight, Round, SaveStore, SceneMaterials, SimPlugin, SimWorld,
+    StreetLamp, StreetLampLight, TOUCH_FALLBACK_VIEWPORT, Tex, TouchButtonUi, TouchButtons,
+    TouchState, VehicleTag, WheelchairHands, about_pages, camera_plugin, input_plugin,
+    screens_plugin, touch_ui_plugin, vehicles_plugin, yaw_to_rotation,
 };
 use stay_alive_core::endless::{Leg, Run};
 use stay_alive_core::geom::{V2, angle_diff};
@@ -3410,4 +3410,138 @@ fn touch_story_select_has_button_per_chapter() {
     assert_eq!(state(&app), AppState::Playing);
     assert_eq!(mode(&app), GameMode::Story { chapter: n, leg: 0 });
     assert!(app.world().resource::<SimWorld>().0.ped.profile.needs_ramp);
+}
+
+/// 帶場景與 Image 素材容器的無頭 App（沒有圖片讀取器，所以讀貼圖一定失敗），開機就建第 i 個關卡。
+fn textured_scene_app(i: usize) -> App {
+    let mut app = App::new();
+    app.insert_resource(SaveStore::Memory(Default::default()));
+    app.add_plugins((MinimalPlugins, StatesPlugin, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Font>()
+        .init_asset::<WorldAsset>()
+        .init_asset::<Image>()
+        .add_plugins((SimPlugin, LevelScenePlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            DT,
+        )))
+        .insert_resource(CurrentLevel(i))
+        .insert_resource(LoadedLevel(i))
+        .insert_resource(SimWorld(stay_alive::sim_plugin::new_world(i, 0)));
+    app.update();
+    app
+}
+
+fn scene_material(app: &App, t: Tex) -> StandardMaterial {
+    let h = app.world().resource::<SceneMaterials>().material(t);
+    app.world()
+        .resource::<Assets<StandardMaterial>>()
+        .get(&h)
+        .expect("場景材質要在素材容器裡")
+        .clone()
+}
+
+/// 用到 t 這個場景材質的實體數。
+fn entities_with(app: &mut App, t: Tex) -> usize {
+    let h = app.world().resource::<SceneMaterials>().material(t);
+    let w = app.world_mut();
+    w.query::<&MeshMaterial3d<StandardMaterial>>()
+        .iter(w)
+        .filter(|m| m.0 == h)
+        .count()
+}
+
+#[test]
+fn scene_uses_shared_textured_materials() {
+    // 第 3 關有騎樓：路面、人行道、建築牆與騎樓柱都用共用的場景材質。
+    let mut app = scene_app_at(Some(2));
+    for t in Tex::ALL {
+        assert!(entities_with(&mut app, t) > 0, "{t:?} 沒有實體使用");
+    }
+}
+
+#[test]
+fn scene_textures_skip_without_image_assets() {
+    // 沒有 Image 素材容器（一般的無頭 App）：不讀貼圖、不 panic，材質維持純色。
+    let mut app = scene_app_at(Some(0));
+    for _ in 0..5 {
+        app.update();
+    }
+    for t in Tex::ALL {
+        assert!(app.world().resource::<SceneMaterials>().image(t).is_none());
+        let m = scene_material(&app, t);
+        assert!(m.base_color_texture.is_none(), "{t:?}");
+        assert_eq!(m.base_color, t.fallback(), "{t:?}");
+    }
+}
+
+#[test]
+fn scene_textures_fall_back_when_load_fails() {
+    // 有 Image 容器但讀不到（沒有圖片讀取器）：每種貼圖都有 handle，讀取失敗後材質仍是純色。
+    let mut app = textured_scene_app(0);
+    for t in Tex::ALL {
+        let h = app
+            .world()
+            .resource::<SceneMaterials>()
+            .image(t)
+            .cloned()
+            .unwrap_or_else(|| panic!("{t:?} 要有貼圖 handle"));
+        let path = h
+            .path()
+            .map(|p| p.path().to_string_lossy().replace('\\', "/"));
+        assert_eq!(path.as_deref(), Some(t.path()));
+    }
+    for _ in 0..30 {
+        app.update();
+    }
+    for t in Tex::ALL {
+        let m = scene_material(&app, t);
+        assert!(m.base_color_texture.is_none(), "{t:?}");
+        assert_eq!(m.base_color, t.fallback(), "{t:?}");
+    }
+}
+
+#[test]
+fn scene_textures_apply_once_loaded() {
+    // 貼圖進到 Image 容器後：材質換成貼圖（底色白），貼圖補上 mipmap。
+    let mut app = textured_scene_app(0);
+    let handles: Vec<Handle<Image>> = Tex::ALL
+        .iter()
+        .map(|t| {
+            app.world()
+                .resource::<SceneMaterials>()
+                .image(*t)
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    for h in &handles {
+        let img = Image::new_fill(
+            bevy::render::render_resource::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            bevy::render::render_resource::TextureDimension::D2,
+            &[90, 90, 90, 255],
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        app.world_mut()
+            .resource_mut::<Assets<Image>>()
+            .insert(h.id(), img)
+            .unwrap();
+    }
+    app.update();
+    for (t, h) in Tex::ALL.iter().zip(&handles) {
+        let m = scene_material(&app, *t);
+        assert_eq!(m.base_color_texture.as_ref(), Some(h), "{t:?}");
+        assert_eq!(m.base_color, Color::WHITE, "{t:?}");
+        let img = app.world().resource::<Assets<Image>>().get(h).unwrap();
+        assert_eq!(
+            img.texture_descriptor.mip_level_count, 3,
+            "{t:?}：4×4、2×2、1×1"
+        );
+    }
 }
