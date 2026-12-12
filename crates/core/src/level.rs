@@ -524,14 +524,17 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
     let in_map = |p: V2| p.x >= 0.0 && p.x <= lv.size.x && p.y >= 0.0 && p.y <= lv.size.y;
     let blocked_at = |p: V2| lv.blocked.iter().any(|b| b.contains(p));
 
-    if !(lv.size.x > 0.0 && lv.size.y > 0.0) {
-        return invalid("地圖大小必須大於 0".into());
+    if !(lv.size.x.is_finite() && lv.size.y.is_finite() && lv.size.x > 0.0 && lv.size.y > 0.0) {
+        return invalid("地圖大小必須是大於 0 的有限數".into());
     }
     if !in_map(lv.start) {
         return invalid("起點不在地圖範圍內".into());
     }
     if blocked_at(lv.start) {
         return invalid("起點在不可通行區域內".into());
+    }
+    if !(lv.goal.min.x < lv.goal.max.x && lv.goal.min.y < lv.goal.max.y) {
+        return invalid("終點的範圍必須滿足 min < max".into());
     }
     let goal_center = lv.goal.center();
     if !in_map(goal_center) {
@@ -618,16 +621,25 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
     }
 
     let sig = &lv.signal;
-    if sig.cycle.is_nan() || sig.cycle <= 0.0 {
-        return invalid("號誌週期必須大於 0".into());
+    if !(sig.cycle.is_finite() && sig.cycle > 0.0) {
+        return invalid("號誌週期必須是大於 0 的有限數".into());
     }
     let (pg0, pg1) = sig.ped_green;
-    if sig.ped_signal && !(pg0 < pg1 && pg1 <= sig.cycle) {
+    if sig.ped_signal && !(pg0.is_finite() && pg0 < pg1 && pg1 <= sig.cycle) {
         return invalid("行人綠燈區間必須滿足 起點 < 終點 <= 週期".into());
+    }
+    if !(sig.ped_flash_last.is_finite() && sig.ped_flash_last >= 0.0) {
+        return invalid("行人綠燈閃爍秒數必須是 >= 0 的有限數".into());
+    }
+    if sig.ped_signal && sig.ped_flash_last >= pg1 - pg0 {
+        return invalid("行人綠燈閃爍秒數必須小於綠燈長度".into());
     }
     for (i, g) in sig.car_groups.iter().enumerate() {
         let (g0, g1) = g.green;
-        if !(g0 < g1 && g1 + g.yellow <= sig.cycle) {
+        if !(g.yellow.is_finite() && g.yellow >= 0.0) {
+            return invalid(format!("車流群組 {i} 的黃燈秒數必須是 >= 0 的有限數"));
+        }
+        if !(g0.is_finite() && g0 < g1 && g1 + g.yellow <= sig.cycle) {
             return invalid(format!(
                 "車流群組 {i} 的綠燈與黃燈必須滿足 起點 < 終點，且終點 + 黃燈 <= 週期"
             ));
@@ -654,8 +666,10 @@ fn validate(lv: &LevelDef) -> Result<(), LevelError> {
                 sig.car_groups.len()
             ));
         }
-        if !(sp.interval.0 > 0.0 && sp.interval.0 <= sp.interval.1) {
-            return invalid(format!("產生器 {i} 的間隔必須滿足 0 < 最短 <= 最長"));
+        if !(sp.interval.0 > 0.0 && sp.interval.0 <= sp.interval.1 && sp.interval.1.is_finite()) {
+            return invalid(format!(
+                "產生器 {i} 的間隔必須是有限數，且滿足 0 < 最短 <= 最長"
+            ));
         }
         if let Some(rev) = &sp.reverse {
             validate_reverse(i, sp, rev)?;
@@ -1095,6 +1109,36 @@ mod tests {
             matches!(load_level(&t), Err(LevelError::Invalid(_))),
             "號誌桿在地圖外應該不合法"
         );
+    }
+
+    /// inf、負數、反向的終點等寫錯的數值都在載入時擋下（#75）。
+    #[test]
+    fn non_finite_or_out_of_range_numbers_are_invalid() {
+        for (from, to) in [
+            (
+                "goal: (min: (x: 30.0, y: 30.0), max: (x: 35.0, y: 35.0))",
+                "goal: (min: (x: 35.0, y: 35.0), max: (x: 30.0, y: 30.0))",
+            ),
+            ("ped_flash_last: 8.0,", "ped_flash_last: -5.0,"),
+            ("ped_flash_last: 8.0,", "ped_flash_last: 30.0,"),
+            ("ped_flash_last: 8.0,", "ped_flash_last: NaN,"),
+            ("cycle: 60.0,", "cycle: inf,"),
+            ("yellow: 3.0", "yellow: -3.0"),
+            ("yellow: 3.0", "yellow: NaN"),
+            ("interval: (4.0, 9.0),", "interval: (4.0, inf),"),
+            ("size: (x: 40.0, y: 40.0)", "size: (x: inf, y: 40.0)"),
+            ("size: (x: 40.0, y: 40.0)", "size: (x: 40.0, y: inf)"),
+        ] {
+            let t = text(0.5, 0, ROUTE2).replace(from, to);
+            assert_ne!(t, text(0.5, 0, ROUTE2), "沒換到：{from}");
+            assert!(
+                matches!(load_level(&t), Err(LevelError::Invalid(_))),
+                "{to} 應該被擋下"
+            );
+        }
+        // 沒有行人號誌時不閃爍（0）也合法。
+        let t = text(0.5, 0, ROUTE2).replace("ped_flash_last: 8.0,", "ped_flash_last: 0.0,");
+        assert!(load_level(&t).is_ok());
     }
 
     #[test]

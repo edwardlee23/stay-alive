@@ -166,10 +166,14 @@ fn validate(story: &Story) -> Result<(), StoryError> {
                 return invalid(format!("章節「{}」第 {} 段的串場文字空白", c.id, j + 1));
             }
             if let Some(t) = leg.traffic
-                && !(t.interval > 0.0 && t.speed > 0.0 && (0.0..=1.0).contains(&t.yield_chance))
+                && !(t.interval.is_finite()
+                    && t.interval > 0.0
+                    && t.speed.is_finite()
+                    && t.speed > 0.0
+                    && (0.0..=1.0).contains(&t.yield_chance))
             {
                 return invalid(format!(
-                    "章節「{}」第 {} 段的車流倍率不合理：間隔與車速要大於 0，禮讓機率要在 0 到 1 之間（{t:?}）",
+                    "章節「{}」第 {} 段的車流倍率不合理：間隔與車速要是大於 0 的有限數，禮讓機率要在 0 到 1 之間（{t:?}）",
                     c.id,
                     j + 1
                 ));
@@ -343,6 +347,8 @@ mod tests {
             "traffic: Some((interval: 1.2, yield_chance: -0.1, speed: 1.0))",
             "traffic: Some((interval: 1.2, yield_chance: 1.1, speed: 1.0))",
             "traffic: Some((interval: NaN, yield_chance: 1.0, speed: 1.0))",
+            "traffic: Some((interval: inf, yield_chance: 1.0, speed: 1.0))",
+            "traffic: Some((interval: 1.2, yield_chance: 1.0, speed: inf))",
         ] {
             let t = sample("b", "01-right-turn", "elderly-ped-share-2024").replace(ok, bad);
             let r = parse_story(&t);
