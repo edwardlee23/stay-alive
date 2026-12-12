@@ -96,21 +96,20 @@ fn bad_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// 讀存檔的原始文字；`Ok(None)` 是還沒有存檔（檔案不存在）。
-fn read_raw(store: &SaveStore) -> std::io::Result<Option<String>> {
+/// 讀存檔的原始文字與它是否原封不動（沒有換掉壞字元）；`Ok(None)` 是還沒有存檔（檔案不存在）。
+fn read_raw(store: &SaveStore) -> std::io::Result<Option<(String, bool)>> {
     match store {
         SaveStore::File(path) => match std::fs::read(path) {
-            // 不是 UTF-8：壞內容（設計決定 7），換掉壞字元後交給解析，讀不懂就先備份原檔。
-            Ok(bytes) => {
-                Ok(Some(String::from_utf8(bytes).unwrap_or_else(|e| {
-                    String::from_utf8_lossy(e.as_bytes()).into_owned()
-                })))
-            }
+            // 不是 UTF-8：壞內容（設計決定 7），換掉壞字元後交給解析，並標記不是原封不動，開機時先備份原檔。
+            Ok(bytes) => Ok(Some(match String::from_utf8(bytes) {
+                Ok(s) => (s, true),
+                Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), false),
+            })),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         },
-        SaveStore::LocalStorage(key) => Ok(local_storage_get(key)),
-        SaveStore::Memory(slot) => Ok(lock(slot).clone()),
+        SaveStore::LocalStorage(key) => Ok(local_storage_get(key).map(|s| (s, true))),
+        SaveStore::Memory(slot) => Ok(lock(slot).clone().map(|s| (s, true))),
     }
 }
 
@@ -124,7 +123,7 @@ pub fn load(store: &SaveStore) -> Progress {
     read_raw(store)
         .ok()
         .flatten()
-        .map_or_else(Progress::default, |s| Progress::from_ron(&s))
+        .map_or_else(Progress::default, |(s, _)| Progress::from_ron(&s))
 }
 
 /// 寫進度；失敗只留警告。檔案先寫暫存檔再改名，寫一半當機不會毀掉舊檔。
@@ -137,7 +136,7 @@ pub fn load_settings(store: &SaveStore) -> Settings {
     read_raw(store)
         .ok()
         .flatten()
-        .map_or_else(Settings::default, |s| Settings::from_ron(&s))
+        .map_or_else(Settings::default, |(s, _)| Settings::from_ron(&s))
 }
 
 /// 寫設定；和寫進度一樣，失敗只留警告。
@@ -207,9 +206,9 @@ fn open(store: SaveStore) -> (SaveStore, Progress) {
 fn open_with<T: Default>(store: SaveStore, parse: fn(&str) -> (T, bool)) -> (SaveStore, T) {
     match read_raw(&store) {
         Ok(None) => (store, T::default()),
-        Ok(Some(raw)) => {
+        Ok(Some((raw, lossless))) => {
             let (v, intact) = parse(&raw);
-            if intact {
+            if intact && lossless {
                 return (store, v);
             }
             match backup(&store, &raw) {
@@ -486,6 +485,31 @@ mod tests {
         let (_, again) = open(SaveStore::File(good.clone()));
         assert_eq!(again, back);
         assert!(!bad_path(&good).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 有不是 UTF-8 的位元組但換掉後 RON 仍讀得懂：也算不完整，先原樣備份，之後存檔才不會弄丟原始位元組。
+    #[test]
+    fn lossy_utf8_save_is_backed_up() {
+        let root = unique_dir("lossy");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("progress.ron");
+        let mut original = br#"(version: 1, cleared: ["01-right-turn", "x"#.to_vec();
+        original.push(0xff);
+        original.extend_from_slice(br#""], best_days: 3)"#);
+        std::fs::write(&path, &original).unwrap();
+        let (store, p) = open(SaveStore::File(path.clone()));
+        assert!(p.cleared.contains("01-right-turn"));
+        assert_eq!(p.best_days, 3);
+        assert!(
+            matches!(store, SaveStore::File(ref f) if *f == path),
+            "{store:?}"
+        );
+        save(&store, &p);
+        assert_eq!(
+            std::fs::read(bad_path(&path)).expect("應該備份成 .bad"),
+            original
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
