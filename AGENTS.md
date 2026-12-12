@@ -136,7 +136,7 @@ scripts/gen-texture.py          用 agy（Nano Banana）依提示詞產生貼圖
 scripts/subset-font.py          產生字集 charset.txt 與子集字型 stay-alive-pixel.ttf（uv run，fonttools）
 scripts/measure-fps.js          網頁版 FPS 量測（Playwright 的 page 函式）
 scripts/record-gif.mjs          重錄 README 的遊玩 GIF：Playwright 開網頁版玩第 7 關到被撞，ffmpeg 剪成 GIF（用法見檔頭註解）
-docs/media/gameplay.gif         README 開頭的遊玩錄影（720 px、12 fps、約 13 秒，5 MiB 以下，超過時腳本以失敗結束）；README 用 raw.githubusercontent.com 的絕對網址嵌入，發佈包不帶 docs/ 也不會破圖；用 scripts/record-gif.mjs 重錄
+docs/media/gameplay.gif         README 開頭的遊玩錄影（600 px、10 fps、約 13 秒，5 MiB 以下，超過時腳本以失敗結束；2026-12-12 加了貼圖後重錄）；README 用 raw.githubusercontent.com 的絕對網址嵌入，發佈包不帶 docs/ 也不會破圖；用 scripts/record-gif.mjs 重錄
 assets/levels/01-right-turn.ron
 assets/levels/02-left-turn.ron
 assets/levels/03-arcade.ron
