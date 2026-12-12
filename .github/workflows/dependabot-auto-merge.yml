@@ -24,13 +24,16 @@ jobs:
       # 只看整個 PR 的 update-type 與第一個 previous-version 會漏掉。
       # 只放行 patch 與 minor（allowlist）；0.x 的 minor、0.0.x 的任何升級、
       # 舊版本不明（fetch-metadata 給空字串）都等人審。版本前的 v 先去掉。
+      # 依賴清單是空的（[]）或不是 JSON 時沒有東西可逐筆檢查，也等人審：
+      # 要 total > 0 且 unsafe == 0 才放行（issue #77）。
       - id: gate
         env:
           DEPS: ${{ steps.metadata.outputs.updated-dependencies-json }}
         run: |
+          total=$(jq 'length' <<< "$DEPS")
           unsafe=$(jq '[.[] | (.prevVersion // "" | ltrimstr("v")) as $p | select(($p == "") or (.updateType != "version-update:semver-patch" and .updateType != "version-update:semver-minor") or ($p | startswith("0.0.")) or (.updateType == "version-update:semver-minor" and ($p | startswith("0."))))] | length' <<< "$DEPS")
-          echo "unsafe=$unsafe"
-          if [ "$unsafe" = "0" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+          echo "total=$total unsafe=$unsafe"
+          if [ "$unsafe" = "0" ] && [ -n "$total" ] && [ "$total" != "0" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.gate.outputs.ok == 'true'
         run: gh pr merge --auto --squash "$PR_URL"
         env:
