@@ -1136,9 +1136,17 @@ mod tests {
                 "{to} 應該被擋下"
             );
         }
-        // 沒有行人號誌時不閃爍（0）也合法。
+        // 有行人號誌、不閃爍（0）合法。
         let t = text(0.5, 0, ROUTE2).replace("ped_flash_last: 8.0,", "ped_flash_last: 0.0,");
         assert!(load_level(&t).is_ok());
+        // 沒有行人號誌時不檢查閃爍秒數是否小於綠燈長度（綠燈區間 (0, 0)）。
+        let t = text(0.5, 0, ROUTE2)
+            .replace("ped_green: (0.0, 20.0),", "ped_green: (0.0, 0.0),")
+            .replace(
+                "ped_flash_last: 8.0,",
+                "ped_flash_last: 8.0,\n        ped_signal: false,",
+            );
+        assert!(load_level(&t).is_ok(), "{:?}", load_level(&t));
     }
 
     #[test]
