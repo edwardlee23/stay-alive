@@ -2124,6 +2124,45 @@ fn title_after_story_end_shows_first_level() {
     assert!(traffic_moves(&mut app, 600), "標題背景的車要動");
 }
 
+/// 停好行人的背景（標題那種）：行人在地圖外、看不到輪椅的手、鏡頭在路口上空繞圈、車流在動。
+fn assert_parked_background(app: &mut App, screen: &str) {
+    app.update();
+    assert_eq!(
+        app.world().resource::<SimWorld>().0.ped.pos,
+        stay_alive::sim_plugin::PARKED,
+        "{screen}：行人要放在地圖外"
+    );
+    assert_eq!(hands(app).0, Visibility::Hidden, "{screen}：看不到輪椅的手");
+    let y = camera_transform(app).translation.y;
+    assert!(
+        (y - 6.0).abs() < 1e-3,
+        "{screen}：鏡頭要在上空繞圈，y = {y}"
+    );
+    assert!(traffic_moves(app, 600), "{screen}：背景的車要動");
+}
+
+/// 輪椅章節走完、章末按 Enter 回選章：背景換回停好行人的世界，不是定格在終點；接著選章進開場也一樣。
+#[test]
+fn story_select_after_chapter_end_parks_pedestrian() {
+    let story = load_story().unwrap();
+    let n = story
+        .chapters
+        .iter()
+        .position(|c| c.id == "wheelchair-rehab")
+        .expect("要有輪椅章節");
+    let mut app = story_camera_app();
+    start_chapter(&mut app, n);
+    for _ in 0..story.chapters[n].legs.len() {
+        clear_current(&mut app);
+        press(&mut app, KeyCode::Enter);
+    }
+    assert_eq!(state(&app), AppState::StorySelect);
+    assert_parked_background(&mut app, "選章畫面");
+    press(&mut app, CHAPTER_KEYS[n]);
+    assert_eq!(state(&app), AppState::StoryIntro);
+    assert_parked_background(&mut app, "開場畫面");
+}
+
 /// 走路晃動看輸入判斷移動：更新率比模擬快（144 Hz）時，有些幀模擬沒走，晃動也不能歸零。
 #[test]
 fn head_bob_follows_input_at_high_frame_rate() {
